@@ -1,4 +1,4 @@
-package com.sovereigndating.sovereign_dating
+package com.datingapp.dating_app
 
 import io.flutter.embedding.android.FlutterActivity
 
