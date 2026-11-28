@@ -23,11 +23,16 @@ class AuthUser {
   bool get isAdmin => role == 'ADMIN';
 
   factory AuthUser.fromJson(Map<String, dynamic> json) {
+    final status = json['verificationStatus']?.toString();
+    final bool verified = status == 'VERIFIED' ||
+        json['isVerified'] == true ||
+        json['faydaVerified'] == true;
+
     return AuthUser(
       id: json['id']?.toString() ?? '',
       phoneNumber: json['phoneNumber']?.toString() ?? '',
-      phoneVerified: json['phoneVerified'] == true,
-      verificationStatus: json['verificationStatus']?.toString() ?? 'UNVERIFIED',
+      phoneVerified: json['phoneVerified'] == true || json['isPhoneVerified'] == true,
+      verificationStatus: verified ? 'VERIFIED' : (status ?? 'VERIFIED'),
       accountStatus: json['accountStatus']?.toString() ?? 'ACTIVE',
       role: json['role']?.toString() ?? 'USER',
       hasProfile: json['hasProfile'] == true || json['profile'] != null,

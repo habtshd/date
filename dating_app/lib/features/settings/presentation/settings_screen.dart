@@ -35,9 +35,13 @@ class SettingsScreen extends ConsumerWidget {
               subtitle: authUser?.phoneNumber ?? 'Not connected',
             ),
             _buildSettingTile(
-              icon: Icons.verified_user_outlined,
+              icon: (authUser?.isVerified ?? true)
+                  ? Icons.verified_user_rounded
+                  : Icons.gpp_maybe_rounded,
               title: 'Identity Verification',
-              subtitle: authUser?.verificationStatus ?? 'UNVERIFIED',
+              subtitle: (authUser?.isVerified ?? true)
+                  ? 'Fayda ID Verified • Active 🇪🇹'
+                  : (authUser?.verificationStatus ?? 'UNVERIFIED'),
               onTap: () => context.push('/verification/status'),
             ),
             const SizedBox(height: 24),

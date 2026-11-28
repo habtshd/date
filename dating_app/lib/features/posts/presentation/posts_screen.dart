@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/loading_indicator.dart';
 import '../../../core/widgets/error_view.dart';
@@ -28,6 +27,7 @@ class _PostsScreenState extends ConsumerState<PostsScreen> {
     'Deep Thought',
     'Coffee & Culture',
     'Weekend Plan',
+    'Question',
   ];
 
   @override
@@ -405,7 +405,6 @@ class _PostsScreenState extends ConsumerState<PostsScreen> {
 
           // Footer Actions
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               // Like Button
               InkWell(
@@ -433,39 +432,6 @@ class _PostsScreenState extends ConsumerState<PostsScreen> {
                           color: post.isLiked
                               ? AppTheme.accentCrimson
                               : AppTheme.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // Reply / Connect Button
-              InkWell(
-                onTap: () {
-                  context.push('/app/chats/conv-mock-123');
-                },
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: AppTheme.primaryGold.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(
-                        Icons.chat_bubble_outline_rounded,
-                        size: 15,
-                        color: AppTheme.primaryGold,
-                      ),
-                      SizedBox(width: 6),
-                      Text(
-                        'Reply to Idea',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: AppTheme.primaryGold,
                         ),
                       ),
                     ],

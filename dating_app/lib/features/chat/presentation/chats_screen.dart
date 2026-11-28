@@ -161,8 +161,11 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
   Widget _buildConversationTile(ConversationModel convo) {
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      onTap: () {
-        context.push('/app/chats/${convo.id}');
+      onTap: () async {
+        await context.push('/app/chats/${convo.id}');
+        if (mounted) {
+          _loadConversations();
+        }
       },
       leading: Stack(
         children: [
@@ -174,13 +177,13 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
               color: AppTheme.darkCard,
               border: Border.all(
                 color: convo.isUnlocked ? AppTheme.accentEmerald : AppTheme.primaryGold,
-                width: 1.5,
+                width: 2,
               ),
             ),
-            child: const Icon(
+            child: Icon(
               Icons.person_rounded,
               size: 32,
-              color: AppTheme.primaryGold,
+              color: convo.isUnlocked ? AppTheme.accentEmerald : AppTheme.primaryGold,
             ),
           ),
           if (convo.isLocked)
@@ -199,13 +202,29 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
                   color: AppTheme.primaryGold,
                 ),
               ),
+            )
+          else
+            Positioned(
+              bottom: 0,
+              right: 0,
+              child: Container(
+                padding: const EdgeInsets.all(3),
+                decoration: const BoxDecoration(
+                  color: Colors.black,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.check_circle_rounded,
+                  size: 13,
+                  color: AppTheme.accentEmerald,
+                ),
+              ),
             ),
         ],
       ),
       title: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Expanded(
+          Flexible(
             child: Text(
               convo.otherUserName,
               style: const TextStyle(
@@ -217,11 +236,14 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
+          const SizedBox(width: 8),
+          _buildStatusPill(convo),
+          const Spacer(),
           if (convo.lastMessageAt != null)
             Text(
               DateFormat('hh:mm a').format(convo.lastMessageAt!),
               style: const TextStyle(
-                fontSize: 12,
+                fontSize: 11,
                 color: AppTheme.textMuted,
               ),
             ),
@@ -231,8 +253,8 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
         padding: const EdgeInsets.only(top: 4),
         child: Text(
           convo.isLocked
-              ? '🔒 Conversation locked — tap to unlock'
-              : (convo.lastMessage ?? 'No messages yet. Say hello!'),
+              ? '🔒 Conversation locked — tap to unlock (150 ETB)'
+              : (convo.lastMessage ?? 'Conversation active • Start messaging!'),
           style: TextStyle(
             fontSize: 13,
             color: convo.isLocked ? AppTheme.primaryGold : AppTheme.textSecondary,
@@ -242,23 +264,82 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
           overflow: TextOverflow.ellipsis,
         ),
       ),
-      trailing: convo.unreadCount > 0
+      trailing: convo.isLocked
           ? Container(
-              padding: const EdgeInsets.all(6),
-              decoration: const BoxDecoration(
-                color: AppTheme.primaryGold,
-                shape: BoxShape.circle,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppTheme.primaryGold.withOpacity(0.18),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppTheme.primaryGold.withOpacity(0.6)),
               ),
-              child: Text(
-                '${convo.unreadCount}',
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w900,
-                  color: Colors.black,
+              child: const Text(
+                'PAY 150 ETB',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.primaryGold,
                 ),
               ),
             )
-          : null,
+          : const Icon(
+              Icons.chevron_right_rounded,
+              color: AppTheme.accentEmerald,
+              size: 20,
+            ),
+    );
+  }
+
+  Widget _buildStatusPill(ConversationModel convo) {
+    if (convo.isUnlocked) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: AppTheme.accentEmerald.withOpacity(0.15),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: AppTheme.accentEmerald.withOpacity(0.5)),
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.check_circle_rounded, size: 10, color: AppTheme.accentEmerald),
+            SizedBox(width: 3),
+            Text(
+              'ACTIVE',
+              style: TextStyle(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w900,
+                color: AppTheme.accentEmerald,
+                letterSpacing: 0.5,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: AppTheme.primaryGold.withOpacity(0.15),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppTheme.primaryGold.withOpacity(0.5)),
+      ),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.lock_rounded, size: 10, color: AppTheme.primaryGold),
+          SizedBox(width: 3),
+          Text(
+            'LOCKED',
+            style: TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w900,
+              color: AppTheme.primaryGold,
+              letterSpacing: 0.5,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../domain/user_profile.dart';
 import '../domain/preferences.dart';
 import 'controllers/onboarding_controllers.dart';
@@ -57,11 +58,10 @@ class _PreferencesScreenState extends ConsumerState<PreferencesScreen> {
 
     final validationError = prefs.validate();
     if (validationError != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(validationError),
-          backgroundColor: AppTheme.accentCoral,
-        ),
+      AppDialog.showWarning(
+        context,
+        title: 'Invalid Preferences',
+        message: validationError,
       );
       return;
     }
@@ -76,8 +76,10 @@ class _PreferencesScreenState extends ConsumerState<PreferencesScreen> {
       } else {
         final err = ref.read(preferencesControllerProvider).error ??
             'Could not save preferences. Try again.';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(err), backgroundColor: AppTheme.accentCoral),
+        AppDialog.showError(
+          context,
+          title: 'Save Failed',
+          message: err,
         );
       }
     }

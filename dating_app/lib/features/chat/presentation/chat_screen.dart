@@ -5,12 +5,15 @@ import 'package:intl/intl.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/loading_indicator.dart';
 import '../../../core/widgets/error_view.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../data/chat_repository.dart';
 import '../domain/conversation_model.dart';
 import '../domain/message_model.dart';
 import 'locked_conversation_screen.dart';
 import '../../safety/presentation/report_dialog.dart';
 import '../../auth/data/auth_repository.dart';
+import '../../payments/presentation/payment_screen.dart';
+import '../../payments/data/payment_repository.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   final String conversationId;
@@ -123,11 +126,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isSending = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to send message: $e'),
-            backgroundColor: AppTheme.accentCoral,
-          ),
+        AppDialog.showError(
+          context,
+          title: 'Message Error',
+          message: 'Failed to send message: $e',
         );
       }
     }
@@ -157,11 +159,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       );
     }
 
-    // If conversation is locked, display the locked payment screen
+    // If conversation is locked, display the payment screen directly with Chapa & Manual options
     if (_conversation!.isLocked) {
-      return LockedConversationScreen(
-        conversation: _conversation!,
-        onUnlocked: _loadConversationAndMessages,
+      return PaymentScreen(
+        conversationId: _conversation!.id,
+        paymentResult: PaymentInitResult(
+          paymentId: 'pay-${_conversation!.id}',
+          amount: _conversation!.chatFeeEtb,
+          currency: 'ETB',
+          checkoutUrl: '',
+        ),
+        userName: _conversation!.otherUserName,
+        onPaymentSuccess: _loadConversationAndMessages,
       );
     }
 
@@ -339,7 +348,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
           children: [
             Text(
-              msg.text,
+              msg.text.isNotEmpty ? msg.text : '...',
               style: TextStyle(
                 fontSize: 15,
                 color: isMe ? Colors.black : AppTheme.textPrimary,

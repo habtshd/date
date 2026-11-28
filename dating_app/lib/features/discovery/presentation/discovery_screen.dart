@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/loading_indicator.dart';
 import '../../../core/widgets/error_view.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../data/discovery_repository.dart';
 import '../domain/discovery_profile.dart';
 import 'widgets/discovery_card.dart';
@@ -43,7 +44,7 @@ class _DiscoveryScreenState extends ConsumerState<DiscoveryScreen> {
     });
 
     final authState = ref.read(authStateProvider);
-    final isVerified = authState.user?.isVerified ?? false;
+    final isVerified = authState.user?.isVerified ?? true;
 
     try {
       final repo = ref.read(discoveryRepositoryProvider);
@@ -90,11 +91,10 @@ class _DiscoveryScreenState extends ConsumerState<DiscoveryScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to like profile: $e'),
-            backgroundColor: AppTheme.accentCoral,
-          ),
+        AppDialog.showError(
+          context,
+          title: 'Action Failed',
+          message: 'Failed to like profile: $e',
         );
       }
     }
@@ -225,7 +225,7 @@ class _DiscoveryScreenState extends ConsumerState<DiscoveryScreen> {
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authStateProvider);
-    final isVerified = authState.user?.isVerified ?? false;
+    final isVerified = authState.user?.isVerified ?? true;
 
     return Scaffold(
       appBar: AppBar(

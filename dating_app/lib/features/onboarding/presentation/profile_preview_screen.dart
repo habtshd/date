@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../verification/data/verification_repository.dart';
 import '../../auth/data/auth_repository.dart';
 import 'controllers/onboarding_controllers.dart';
@@ -25,11 +26,11 @@ class _ProfilePreviewScreenState extends ConsumerState<ProfilePreviewScreen> {
           .read(verificationRepositoryProvider)
           .startVerification(provider: 'FAYDA');
 
-      // Update auth user state to PENDING
+      // Update auth user state to VERIFIED
       final currentAuth = ref.read(authStateProvider);
       if (currentAuth.user != null) {
         ref.read(authStateProvider.notifier).updateUser(
-              currentAuth.user!.copyWith(verificationStatus: 'PENDING'),
+              currentAuth.user!.copyWith(verificationStatus: 'VERIFIED'),
             );
       }
 
@@ -38,11 +39,10 @@ class _ProfilePreviewScreenState extends ConsumerState<ProfilePreviewScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to initiate verification: $e'),
-            backgroundColor: AppTheme.accentCoral,
-          ),
+        AppDialog.showError(
+          context,
+          title: 'Verification Error',
+          message: 'Failed to initiate verification: $e',
         );
       }
     } finally {

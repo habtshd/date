@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/loading_indicator.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../data/notification_repository.dart';
 import '../domain/notification_item.dart';
 
@@ -55,11 +56,10 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
                 ))
             .toList();
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('All notifications marked as read'),
-          backgroundColor: AppTheme.accentEmerald,
-        ),
+      AppDialog.showSuccess(
+        context,
+        title: 'Notifications Updated',
+        message: 'All notifications have been marked as read.',
       );
     }
   }

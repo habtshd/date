@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../app/theme.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../data/posts_repository.dart';
 
 class PhotoPreset {
@@ -111,11 +112,10 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
       });
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Could not attach image: $e'),
-            backgroundColor: AppTheme.accentCoral,
-          ),
+        AppDialog.showError(
+          context,
+          title: 'Image Error',
+          message: 'Could not attach image: $e',
         );
       }
     }
@@ -209,11 +209,10 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
   Future<void> _submitPost() async {
     final text = _contentController.text.trim();
     if (text.length < 8 && (_selectedImageUrl == null || _selectedImageUrl!.isEmpty)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please write an idea or attach a photo to share.'),
-          backgroundColor: AppTheme.accentCoral,
-        ),
+      AppDialog.showWarning(
+        context,
+        title: 'Post Content Needed',
+        message: 'Please write an idea or attach a photo to share.',
       );
       return;
     }
@@ -229,21 +228,21 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
       );
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Your post has been shared with the community! 🎉'),
-            backgroundColor: AppTheme.accentEmerald,
-          ),
+        await AppDialog.showSuccess(
+          context,
+          title: 'Post Published',
+          message: 'Your post has been shared with the community! 🎉',
         );
-        Navigator.pop(context, true);
+        if (mounted) {
+          Navigator.pop(context, true);
+        }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to publish post: $e'),
-            backgroundColor: AppTheme.accentCoral,
-          ),
+        AppDialog.showError(
+          context,
+          title: 'Publish Failed',
+          message: 'Failed to publish post: $e',
         );
       }
     } finally {

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/app_dialog.dart';
 import 'controllers/onboarding_controllers.dart';
 
 class PhotosScreen extends ConsumerStatefulWidget {
@@ -20,11 +21,10 @@ class _PhotosScreenState extends ConsumerState<PhotosScreen> {
   Future<void> _pickAndUploadPhoto() async {
     final state = ref.read(photosControllerProvider);
     if (state.photos.length >= 6) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('You can add up to 6 photos.'),
-          backgroundColor: AppTheme.accentCoral,
-        ),
+      AppDialog.showWarning(
+        context,
+        title: 'Photo Limit Reached',
+        message: 'You can add up to 6 photos.',
       );
       return;
     }
@@ -55,18 +55,19 @@ class _PhotosScreenState extends ConsumerState<PhotosScreen> {
         if (!success) {
           final err = ref.read(photosControllerProvider).error ??
               'Failed to upload photo. Try again.';
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(err), backgroundColor: AppTheme.accentCoral),
+          AppDialog.showError(
+            context,
+            title: 'Upload Failed',
+            message: err,
           );
         }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Photo selection failed: $e'),
-            backgroundColor: AppTheme.accentCoral,
-          ),
+        AppDialog.showError(
+          context,
+          title: 'Photo Selection Error',
+          message: 'Photo selection failed: $e',
         );
       }
     } finally {
@@ -77,11 +78,10 @@ class _PhotosScreenState extends ConsumerState<PhotosScreen> {
   void _handleContinue() {
     final state = ref.read(photosControllerProvider);
     if (state.photos.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please add at least 1 clear photo of yourself.'),
-          backgroundColor: AppTheme.accentCoral,
-        ),
+      AppDialog.showWarning(
+        context,
+        title: 'Photo Required',
+        message: 'Please add at least 1 clear photo of yourself to continue.',
       );
       return;
     }

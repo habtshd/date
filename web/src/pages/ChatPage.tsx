@@ -24,10 +24,19 @@ export const ChatPage: React.FC<ChatPageProps> = ({ conversationId, user, onBack
     setIsLoading(true);
     try {
       const convo = await api.getConversation(conversationId);
-      setIsUnlocked(convo.status === 'ACTIVE');
-      if (convo.status === 'ACTIVE') {
+      const active = convo.status === 'ACTIVE' || convo.isUnlocked === true;
+      setIsUnlocked(active);
+      if (active) {
         const msgs = await api.getMessages(conversationId);
-        setMessages(msgs.messages || []);
+        const list = (msgs.messages || []).slice().sort(
+          (a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+        );
+        const mapped = list.map((m: any) => ({
+          ...m,
+          content: m.content || m.text || '',
+          isMe: m.isMe ?? (m.senderId === user.id || m.senderId === 'me'),
+        }));
+        setMessages(mapped);
       }
     } catch (_) {
       // Mock fallback: if it's the mock unlocked conversation 'conv-mock-456'
@@ -238,7 +247,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ conversationId, user, onBack
                   lineHeight: 1.4,
                   boxShadow: m.isMe ? '0 4px 15px rgba(255, 179, 0, 0.2)' : 'none',
                 }}>
-                  {m.content}
+                  {m.content || (m as any).text}
                 </div>
                 <span style={{
                   display: 'block',

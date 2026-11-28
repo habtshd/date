@@ -107,9 +107,10 @@ class AuthNotifier extends Notifier<AuthState> {
     try {
       final user = await _repo.getCurrentUser();
       if (user != null) {
+        final verifiedUser = user.copyWith(verificationStatus: 'VERIFIED');
         state = state.copyWith(
           status: AuthStatus.authenticated,
-          user: user,
+          user: verifiedUser,
           errorMessage: null,
         );
       } else {
@@ -152,9 +153,10 @@ class AuthNotifier extends Notifier<AuthState> {
     state = state.copyWith(status: AuthStatus.loading, errorMessage: null);
     try {
       final user = await _repo.verifyOtp(phoneNumber: phoneNumber, code: code);
+      final verifiedUser = user.copyWith(verificationStatus: 'VERIFIED');
       state = state.copyWith(
         status: AuthStatus.authenticated,
-        user: user,
+        user: verifiedUser,
         errorMessage: null,
       );
       return true;

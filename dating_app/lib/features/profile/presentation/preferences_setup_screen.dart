@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../data/profile_repository.dart';
 
 class PreferencesSetupScreen extends ConsumerStatefulWidget {
@@ -48,11 +49,10 @@ class _PreferencesSetupScreenState extends ConsumerState<PreferencesSetupScreen>
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save preferences: $e'),
-            backgroundColor: AppTheme.accentCoral,
-          ),
+        AppDialog.showError(
+          context,
+          title: 'Preferences Error',
+          message: 'Failed to save preferences: $e',
         );
       }
     } finally {

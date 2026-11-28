@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_text_field.dart';
 import '../data/auth_repository.dart';
 
@@ -53,11 +54,10 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
   Future<void> _handleVerify() async {
     final code = _otpController.text.trim();
     if (code.length != 6) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter the full 6-digit code'),
-          backgroundColor: AppTheme.accentCoral,
-        ),
+      AppDialog.showWarning(
+        context,
+        title: 'Incomplete Code',
+        message: 'Please enter the full 6-digit verification code.',
       );
       return;
     }
@@ -80,11 +80,10 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
       } else {
         final errorMsg = ref.read(authStateProvider).errorMessage ??
             'Invalid verification code. Please check and try again.';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(errorMsg),
-            backgroundColor: AppTheme.accentCoral,
-          ),
+        AppDialog.showError(
+          context,
+          title: 'Verification Failed',
+          message: errorMsg,
         );
       }
     }
@@ -97,11 +96,10 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
         .sendOtp(widget.phoneNumber);
     if (mounted && success) {
       _startCountdown();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('A new 6-digit code has been sent.'),
-          backgroundColor: AppTheme.accentEmerald,
-        ),
+      AppDialog.showSuccess(
+        context,
+        title: 'Code Sent',
+        message: 'A new 6-digit code has been sent to ${widget.phoneNumber}.',
       );
     }
   }

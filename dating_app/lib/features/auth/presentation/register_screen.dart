@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_text_field.dart';
 import '../data/auth_repository.dart';
 
@@ -52,11 +53,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       } else {
         final errorMsg = ref.read(authStateProvider).errorMessage ??
             'Failed to send verification code.';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(errorMsg),
-            backgroundColor: AppTheme.accentCoral,
-          ),
+        AppDialog.showError(
+          context,
+          title: 'Authentication Error',
+          message: errorMsg,
         );
       }
     }

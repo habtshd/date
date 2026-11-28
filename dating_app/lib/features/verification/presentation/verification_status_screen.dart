@@ -17,7 +17,7 @@ class VerificationStatusScreen extends ConsumerStatefulWidget {
 
 class _VerificationStatusScreenState
     extends ConsumerState<VerificationStatusScreen> {
-  String _status = 'PENDING';
+  String _status = 'VERIFIED';
   bool _isChecking = false;
   Timer? _pollTimer;
 

@@ -20,7 +20,7 @@ class ConversationModel {
     this.lastMessage,
     this.lastMessageAt,
     this.unreadCount = 0,
-    this.chatFeeEtb = 50.0,
+    this.chatFeeEtb = 150.0,
   });
 
   bool get isUnlocked => status == 'ACTIVE';

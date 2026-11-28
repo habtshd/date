@@ -17,17 +17,37 @@ class MessageModel {
     this.isRead = false,
   });
 
-  bool isOutgoing(String currentUserId) => senderId == currentUserId;
+  bool isOutgoing(String currentUserId) {
+    if (senderId == 'me' || senderId == 'current_user' || senderId == 'self') {
+      return true;
+    }
+    if (currentUserId.isNotEmpty && (senderId == currentUserId || senderId == 'me')) {
+      return true;
+    }
+    return false;
+  }
 
   factory MessageModel.fromJson(Map<String, dynamic> json) {
+    final map = (json.containsKey('message') && json['message'] is Map<String, dynamic>)
+        ? json['message'] as Map<String, dynamic>
+        : (json.containsKey('data') && json['data'] is Map<String, dynamic>)
+            ? json['data'] as Map<String, dynamic>
+            : json;
+
+    final rawText = map['text']?.toString() ??
+        map['content']?.toString() ??
+        map['body']?.toString() ??
+        map['message']?.toString() ??
+        '';
+
     return MessageModel(
-      id: json['id']?.toString() ?? '',
-      conversationId: json['conversationId']?.toString() ?? '',
-      senderId: json['senderId']?.toString() ?? '',
-      text: json['text']?.toString() ?? json['content']?.toString() ?? '',
-      createdAt: DateTime.tryParse(json['createdAt']?.toString() ?? '') ?? DateTime.now(),
-      isDelivered: json['isDelivered'] != false,
-      isRead: json['isRead'] == true,
+      id: map['id']?.toString() ?? '',
+      conversationId: map['conversationId']?.toString() ?? '',
+      senderId: map['senderId']?.toString() ?? '',
+      text: rawText,
+      createdAt: DateTime.tryParse(map['createdAt']?.toString() ?? '') ?? DateTime.now(),
+      isDelivered: map['isDelivered'] != false,
+      isRead: map['isRead'] == true,
     );
   }
 
@@ -37,6 +57,7 @@ class MessageModel {
       'conversationId': conversationId,
       'senderId': senderId,
       'text': text,
+      'content': text,
       'createdAt': createdAt.toIso8601String(),
     };
   }

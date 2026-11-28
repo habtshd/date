@@ -235,18 +235,11 @@ class _DiscoveryCardState extends State<DiscoveryCard> {
                                 Flexible(
                                   child: Text(
                                     profile.firstName,
-                                    style: TextStyle(
+                                    style: const TextStyle(
                                       fontSize: 28,
                                       fontWeight: FontWeight.w900,
                                       color: AppTheme.textPrimary,
                                       letterSpacing: -0.5,
-                                      shadows: [
-                                        Shadow(
-                                          color: Colors.white.withOpacity(0.9),
-                                          blurRadius: 12,
-                                          offset: const Offset(0, 1),
-                                        ),
-                                      ],
                                     ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/app_text_field.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../data/safety_repository.dart';
 
 class SafetyDialogs {
@@ -114,20 +115,18 @@ class SafetyDialogs {
                                 );
                             if (context.mounted) {
                               Navigator.pop(context);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Report submitted. Our team reviews all reports within 24 hours.'),
-                                  backgroundColor: AppTheme.accentEmerald,
-                                ),
+                              AppDialog.showSuccess(
+                                context,
+                                title: 'Report Submitted',
+                                message: 'Our team reviews all reports within 24 hours.',
                               );
                             }
                           } catch (e) {
                             if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('Failed to submit report: $e'),
-                                  backgroundColor: AppTheme.accentCoral,
-                                ),
+                              AppDialog.showError(
+                                context,
+                                title: 'Report Failed',
+                                message: 'Failed to submit report: $e',
                               );
                             }
                           } finally {
@@ -201,11 +200,10 @@ class SafetyDialogs {
         return true;
       } catch (e) {
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Failed to block user: $e'),
-              backgroundColor: AppTheme.accentCoral,
-            ),
+          AppDialog.showError(
+            context,
+            title: 'Block User Failed',
+            message: 'Failed to block user: $e',
           );
         }
         return false;

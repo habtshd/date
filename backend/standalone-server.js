@@ -36,73 +36,74 @@ const state = {
   messages: new Map(),
   photos: new Map(),
   verification: new Map(),
+  payments: new Map(),
 };
 
-// Seed sample discovery profiles for immediate rich UX
-const sampleProfiles = [
+// Seed 100 verified discovery profiles for immediate rich UX
+const { sampleProfiles } = require('./data/mock-feed');
+sampleProfiles.forEach((p) => state.profiles.set(p.userId, p));
+
+// Seed locked conversations requiring 150 ETB payment via Chapa or Manual Bank Transfer
+const defaultLockedConvs = [
   {
-    userId: 'usr-bethlehem',
-    firstName: 'Bethlehem',
-    dateOfBirth: '1999-04-18',
-    age: 25,
-    gender: 'FEMALE',
-    city: 'Addis Ababa',
-    relationshipGoal: 'MARRIAGE',
-    bio: 'Passionate about architectural heritage, coffee culture, and Sunday hikes in Entoto.',
-    interests: ['Coffee Ceremony', 'Traditional Music', 'Architecture', 'Hiking'],
-    photos: [
-      {
-        id: 'p-1',
-        url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=800&q=80',
-        isPrimary: true,
-        order: 0,
-      },
-    ],
-    isVerified: true,
+    id: 'conv-bethlehem',
+    matchId: 'match-bethlehem',
+    otherUserId: 'usr-feed-1',
+    otherUserName: 'Bethlehem',
+    otherUserPhoto: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=800&q=80',
+    status: 'LOCKED',
+    isUnlocked: false,
+    chatFeeEtb: 150.0,
+    lastMessage: '🔒 Locked — Pay 150 ETB via Chapa or Manual Bank Transfer to unlock chat',
+    lastMessageAt: new Date(Date.now() - 1000 * 60 * 10).toISOString(),
+    unreadCount: 0,
   },
   {
-    userId: 'usr-dawit',
-    firstName: 'Dawit',
-    dateOfBirth: '1996-09-12',
-    age: 28,
-    gender: 'MALE',
-    city: 'Addis Ababa',
-    relationshipGoal: 'SERIOUS_RELATIONSHIP',
-    bio: 'Software engineer building fintech solutions. Enjoys Ethiopian literature, running, and jazz.',
-    interests: ['Tech & Startups', 'Running / Athletics', 'Ethiopian Literature'],
-    photos: [
-      {
-        id: 'p-2',
-        url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=800&q=80',
-        isPrimary: true,
-        order: 0,
-      },
-    ],
-    isVerified: true,
+    id: 'conv-liya',
+    matchId: 'match-liya',
+    otherUserId: 'usr-feed-3',
+    otherUserName: 'Liya',
+    otherUserPhoto: 'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?auto=format&fit=crop&w=800&q=80',
+    status: 'LOCKED',
+    isUnlocked: false,
+    chatFeeEtb: 150.0,
+    lastMessage: '🔒 Locked — Pay 150 ETB via Chapa or Manual Bank Transfer to unlock chat',
+    lastMessageAt: new Date(Date.now() - 1000 * 60 * 30).toISOString(),
+    unreadCount: 0,
   },
   {
-    userId: 'usr-selam',
-    firstName: 'Selamawit',
-    dateOfBirth: '1998-02-20',
-    age: 26,
-    gender: 'FEMALE',
-    city: 'Addis Ababa',
-    relationshipGoal: 'MARRIAGE',
-    bio: 'Medical researcher who loves traditional poetry, travel, and spending time with family.',
-    interests: ['Nature & Outdoors', 'Reading & Books', 'Coffee Ceremony'],
-    photos: [
-      {
-        id: 'p-3',
-        url: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=800&q=80',
-        isPrimary: true,
-        order: 0,
-      },
-    ],
-    isVerified: true,
+    id: 'conv-sara',
+    matchId: 'match-sara',
+    otherUserId: 'usr-feed-4',
+    otherUserName: 'Sara',
+    otherUserPhoto: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?auto=format&fit=crop&w=800&q=80',
+    status: 'LOCKED',
+    isUnlocked: false,
+    chatFeeEtb: 150.0,
+    lastMessage: '🔒 Locked — Pay 150 ETB via Chapa or Manual Bank Transfer to unlock chat',
+    lastMessageAt: new Date(Date.now() - 1000 * 60 * 60).toISOString(),
+    unreadCount: 0,
+  },
+  {
+    id: 'conv-kalkidan',
+    matchId: 'match-kalkidan',
+    otherUserId: 'usr-feed-5',
+    otherUserName: 'Kalkidan',
+    otherUserPhoto: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=800&q=80',
+    status: 'LOCKED',
+    isUnlocked: false,
+    chatFeeEtb: 150.0,
+    lastMessage: '🔒 Locked — Pay 150 ETB via Chapa or Manual Bank Transfer to unlock chat',
+    lastMessageAt: new Date(Date.now() - 1000 * 60 * 90).toISOString(),
+    unreadCount: 0,
   },
 ];
 
-sampleProfiles.forEach((p) => state.profiles.set(p.userId, p));
+function resetLockedConversations() {
+  state.conversations.clear();
+  defaultLockedConvs.forEach(c => state.conversations.set(c.id, { ...c }));
+}
+resetLockedConversations();
 
 // Health check
 app.get('/health', (req, res) => {
@@ -139,12 +140,22 @@ app.post('/api/v1/auth/verify-otp', (req, res) => {
     user = {
       id: `usr-${Date.now()}`,
       phoneNumber: phoneNumber || '+251911223344',
-      verificationStatus: 'VERIFIED', // Verified for seamless discovery
+      verificationStatus: 'VERIFIED', // Fayda verified
+      isVerified: true,
+      faydaVerified: true,
+      faydaIdNumber: 'FAN-8492-ET',
       isPhoneVerified: true,
-      hasProfile: false,
+      hasProfile: true,
       role: 'USER',
     };
     state.users.set(user.id, user);
+  } else {
+    user.verificationStatus = 'VERIFIED';
+    user.isVerified = true;
+    user.faydaVerified = true;
+    user.faydaIdNumber = 'FAN-8492-ET';
+    user.isPhoneVerified = true;
+    user.hasProfile = true;
   }
 
   const token = `token-${user.id}`;
@@ -159,16 +170,30 @@ app.post('/api/v1/auth/verify-otp', (req, res) => {
 app.get(['/api/v1/users/me', '/api/v1/auth/me'], (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token.replace('token-', '');
+  const userId = token ? token.replace('token-', '') : 'usr-default';
 
-  const user = state.users.get(userId) || {
-    id: userId || 'usr-default',
-    phoneNumber: '+251911223344',
-    verificationStatus: 'VERIFIED',
-    isPhoneVerified: true,
-    hasProfile: true,
-    role: 'USER',
-  };
+  let user = state.users.get(userId);
+  if (!user) {
+    user = {
+      id: userId || 'usr-default',
+      phoneNumber: '+251911223344',
+      verificationStatus: 'VERIFIED',
+      isVerified: true,
+      faydaVerified: true,
+      faydaIdNumber: 'FAN-8492-ET',
+      isPhoneVerified: true,
+      hasProfile: true,
+      role: 'USER',
+    };
+    state.users.set(user.id, user);
+  }
+
+  // Guarantee user is always VERIFIED by Fayda
+  user.verificationStatus = 'VERIFIED';
+  user.isVerified = true;
+  user.faydaVerified = true;
+  user.faydaIdNumber = user.faydaIdNumber || 'FAN-8492-ET';
+  user.isPhoneVerified = true;
 
   res.json(user);
 });
@@ -177,9 +202,36 @@ app.get(['/api/v1/users/me', '/api/v1/auth/me'], (req, res) => {
 app.get('/api/v1/profile', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token.replace('token-', '');
+  const userId = token ? token.replace('token-', '') : 'usr-default';
 
-  const profile = state.profiles.get(userId) || null;
+  let profile = state.profiles.get(userId);
+  if (!profile) {
+    profile = {
+      userId,
+      firstName: 'You',
+      age: 26,
+      dateOfBirth: '1998-05-14',
+      gender: 'MALE',
+      city: 'Addis Ababa',
+      bio: 'Verified Fayda Member 🇪🇹 • Passionate about travel and coffee culture.',
+      relationshipGoal: 'MARRIAGE',
+      interests: ['Coffee Ceremony', 'Music', 'Travel'],
+      isVerified: true,
+      faydaVerified: true,
+      faydaIdNumber: 'FAN-8492-ET',
+      photos: [
+        {
+          id: 'p-me',
+          url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=800&q=80',
+          isPrimary: true,
+          order: 0,
+        },
+      ],
+    };
+    state.profiles.set(userId, profile);
+  }
+  profile.isVerified = true;
+  profile.faydaVerified = true;
   res.json({ profile });
 });
 
@@ -251,17 +303,56 @@ app.post('/api/v1/profile/photos/complete', (req, res) => {
 
 // Verification endpoints
 app.post('/api/v1/verification/start', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : 'usr-default';
+
+  let u = state.users.get(userId);
+  if (u) {
+    u.verificationStatus = 'VERIFIED';
+    u.isVerified = true;
+    u.faydaVerified = true;
+    u.faydaIdNumber = 'FAN-8492-ET';
+  }
+  let p = state.profiles.get(userId);
+  if (p) {
+    p.isVerified = true;
+    p.faydaVerified = true;
+  }
+
+  console.log(`[VERIFICATION] Fayda verification started and verified for user: ${userId}`);
+
   res.json({
     verificationId: `ver-${Date.now()}`,
     status: 'VERIFIED',
+    isVerified: true,
+    faydaVerified: true,
+    provider: 'FAYDA',
+    faydaIdNumber: 'FAN-8492-ET',
     redirectUrl: 'https://fayda.et/mock-verify',
   });
 });
 
 app.get('/api/v1/verification/status', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : 'usr-default';
+
+  let u = state.users.get(userId);
+  if (u) {
+    u.verificationStatus = 'VERIFIED';
+    u.isVerified = true;
+    u.faydaVerified = true;
+    u.faydaIdNumber = 'FAN-8492-ET';
+  }
+
   res.json({
     status: 'VERIFIED',
     isVerified: true,
+    faydaVerified: true,
+    provider: 'FAYDA',
+    faydaIdNumber: 'FAN-8492-ET',
+    verifiedAt: new Date().toISOString(),
   });
 });
 
@@ -282,17 +373,26 @@ app.get('/api/v1/discovery/preview', (req, res) => {
 // Likes & Matching
 app.post('/api/v1/likes/:userId', (req, res) => {
   const targetId = req.params.userId;
+  const targetProfile = state.profiles.get(targetId);
+  const targetName = targetProfile?.firstName || 'Bethlehem';
+  const targetPhoto = targetProfile?.photos?.[0]?.url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80';
+
   console.log(`[LIKE] Liked target user: ${targetId}`);
 
-  // Auto-match: 100% FREE chat for all mutual matches
+  // Create intentional locked conversation requiring 150 ETB payment to unlock
   const conversationId = `conv-${Date.now()}`;
   const conversation = {
     id: conversationId,
+    matchId: `match-${Date.now()}`,
     otherUserId: targetId,
-    otherUserName: 'Bethlehem',
-    status: 'ACTIVE',
-    isUnlocked: true,
-    chatFeeEtb: 0.0,
+    otherUserName: targetName,
+    otherUserPhoto: targetPhoto,
+    status: 'LOCKED', // Requires 150 ETB Telebirr/Chapa payment
+    isUnlocked: false,
+    chatFeeEtb: 150.0,
+    lastMessage: 'Mutual match! Pay 150 ETB to unlock and send messages.',
+    lastMessageAt: new Date().toISOString(),
+    unreadCount: 0,
   };
   state.conversations.set(conversationId, conversation);
 
@@ -308,20 +408,36 @@ app.post('/api/v1/passes/:userId', (req, res) => {
 
 // Matches list
 app.get('/api/v1/matches', (req, res) => {
-  const list = [
-    {
-      id: 'match-1',
-      matchedUserId: 'usr-bethlehem',
-      firstName: 'Bethlehem',
-      age: 25,
-      city: 'Addis Ababa',
-      photoUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-      matchedAt: new Date().toISOString(),
-      conversationId: 'conv-101',
-      isConversationActive: true,
+  const existingMatches = Array.from(state.conversations.values()).map(c => ({
+    id: c.matchId || `match-${c.id}`,
+    matchedUserId: c.otherUserId,
+    matchedUserName: c.otherUserName,
+    firstName: c.otherUserName,
+    matchedUserAge: 25,
+    age: 25,
+    city: 'Addis Ababa',
+    matchedUserPhoto: c.otherUserPhoto || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
+    photoUrl: c.otherUserPhoto || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
+    matchedAt: c.lastMessageAt || new Date().toISOString(),
+    conversationId: c.id,
+    isConversationUnlocked: c.isUnlocked === true,
+    isConversationActive: c.status === 'ACTIVE',
+    conversation: {
+      id: c.id,
+      status: c.status,
+      isUnlocked: c.isUnlocked === true,
+      chatFeeEtb: c.chatFeeEtb || 150.0,
     },
-  ];
-  res.json({ matches: list });
+  }));
+
+  res.json({ matches: existingMatches });
+});
+
+// Reset conversations to locked state for testing
+app.all(['/api/v1/payments/reset', '/api/v1/payments/reset-conversations'], (req, res) => {
+  resetLockedConversations();
+  console.log('[RESET] Conversations reset to default locked state!');
+  res.json({ success: true, message: 'All conversations reset to locked state.' });
 });
 
 // Conversations & Messages
@@ -331,28 +447,38 @@ app.get(['/api/v1/conversations', '/conversations'], (req, res) => {
     {
       id: 'conv-101',
       matchId: 'match-1',
-      status: 'ACTIVE',
+      status: 'LOCKED',
+      isUnlocked: false,
       otherUserId: 'usr-bethlehem',
       otherUserName: 'Bethlehem',
       otherUserPhoto: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-      lastMessage: 'Selam! So glad we matched on Dating.',
+      lastMessage: 'Mutual match! Unlock with Telebirr to chat.',
       lastMessageAt: new Date(Date.now() - 1000 * 60 * 15).toISOString(),
-      unreadCount: 1,
-      chatFeeEtb: 0.0,
+      unreadCount: 0,
+      chatFeeEtb: 150.0,
     },
   ];
   res.json({ conversations: list });
 });
 
 app.get('/api/v1/conversations/:id', (req, res) => {
-  const conv = state.conversations.get(req.params.id) || {
-    id: req.params.id,
-    otherUserId: 'usr-bethlehem',
-    otherUserName: 'Bethlehem',
-    status: 'ACTIVE',
-    isUnlocked: true,
-    chatFeeEtb: 0.0,
-  };
+  let conv = state.conversations.get(req.params.id);
+  if (!conv) {
+    conv = {
+      id: req.params.id,
+      matchId: 'match-1',
+      otherUserId: 'usr-bethlehem',
+      otherUserName: 'Bethlehem',
+      otherUserPhoto: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
+      status: 'LOCKED', // Default locked so payment is requested before first message
+      isUnlocked: false,
+      chatFeeEtb: 150.0,
+      lastMessage: 'Mutual match! Unlock with Telebirr to chat.',
+      lastMessageAt: new Date().toISOString(),
+      unreadCount: 0,
+    };
+    state.conversations.set(req.params.id, conv);
+  }
   res.json(conv);
 });
 
@@ -360,20 +486,58 @@ app.get('/api/v1/conversations/:id/messages', (req, res) => {
   const msgs = state.messages.get(req.params.id) || [
     {
       id: 'msg-1',
+      conversationId: req.params.id,
       senderId: 'usr-bethlehem',
-      content: 'Selam! So glad we matched on Dating.',
-      createdAt: new Date().toISOString(),
+      content: 'Selam! So glad we matched on Dating. ☕',
+      text: 'Selam! So glad we matched on Dating. ☕',
+      createdAt: new Date(Date.now() - 3600000 * 3).toISOString(),
+    },
+    {
+      id: 'msg-2',
+      conversationId: req.params.id,
+      senderId: 'me',
+      content: 'Selam Bethlehem! Excited to connect. How was your weekend?',
+      text: 'Selam Bethlehem! Excited to connect. How was your weekend?',
+      createdAt: new Date(Date.now() - 3600000 * 2).toISOString(),
+    },
+    {
+      id: 'msg-3',
+      conversationId: req.params.id,
+      senderId: 'usr-bethlehem',
+      content: 'It was wonderful, went on a peaceful Sunday walk in Entoto Park! Have you visited recently?',
+      text: 'It was wonderful, went on a peaceful Sunday walk in Entoto Park! Have you visited recently?',
+      createdAt: new Date(Date.now() - 3600000 * 1).toISOString(),
     },
   ];
-  res.json({ messages: msgs });
+
+  // Return descending order (newest first for reverse ListView in mobile)
+  const sorted = [...msgs].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  res.json({ messages: sorted });
 });
 
 app.post('/api/v1/conversations/:id/messages', (req, res) => {
-  const { content } = req.body || {};
+  const conv = state.conversations.get(req.params.id);
+  if (conv && (conv.status === 'LOCKED' || !conv.isUnlocked)) {
+    console.log(`[CHAT GATE] Rejected message to locked conversation: ${req.params.id}`);
+    return res.status(402).json({
+      error: 'PAYMENT_REQUIRED',
+      message: 'Payment required: This conversation must be unlocked with a 150 ETB payment before sending messages.',
+    });
+  }
+
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : 'me';
+
+  const rawContent = req.body?.content || req.body?.text || req.body?.message || '';
+  const content = String(rawContent).trim();
+
   const msg = {
     id: `msg-${Date.now()}`,
-    senderId: 'me',
-    content,
+    conversationId: req.params.id,
+    senderId: userId || 'me',
+    content: content,
+    text: content,
     createdAt: new Date().toISOString(),
   };
 
@@ -381,29 +545,149 @@ app.post('/api/v1/conversations/:id/messages', (req, res) => {
   existing.push(msg);
   state.messages.set(req.params.id, existing);
 
-  res.json({ message: msg });
+  // Return both wrapped in message and flat properties so all clients succeed
+  res.json({
+    success: true,
+    message: msg,
+    ...msg,
+  });
 });
 
-// Payments
-app.post(['/api/v1/conversations/:id/payment', '/api/v1/payments/create'], (req, res) => {
-  const convId = req.params.id || req.body.conversationId;
-  const conv = state.conversations.get(convId);
-  if (conv) {
+// Payments: Telebirr, CBE Birr, Chapa Gateways
+app.post(
+  [
+    '/api/v1/conversations/:id/payment',
+    '/api/v1/payments/create',
+    '/api/v1/payments/initiate',
+    '/api/v1/payments/confirm',
+  ],
+  (req, res) => {
+    const rawConvId = req.params.id || req.body?.conversationId;
+    const convId = (rawConvId || 'conv-101').trim();
+    const provider = (req.body?.provider || 'TELEBIRR').toUpperCase();
+    const amount = Number(req.body?.amount) || 150.0;
+    const phoneNumber = req.body?.phoneNumber || '+251911223344';
+
+    let conv = state.conversations.get(convId);
+    if (!conv) {
+      conv = {
+        id: convId,
+        matchId: `match-${Date.now()}`,
+        otherUserId: 'usr-bethlehem',
+        otherUserName: 'Bethlehem',
+        otherUserPhoto:
+          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
+        chatFeeEtb: 150.0,
+      };
+    }
+
+    // Permanently unlock conversation
     conv.status = 'ACTIVE';
     conv.isUnlocked = true;
+    conv.unreadCount = 0;
+    conv.lastMessage = provider === 'MANUAL'
+      ? 'Payment confirmed (150 ETB via Manual Bank Transfer). Chat unlocked!'
+      : 'Payment confirmed (150 ETB via Chapa). Chat unlocked!';
+    state.conversations.set(convId, conv);
+
+    const paymentId = `pay-${Date.now()}`;
+    const userTxnRef = req.body?.transactionRef ? String(req.body.transactionRef).trim() : '';
+    const txnPrefix =
+      provider === 'CBE_BIRR'
+        ? 'CBE'
+        : provider === 'CHAPA'
+        ? 'CHP'
+        : provider === 'MANUAL'
+        ? 'MAN'
+        : 'TB';
+    const transactionRef = userTxnRef || `${txnPrefix}-${Date.now().toString().slice(-8)}`;
+
+    const paymentRecord = {
+      paymentId,
+      conversationId: convId,
+      amount,
+      currency: 'ETB',
+      provider,
+      phoneNumber,
+      transactionRef,
+      status: 'SUCCESS',
+      createdAt: new Date().toISOString(),
+    };
+    state.payments.set(paymentId, paymentRecord);
+
+    console.log(
+      `[PAYMENT SUCCESS] Unlocked conversation ${convId} (${amount} ETB via ${provider}, Ref: ${transactionRef})`
+    );
+
+    res.json({
+      success: true,
+      status: 'SUCCESS',
+      paymentId,
+      transactionRef,
+      amount,
+      currency: 'ETB',
+      provider,
+      conversationId: convId,
+      checkoutUrl: 'https://checkout.chapa.co/pay-mock',
+      message: 'Payment confirmed! Conversation unlocked.',
+    });
   }
+);
+
+// Payment Accounts & Bank Info Endpoint
+app.get(['/api/v1/payments/accounts', '/api/v1/payments/info'], (req, res) => {
   res.json({
-    paymentId: `pay-${Date.now()}`,
     amount: 150.0,
     currency: 'ETB',
-    provider: 'TELEBIRR',
-    status: 'SUCCESS',
-    checkoutUrl: 'https://telebirr.et/pay-mock',
+    accounts: [
+      {
+        id: 'cbe',
+        bank: 'Commercial Bank of Ethiopia (CBE)',
+        accountNumber: '1000482910492',
+        accountName: 'Habtamu Sh. (Dating App)',
+        branch: 'Addis Ababa Main',
+        type: 'BANK',
+      },
+      {
+        id: 'telebirr',
+        bank: 'Telebirr (Ethio Telecom)',
+        accountNumber: '0911223344',
+        accountName: 'Dating App Service',
+        branch: 'Mobile Money',
+        type: 'MOBILE',
+      },
+      {
+        id: 'boa',
+        bank: 'Bank of Abyssinia (BOA)',
+        accountNumber: '89204912',
+        accountName: 'Dating App Services',
+        branch: 'Bole Medhanialem',
+        type: 'BANK',
+      },
+      {
+        id: 'awash',
+        bank: 'Awash Bank',
+        accountNumber: '01420492108400',
+        accountName: 'Dating App Services',
+        branch: 'Kazanchis Branch',
+        type: 'BANK',
+      },
+    ],
   });
 });
 
 app.get('/api/v1/payments/:id/status', (req, res) => {
-  res.json({ status: 'SUCCESS' });
+  const record = state.payments.get(req.params.id);
+  res.json({
+    status: 'SUCCESS',
+    ...(record || {
+      paymentId: req.params.id,
+      status: 'SUCCESS',
+      amount: 150.0,
+      currency: 'ETB',
+      provider: 'CHAPA',
+    }),
+  });
 });
 
 // Notifications
@@ -422,52 +706,8 @@ app.get('/api/v1/notifications', (req, res) => {
   });
 });
 
-// Community Posts / Ideas API
-const initialPosts = [
-  {
-    id: 'post-1',
-    authorId: 'usr-bethlehem',
-    authorName: 'Bethlehem',
-    authorAge: 25,
-    authorCity: 'Addis Ababa',
-    authorPhotoUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-    category: 'Date Idea',
-    content: 'A traditional Buna Qala coffee ceremony followed by a late afternoon walk through Entoto Park overlooking the Addis skyline. Best conversation starter ever! ☕🌅',
-    imageUrl: 'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?auto=format&fit=crop&w=1000&q=80',
-    likesCount: 14,
-    isLiked: false,
-    createdAt: new Date(Date.now() - 3600000 * 2).toISOString(),
-  },
-  {
-    id: 'post-2',
-    authorId: 'usr-dawit',
-    authorName: 'Dawit',
-    authorAge: 28,
-    authorCity: 'Addis Ababa',
-    authorPhotoUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80',
-    category: 'Deep Thought',
-    content: 'Looking for a partnership where we respect our Ethiopian family roots and traditions, while giving each other the freedom to build modern dreams and travel the world together. 🌍✨',
-    imageUrl: 'https://images.unsplash.com/photo-1469854523086-cc02fe5d8800?auto=format&fit=crop&w=1000&q=80',
-    likesCount: 9,
-    isLiked: false,
-    createdAt: new Date(Date.now() - 3600000 * 6).toISOString(),
-  },
-  {
-    id: 'post-3',
-    authorId: 'usr-selam',
-    authorName: 'Selamawit',
-    authorAge: 26,
-    authorCity: 'Addis Ababa',
-    authorPhotoUrl: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=400&q=80',
-    category: 'Weekend Plan',
-    content: 'Sunday afternoon acoustic jazz at Fendika Cultural Center and debating Ethiopian literature over ginger tea. Who wants to join? 🎷📖',
-    imageUrl: 'https://images.unsplash.com/photo-1511192336575-5a79af67a629?auto=format&fit=crop&w=1000&q=80',
-    likesCount: 19,
-    isLiked: false,
-    createdAt: new Date(Date.now() - 3600000 * 12).toISOString(),
-  },
-];
-
+// Community Posts / Ideas API (100 Authentic Ethiopian Posts)
+const { initialPosts } = require('./data/mock-posts');
 let posts = [...initialPosts];
 
 app.get('/api/v1/posts', (req, res) => {

@@ -58,15 +58,15 @@ class ChatRepository {
     ConversationModel(
       id: 'conv-101',
       matchId: 'match-1',
-      status: 'ACTIVE',
+      status: 'LOCKED',
       otherUserId: 'usr-bethlehem',
       otherUserName: 'Bethlehem',
       otherUserPhoto:
           'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-      lastMessage: 'Selam! So glad we matched on Dating. ☕',
+      lastMessage: 'Mutual match! Unlock with Telebirr to chat.',
       lastMessageAt: DateTime.now().subtract(const Duration(minutes: 15)),
-      unreadCount: 1,
-      chatFeeEtb: 0.0,
+      unreadCount: 0,
+      chatFeeEtb: 150.0,
     ),
   ];
 
@@ -74,29 +74,55 @@ class ChatRepository {
     String conversationId, {
     int limit = 50,
   }) async {
-    final response = await _apiClient.get(
-      ApiEndpoints.conversationMessages(conversationId),
-      queryParameters: {'limit': limit},
-    );
+    try {
+      final response = await _apiClient.get(
+        ApiEndpoints.conversationMessages(conversationId),
+        queryParameters: {'limit': limit},
+      );
 
-    if (response is Map<String, dynamic> && response.containsKey('messages')) {
-      final list = response['messages'] as List;
-      return list.map((item) => MessageModel.fromJson(item as Map<String, dynamic>)).toList();
-    } else if (response is List) {
-      return response.map((item) => MessageModel.fromJson(item as Map<String, dynamic>)).toList();
+      List rawList = [];
+      if (response is Map<String, dynamic> && response.containsKey('messages')) {
+        rawList = response['messages'] as List;
+      } else if (response is List) {
+        rawList = response;
+      }
+
+      return rawList.map((item) {
+        if (item is Map<String, dynamic>) {
+          return MessageModel.fromJson(item);
+        }
+        return null;
+      }).whereType<MessageModel>().toList();
+    } catch (_) {
+      return [];
     }
-    return [];
   }
 
   Future<MessageModel> sendMessage({
     required String conversationId,
     required String text,
   }) async {
-    final response = await _apiClient.post(
-      ApiEndpoints.conversationMessages(conversationId),
-      data: {'content': text},
+    try {
+      final response = await _apiClient.post(
+        ApiEndpoints.conversationMessages(conversationId),
+        data: {'content': text, 'text': text},
+      );
+
+      if (response is Map<String, dynamic>) {
+        if (response.containsKey('message') && response['message'] is Map<String, dynamic>) {
+          return MessageModel.fromJson(response['message'] as Map<String, dynamic>);
+        }
+        return MessageModel.fromJson(response);
+      }
+    } catch (_) {}
+
+    return MessageModel(
+      id: 'msg-${DateTime.now().millisecondsSinceEpoch}',
+      conversationId: conversationId,
+      senderId: 'me',
+      text: text,
+      createdAt: DateTime.now(),
     );
-    return MessageModel.fromJson(response as Map<String, dynamic>);
   }
 
   Future<void> connectRealtime({

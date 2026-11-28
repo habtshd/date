@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../data/profile_repository.dart';
 
 class PhotosSetupScreen extends ConsumerStatefulWidget {
@@ -46,11 +47,10 @@ class _PhotosSetupScreenState extends ConsumerState<PhotosSetupScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to select photo: $e'),
-            backgroundColor: AppTheme.accentCoral,
-          ),
+        AppDialog.showError(
+          context,
+          title: 'Photo Selection Error',
+          message: 'Failed to select photo: $e',
         );
       }
     } finally {
@@ -64,11 +64,10 @@ class _PhotosSetupScreenState extends ConsumerState<PhotosSetupScreen> {
 
   void _finishSetup() {
     if (_photos.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please add at least one clear profile photo'),
-          backgroundColor: AppTheme.accentCoral,
-        ),
+      AppDialog.showWarning(
+        context,
+        title: 'Photo Required',
+        message: 'Please add at least one clear profile photo to continue.',
       );
       return;
     }

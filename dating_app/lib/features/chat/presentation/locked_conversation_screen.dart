@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../domain/conversation_model.dart';
 import '../../payments/data/payment_repository.dart';
 
@@ -36,7 +37,7 @@ class _LockedConversationScreenState
 
       if (mounted) {
         // Navigate to payment checkout/confirmation screen
-        context.push(
+        await context.push(
           '/payments/checkout',
           extra: {
             'conversationId': widget.conversation.id,
@@ -44,14 +45,16 @@ class _LockedConversationScreenState
             'userName': widget.conversation.otherUserName,
           },
         );
+        if (mounted) {
+          widget.onUnlocked?.call();
+        }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to initiate payment: $e'),
-            backgroundColor: AppTheme.accentCoral,
-          ),
+        AppDialog.showError(
+          context,
+          title: 'Payment Error',
+          message: 'Failed to initiate payment: $e',
         );
       }
     } finally {
@@ -181,7 +184,7 @@ class _LockedConversationScreenState
               const SizedBox(height: 12),
               Center(
                 child: Text(
-                  'Supported via Telebirr, CBE Birr, and Chapa',
+                  'Supported via Chapa (Online) & Manual Bank Transfer',
                   style: TextStyle(
                     fontSize: 12,
                     color: AppTheme.textMuted,

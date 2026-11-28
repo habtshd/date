@@ -1,0 +1,14 @@
+{
+  "name": "dating-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Identity-Verified Ethiopian Dating Platform",
+  "scripts": {
+    "dev": "npm --prefix web run dev",
+    "dev:web": "npm --prefix web run dev",
+    "dev:backend": "npm --prefix backend run dev:standalone",
+    "dev:admin": "npm --prefix admin run dev",
+    "flutter:clean": "powershell -Command \"Get-Process -Name dart* -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; cmd /c 'rmdir /s /q dating_app\\build 2>nul & rmdir /s /q dating_app\\linux\\flutter\\ephemeral 2>nul'\"",
+    "flutter:run": "cd dating_app && flutter run"
+  }
+}

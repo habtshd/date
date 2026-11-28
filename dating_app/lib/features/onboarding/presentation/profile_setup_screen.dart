@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_text_field.dart';
 import '../domain/user_profile.dart';
 import 'controllers/onboarding_controllers.dart';
@@ -97,11 +98,10 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
     }
 
     if (age < 18) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('You must be at least 18 years old to join.'),
-          backgroundColor: AppTheme.accentCoral,
-        ),
+      AppDialog.showWarning(
+        context,
+        title: 'Age Requirement',
+        message: 'You must be at least 18 years old to join.',
       );
       return;
     }
@@ -124,8 +124,10 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
       } else {
         final err = ref.read(profileControllerProvider).error ??
             'Could not save your profile. Try again.';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(err), backgroundColor: AppTheme.accentCoral),
+        AppDialog.showError(
+          context,
+          title: 'Save Profile Failed',
+          message: err,
         );
       }
     }

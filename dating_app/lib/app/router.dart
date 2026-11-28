@@ -68,7 +68,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           final paymentResult = extra['paymentResult'] as PaymentInitResult? ??
               const PaymentInitResult(
                 paymentId: '',
-                amount: 50.0,
+                amount: 150.0,
                 currency: 'ETB',
               );
           final userName = extra['userName']?.toString() ?? 'Match';
