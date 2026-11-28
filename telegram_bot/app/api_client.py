@@ -1,0 +1,484 @@
+"""Async HTTP client wrapping the Ethiopian Dating Platform backend API."""
+
+from __future__ import annotations
+
+from typing import Any, Optional
+
+import httpx
+
+from .constants import DEFAULT_INTERESTS
+from .storage import SessionStore, UserSession
+
+
+class ApiError(Exception):
+    """Structured API error surfaced to bot handlers."""
+
+    def __init__(
+        self,
+        message: str,
+        status_code: int = 500,
+        code: str = "API_ERROR",
+        payload: Optional[dict[str, Any]] = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+        self.code = code
+        self.payload = payload or {}
+
+    @property
+    def is_unauthorized(self) -> bool:
+        return self.status_code == 401
+
+    @property
+    def is_payment_required(self) -> bool:
+        return self.status_code == 402 or self.code == "PAYMENT_REQUIRED"
+
+    @property
+    def is_verification_required(self) -> bool:
+        return self.status_code == 403 and "VERIF" in self.code.upper()
+
+
+class BackendApiClient:
+    """Typed async client for all backend endpoints used by the Telegram bot."""
+
+    def __init__(
+        self,
+        base_url: str,
+        session_store: SessionStore,
+        transport: Optional[httpx.AsyncBaseTransport] = None,
+        timeout: float = 20.0,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.session_store = session_store
+        self.client = httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=timeout,
+            transport=transport,
+        )
+
+    async def close(self) -> None:
+        await self.client.aclose()
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        session: Optional[UserSession] = None,
+        json_body: Optional[dict[str, Any]] = None,
+        params: Optional[dict[str, Any]] = None,
+        retry_on_401: bool = True,
+    ) -> dict[str, Any]:
+        headers: dict[str, str] = {"Accept": "application/json"}
+        if session and session.access_token:
+            headers["Authorization"] = f"Bearer {session.access_token}"
+
+        response = await self.client.request(
+            method=method,
+            url=path,
+            headers=headers,
+            json=json_body,
+            params=params,
+        )
+
+        if response.status_code == 401 and retry_on_401 and session and session.refresh_token:
+            refreshed = await self._try_refresh(session)
+            if refreshed:
+                return await self._request(
+                    method,
+                    path,
+                    session=session,
+                    json_body=json_body,
+                    params=params,
+                    retry_on_401=False,
+                )
+
+        if response.status_code >= 400:
+            try:
+                data = response.json()
+            except Exception:
+                data = {}
+            msg = (
+                data.get("message")
+                or data.get("error")
+                or f"Request failed ({response.status_code})"
+            )
+            code = str(data.get("error") or data.get("code") or f"HTTP_{response.status_code}")
+            raise ApiError(msg, status_code=response.status_code, code=code, payload=data)
+
+        if not response.content:
+            return {"success": True}
+        data = response.json()
+        if isinstance(data, list):
+            return {"items": data}
+        return data
+
+    async def _try_refresh(self, session: UserSession) -> bool:
+        try:
+            resp = await self.client.post(
+                "/auth/refresh",
+                json={"refreshToken": session.refresh_token},
+            )
+            if resp.status_code >= 400:
+                return False
+            data = resp.json()
+            new_access = data.get("accessToken") or ""
+            new_refresh = data.get("refreshToken") or session.refresh_token
+            if not new_access:
+                return False
+            session.access_token = new_access
+            session.refresh_token = new_refresh
+            await self.session_store.save(session)
+            return True
+        except Exception:
+            return False
+
+    # ------------------------------------------------------------------
+    # Auth
+    # ------------------------------------------------------------------
+    async def send_otp(self, phone_number: str) -> dict[str, Any]:
+        return await self._request(
+            "POST",
+            "/auth/send-otp",
+            json_body={"phoneNumber": phone_number},
+        )
+
+    async def verify_otp(
+        self,
+        session: UserSession,
+        phone_number: str,
+        code: str,
+    ) -> UserSession:
+        data = await self._request(
+            "POST",
+            "/auth/verify-otp",
+            json_body={"phoneNumber": phone_number, "code": code},
+            retry_on_401=False,
+        )
+        user_data = data.get("user") if isinstance(data.get("user"), dict) else data
+        session.access_token = str(data.get("accessToken") or "")
+        session.refresh_token = str(data.get("refreshToken") or "")
+        session.user_id = str(user_data.get("id") or session.user_id)
+        session.phone_number = str(user_data.get("phoneNumber") or phone_number)
+        session.verification_status = str(
+            user_data.get("verificationStatus")
+            or ("VERIFIED" if user_data.get("isVerified") else "UNVERIFIED")
+        )
+        session.has_profile = bool(user_data.get("hasProfile", False))
+        await self.session_store.save(session)
+        return session
+
+    async def get_me(self, session: UserSession) -> dict[str, Any]:
+        data = await self._request("GET", "/users/me", session=session)
+        user = data.get("user") if isinstance(data.get("user"), dict) else data
+        if user:
+            session.user_id = str(user.get("id") or session.user_id)
+            session.phone_number = str(user.get("phoneNumber") or session.phone_number)
+            session.verification_status = str(
+                user.get("verificationStatus")
+                or ("VERIFIED" if user.get("isVerified") else session.verification_status)
+            )
+            if "hasProfile" in user:
+                session.has_profile = bool(user["hasProfile"])
+            await self.session_store.save(session)
+        return user
+
+    async def logout(self, session: UserSession) -> None:
+        try:
+            await self._request("POST", "/auth/logout", session=session, retry_on_401=False)
+        except Exception:
+            pass
+        await self.session_store.delete(session.telegram_id)
+
+    # ------------------------------------------------------------------
+    # Profile, Preferences, Interests & Photos
+    # ------------------------------------------------------------------
+    async def get_profile(self, session: UserSession) -> Optional[dict[str, Any]]:
+        try:
+            data = await self._request("GET", "/profile", session=session)
+            profile = data.get("profile") if isinstance(data.get("profile"), dict) else data
+            if not profile or not profile.get("firstName"):
+                return None
+            return profile
+        except ApiError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+
+    async def save_profile(
+        self,
+        session: UserSession,
+        payload: dict[str, Any],
+        is_update: bool = False,
+    ) -> dict[str, Any]:
+        method = "PATCH" if is_update else "POST"
+        data = await self._request(method, "/profile", session=session, json_body=payload)
+        session.has_profile = True
+        await self.session_store.save(session)
+        return data.get("profile") if isinstance(data.get("profile"), dict) else data
+
+    async def get_preferences(self, session: UserSession) -> dict[str, Any]:
+        try:
+            data = await self._request("GET", "/profile/preferences", session=session)
+            prefs = data.get("preferences") if isinstance(data.get("preferences"), dict) else data
+            return prefs or {}
+        except ApiError:
+            return {}
+
+    async def save_preferences(
+        self, session: UserSession, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        data = await self._request("PUT", "/profile/preferences", session=session, json_body=payload)
+        return data.get("preferences") if isinstance(data.get("preferences"), dict) else data
+
+    async def get_interests(self, session: UserSession) -> list[dict[str, str]]:
+        try:
+            data = await self._request("GET", "/profile/interests", session=session)
+            raw = data.get("interests") or data.get("items") or []
+            parsed = [
+                {"id": str(item.get("id", item)), "name": str(item.get("name", item))}
+                if isinstance(item, dict)
+                else {"id": str(item), "name": str(item)}
+                for item in raw
+            ]
+            if parsed:
+                return parsed
+        except Exception:
+            pass
+        return DEFAULT_INTERESTS
+
+    async def set_interests(self, session: UserSession, interest_ids: list[str]) -> dict[str, Any]:
+        return await self._request(
+            "POST",
+            "/profile/interests",
+            session=session,
+            json_body={"interestIds": interest_ids},
+        )
+
+    async def upload_photo(
+        self,
+        session: UserSession,
+        image_bytes: bytes,
+        mime_type: str = "image/jpeg",
+        is_primary: bool = True,
+    ) -> dict[str, Any]:
+        meta = await self._request(
+            "POST",
+            "/profile/photos/upload-url",
+            session=session,
+            json_body={"mimeType": mime_type},
+        )
+        upload_url = str(meta.get("uploadUrl") or "")
+        storage_key = str(meta.get("storageKey") or "")
+        if upload_url:
+            await self.client.put(
+                upload_url,
+                content=image_bytes,
+                headers={"Content-Type": mime_type},
+            )
+        completed = await self._request(
+            "POST",
+            "/profile/photos/complete",
+            session=session,
+            json_body={"storageKey": storage_key, "isPrimary": is_primary},
+        )
+        return completed.get("photo") if isinstance(completed.get("photo"), dict) else completed
+
+    async def delete_photo(self, session: UserSession, photo_id: str) -> None:
+        await self._request("DELETE", f"/profile/photos/{photo_id}", session=session)
+
+    async def set_primary_photo(self, session: UserSession, photo_id: str) -> None:
+        await self._request("PATCH", f"/profile/photos/{photo_id}/primary", session=session)
+
+    # ------------------------------------------------------------------
+    # Identity Verification (Fayda)
+    # ------------------------------------------------------------------
+    async def start_verification(
+        self, session: UserSession, provider: str = "FAYDA"
+    ) -> dict[str, Any]:
+        data = await self._request(
+            "POST",
+            "/verification/start",
+            session=session,
+            json_body={"provider": provider},
+        )
+        status = str(data.get("status") or ("VERIFIED" if data.get("isVerified") else "PENDING"))
+        session.verification_status = status
+        await self.session_store.save(session)
+        return data
+
+    async def get_verification_status(self, session: UserSession) -> dict[str, Any]:
+        data = await self._request("GET", "/verification/status", session=session)
+        status = str(data.get("status") or ("VERIFIED" if data.get("isVerified") else "UNVERIFIED"))
+        session.verification_status = status
+        await self.session_store.save(session)
+        return data
+
+    # ------------------------------------------------------------------
+    # Discovery, Likes & Passes
+    # ------------------------------------------------------------------
+    async def get_discovery(
+        self, session: UserSession, preview_only: bool = False
+    ) -> list[dict[str, Any]]:
+        endpoint = "/discovery/preview" if preview_only else "/discovery"
+        data = await self._request("GET", endpoint, session=session)
+        return list(data.get("profiles") or [])
+
+    async def like_user(self, session: UserSession, target_user_id: str) -> dict[str, Any]:
+        return await self._request("POST", f"/likes/{target_user_id}", session=session)
+
+    async def pass_user(self, session: UserSession, target_user_id: str) -> dict[str, Any]:
+        return await self._request("POST", f"/passes/{target_user_id}", session=session)
+
+    # ------------------------------------------------------------------
+    # Matches, Conversations & Messages
+    # ------------------------------------------------------------------
+    async def get_matches(self, session: UserSession) -> list[dict[str, Any]]:
+        data = await self._request("GET", "/matches", session=session)
+        return list(data.get("matches") or [])
+
+    async def unmatch(self, session: UserSession, match_id: str) -> None:
+        await self._request("DELETE", f"/matches/{match_id}", session=session)
+
+    async def get_conversations(self, session: UserSession) -> list[dict[str, Any]]:
+        data = await self._request("GET", "/conversations", session=session)
+        return list(data.get("conversations") or [])
+
+    async def get_conversation(
+        self, session: UserSession, conversation_id: str
+    ) -> dict[str, Any]:
+        data = await self._request("GET", f"/conversations/{conversation_id}", session=session)
+        if isinstance(data.get("conversation"), dict):
+            return data["conversation"]
+        return data
+
+    async def get_messages(
+        self, session: UserSession, conversation_id: str
+    ) -> list[dict[str, Any]]:
+        data = await self._request(
+            "GET", f"/conversations/{conversation_id}/messages", session=session
+        )
+        return list(data.get("messages") or [])
+
+    async def send_message(
+        self, session: UserSession, conversation_id: str, text: str
+    ) -> dict[str, Any]:
+        data = await self._request(
+            "POST",
+            f"/conversations/{conversation_id}/messages",
+            session=session,
+            json_body={"content": text, "text": text},
+        )
+        if isinstance(data.get("message"), dict):
+            return data["message"]
+        return data
+
+    # ------------------------------------------------------------------
+    # Payments (Chapa, Telebirr, CBE Birr, Manual Bank Transfer)
+    # ------------------------------------------------------------------
+    async def get_payment_accounts(self, session: UserSession) -> dict[str, Any]:
+        try:
+            return await self._request("GET", "/payments/accounts", session=session)
+        except ApiError:
+            return {
+                "amount": 150.0,
+                "currency": "ETB",
+                "accounts": [
+                    {
+                        "id": "cbe",
+                        "bank": "Commercial Bank of Ethiopia (CBE)",
+                        "accountNumber": "1000482910492",
+                        "accountName": "Habtamu Sh. (Dating App)",
+                        "branch": "Addis Ababa Main",
+                    },
+                    {
+                        "id": "telebirr",
+                        "bank": "Telebirr (Ethio Telecom)",
+                        "accountNumber": "0911223344",
+                        "accountName": "Dating App Service",
+                        "branch": "Mobile Money",
+                    },
+                ],
+            }
+
+    async def create_payment(
+        self,
+        session: UserSession,
+        conversation_id: str,
+        provider: str,
+        phone_number: Optional[str] = None,
+        transaction_ref: Optional[str] = None,
+        amount: float = 150.0,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "conversationId": conversation_id,
+            "provider": provider.upper(),
+            "amount": amount,
+        }
+        if phone_number:
+            body["phoneNumber"] = phone_number
+        if transaction_ref:
+            body["transactionRef"] = transaction_ref
+        return await self._request("POST", "/payments/create", session=session, json_body=body)
+
+    # ------------------------------------------------------------------
+    # Community Posts / Ideas
+    # ------------------------------------------------------------------
+    async def get_posts(self, session: UserSession) -> list[dict[str, Any]]:
+        data = await self._request("GET", "/posts", session=session)
+        return list(data.get("posts") or [])
+
+    async def create_post(
+        self,
+        session: UserSession,
+        content: str,
+        category: str,
+        image_url: Optional[str] = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"content": content, "category": category}
+        if image_url:
+            body["imageUrl"] = image_url
+        data = await self._request("POST", "/posts", session=session, json_body=body)
+        return data.get("post") if isinstance(data.get("post"), dict) else data
+
+    async def like_post(self, session: UserSession, post_id: str) -> dict[str, Any]:
+        return await self._request("POST", f"/posts/{post_id}/like", session=session)
+
+    # ------------------------------------------------------------------
+    # Safety (Blocks & Reports) & Notifications
+    # ------------------------------------------------------------------
+    async def get_blocked_users(self, session: UserSession) -> list[dict[str, Any]]:
+        data = await self._request("GET", "/blocks", session=session)
+        return list(data.get("blocks") or data.get("users") or [])
+
+    async def block_user(self, session: UserSession, target_user_id: str) -> dict[str, Any]:
+        return await self._request("POST", f"/blocks/{target_user_id}", session=session)
+
+    async def unblock_user(self, session: UserSession, target_user_id: str) -> dict[str, Any]:
+        return await self._request("DELETE", f"/blocks/{target_user_id}", session=session)
+
+    async def file_report(
+        self,
+        session: UserSession,
+        reported_user_id: str,
+        reason: str,
+        description: Optional[str] = None,
+        conversation_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "reportedUserId": reported_user_id,
+            "reason": reason,
+        }
+        if description:
+            body["description"] = description
+        if conversation_id:
+            body["conversationId"] = conversation_id
+        return await self._request("POST", "/reports", session=session, json_body=body)
+
+    async def get_notifications(self, session: UserSession) -> list[dict[str, Any]]:
+        data = await self._request("GET", "/notifications", session=session)
+        return list(data.get("notifications") or [])
+
+    async def mark_all_notifications_read(self, session: UserSession) -> None:
+        await self._request("POST", "/notifications/read-all", session=session)

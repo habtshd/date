@@ -1,0 +1,524 @@
+"""5-step Onboarding & Profile management handlers."""
+
+from __future__ import annotations
+
+from aiogram import Bot, F, Router
+from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
+from aiogram.types import CallbackQuery, Message
+
+from ..api_client import ApiError, BackendApiClient
+from ..constants import MENU_PROFILE
+from ..formatters import calculate_age, format_my_profile
+from ..keyboards import (
+    city_keyboard,
+    gender_keyboard,
+    interests_keyboard,
+    main_menu_keyboard,
+    onboarding_photo_keyboard,
+    profile_actions_keyboard,
+    relationship_goal_keyboard,
+    verification_prompt_keyboard,
+)
+from ..states import OnboardingStates
+from ..storage import SessionStore
+from .helpers import ensure_user_ready, handle_api_error
+
+router = Router(name="onboarding")
+
+
+@router.message(Command("profile"))
+@router.message(F.text == MENU_PROFILE)
+async def show_my_profile(
+    message: Message,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(message, store, api)
+    if not session:
+        return
+
+    try:
+        profile = await api.get_profile(session)
+        user = await api.get_me(session)
+        prefs = await api.get_preferences(session)
+    except ApiError as exc:
+        await handle_api_error(message, exc, store, state)
+        return
+
+    if not profile:
+        await state.set_state(OnboardingStates.waiting_for_first_name)
+        await message.answer(
+            "📝 <b>Create Your Profile (Step 1 of 5)</b>\n\nWhat is your <b>First Name</b>?"
+        )
+        return
+
+    text = format_my_profile(profile, user, prefs)
+    await message.answer(text, reply_markup=profile_actions_keyboard())
+
+
+@router.callback_query(F.data == "ob:edit_profile")
+async def cb_edit_profile(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(callback, store, api)
+    if not session:
+        return
+    await state.update_data(edit_only="profile")
+    await state.set_state(OnboardingStates.waiting_for_first_name)
+    if callback.message:
+        await callback.message.answer("✏️ <b>Update Profile</b>\n\nEnter your <b>First Name</b>:")
+    await callback.answer()
+
+
+@router.callback_query(F.data == "ob:edit_prefs")
+async def cb_edit_prefs(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(callback, store, api)
+    if not session:
+        return
+    await state.update_data(edit_only="prefs")
+    await state.set_state(OnboardingStates.waiting_for_pref_min_age)
+    if callback.message:
+        await callback.message.answer(
+            "🎯 <b>Update Dating Preferences</b>\n\nEnter <b>minimum preferred age</b> (18–65):"
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "ob:edit_interests")
+async def cb_edit_interests(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(callback, store, api)
+    if not session:
+        return
+    available = await api.get_interests(session)
+    await state.update_data(
+        edit_only="interests",
+        available_interests=available,
+        selected_interests=[],
+    )
+    await state.set_state(OnboardingStates.selecting_interests)
+    if callback.message:
+        await callback.message.answer(
+            "✨ <b>Select Your Interests</b>\nChoose at least 3 passions:",
+            reply_markup=interests_keyboard(available, set()),
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "ob:edit_photo")
+async def cb_edit_photo(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(callback, store, api)
+    if not session:
+        return
+    await state.update_data(edit_only="photo")
+    await state.set_state(OnboardingStates.waiting_for_photo)
+    if callback.message:
+        await callback.message.answer(
+            "📸 <b>Upload Profile Photo</b>\n\nSend a clear photo of yourself right here in Telegram.",
+            reply_markup=onboarding_photo_keyboard(),
+        )
+    await callback.answer()
+
+
+# ------------------------------------------------------------------
+# Step 1: Basic Profile
+# ------------------------------------------------------------------
+@router.message(OnboardingStates.waiting_for_first_name, F.text)
+async def step_first_name(message: Message, state: FSMContext) -> None:
+    name = (message.text or "").strip()
+    if len(name) < 2 or len(name) > 50:
+        await message.answer("⚠️ Please enter a valid first name (2–50 characters).")
+        return
+    await state.update_data(firstName=name)
+    await state.set_state(OnboardingStates.waiting_for_dob)
+    await message.answer(
+        "🎂 Enter your <b>Date of Birth</b> in <code>YYYY-MM-DD</code> format\n"
+        "(Example: <code>1999-05-14</code> — must be 18+):"
+    )
+
+
+@router.message(OnboardingStates.waiting_for_dob, F.text)
+async def step_dob(message: Message, state: FSMContext) -> None:
+    dob = (message.text or "").strip()
+    age = calculate_age(dob)
+    if age is None:
+        await message.answer("⚠️ Invalid format. Please use <code>YYYY-MM-DD</code> (e.g. <code>1999-05-14</code>).")
+        return
+    if age < 18:
+        await message.answer("🔞 You must be at least <b>18 years old</b> to join Sovereign Date.")
+        return
+
+    await state.update_data(dateOfBirth=dob)
+    await state.set_state(OnboardingStates.waiting_for_gender)
+    await message.answer("⚧ Select your <b>Gender</b>:", reply_markup=gender_keyboard("ob_gender"))
+
+
+@router.callback_query(OnboardingStates.waiting_for_gender, F.data.startswith("ob_gender:"))
+async def step_gender(callback: CallbackQuery, state: FSMContext) -> None:
+    gender = callback.data.split(":", 1)[1]
+    await state.update_data(gender=gender)
+    await state.set_state(OnboardingStates.waiting_for_city)
+    if callback.message:
+        await callback.message.answer("📍 Select your <b>Ethiopian City</b>:", reply_markup=city_keyboard("ob_city"))
+    await callback.answer()
+
+
+@router.callback_query(OnboardingStates.waiting_for_city, F.data.startswith("ob_city:"))
+async def step_city(callback: CallbackQuery, state: FSMContext) -> None:
+    city = callback.data.split(":", 1)[1]
+    await state.update_data(city=city)
+    await state.set_state(OnboardingStates.waiting_for_bio)
+    if callback.message:
+        await callback.message.answer(
+            "📝 Write a short <b>Bio</b> about yourself (or send <code>-</code> to skip):"
+        )
+    await callback.answer()
+
+
+@router.message(OnboardingStates.waiting_for_bio, F.text)
+async def step_bio(message: Message, state: FSMContext) -> None:
+    raw = (message.text or "").strip()
+    bio = None if raw in ("-", "skip", "Skip") else raw[:500]
+    await state.update_data(bio=bio)
+    await state.set_state(OnboardingStates.waiting_for_goal)
+    await message.answer(
+        "🎯 What is your <b>Relationship Goal</b>?",
+        reply_markup=relationship_goal_keyboard("ob_goal"),
+    )
+
+
+@router.callback_query(OnboardingStates.waiting_for_goal, F.data.startswith("ob_goal:"))
+async def step_goal(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(callback, store, api)
+    if not session:
+        return
+    goal = callback.data.split(":", 1)[1]
+    data = await state.get_data()
+    payload = {
+        "firstName": data["firstName"],
+        "dateOfBirth": data["dateOfBirth"],
+        "gender": data["gender"],
+        "city": data["city"],
+        "relationshipGoal": goal,
+    }
+    if data.get("bio"):
+        payload["bio"] = data["bio"]
+
+    try:
+        existing = await api.get_profile(session)
+        await api.save_profile(session, payload, is_update=existing is not None)
+    except ApiError as exc:
+        await handle_api_error(callback, exc, store, state)
+        return
+
+    if data.get("edit_only") == "profile":
+        await state.clear()
+        if callback.message:
+            await callback.message.answer(
+                "✅ <b>Profile updated!</b>",
+                reply_markup=main_menu_keyboard(session.is_verified),
+            )
+        await callback.answer("Saved")
+        return
+
+    await state.set_state(OnboardingStates.waiting_for_pref_min_age)
+    if callback.message:
+        await callback.message.answer(
+            "✅ Basic profile saved!\n\n"
+            "<b>Step 2 of 5: Dating Preferences</b>\n"
+            "Enter your <b>minimum preferred age</b> (18–65):"
+        )
+    await callback.answer()
+
+
+# ------------------------------------------------------------------
+# Step 2: Dating Preferences
+# ------------------------------------------------------------------
+@router.message(OnboardingStates.waiting_for_pref_min_age, F.text)
+async def step_pref_min_age(message: Message, state: FSMContext) -> None:
+    try:
+        min_age = int((message.text or "").strip())
+    except ValueError:
+        await message.answer("⚠️ Please enter a number between 18 and 65.")
+        return
+    if min_age < 18 or min_age > 65:
+        await message.answer("⚠️ Minimum age must be between 18 and 65.")
+        return
+    await state.update_data(pref_min_age=min_age)
+    await state.set_state(OnboardingStates.waiting_for_pref_max_age)
+    await message.answer(f"Enter your <b>maximum preferred age</b> ({min_age}–80):")
+
+
+@router.message(OnboardingStates.waiting_for_pref_max_age, F.text)
+async def step_pref_max_age(message: Message, state: FSMContext) -> None:
+    data = await state.get_data()
+    min_age = int(data.get("pref_min_age", 18))
+    try:
+        max_age = int((message.text or "").strip())
+    except ValueError:
+        await message.answer("⚠️ Please enter a valid number.")
+        return
+    if max_age < min_age or max_age > 100:
+        await message.answer(f"⚠️ Maximum age must be between {min_age} and 100.")
+        return
+    await state.update_data(pref_max_age=max_age)
+    await state.set_state(OnboardingStates.waiting_for_pref_gender)
+    await message.answer(
+        "💘 Who are you <b>interested in</b>?",
+        reply_markup=gender_keyboard("ob_pref_gender", include_any=True),
+    )
+
+
+@router.callback_query(
+    OnboardingStates.waiting_for_pref_gender, F.data.startswith("ob_pref_gender:")
+)
+async def step_pref_gender(callback: CallbackQuery, state: FSMContext) -> None:
+    pref_gender = callback.data.split(":", 1)[1]
+    await state.update_data(pref_gender=None if pref_gender == "ANY" else pref_gender)
+    await state.set_state(OnboardingStates.waiting_for_pref_city)
+    if callback.message:
+        await callback.message.answer(
+            "📍 Select your <b>preferred city</b>:",
+            reply_markup=city_keyboard("ob_pref_city"),
+        )
+    await callback.answer()
+
+
+@router.callback_query(
+    OnboardingStates.waiting_for_pref_city, F.data.startswith("ob_pref_city:")
+)
+async def step_pref_city(callback: CallbackQuery, state: FSMContext) -> None:
+    pref_city = callback.data.split(":", 1)[1]
+    await state.update_data(pref_city=pref_city)
+    await state.set_state(OnboardingStates.waiting_for_pref_goal)
+    if callback.message:
+        await callback.message.answer(
+            "🎯 Preferred <b>relationship goal</b>?",
+            reply_markup=relationship_goal_keyboard("ob_pref_goal"),
+        )
+    await callback.answer()
+
+
+@router.callback_query(
+    OnboardingStates.waiting_for_pref_goal, F.data.startswith("ob_pref_goal:")
+)
+async def step_pref_goal(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(callback, store, api)
+    if not session:
+        return
+    pref_goal = callback.data.split(":", 1)[1]
+    data = await state.get_data()
+    payload: dict[str, object] = {
+        "minAge": data.get("pref_min_age", 18),
+        "maxAge": data.get("pref_max_age", 35),
+        "preferredCity": data.get("pref_city", "Addis Ababa"),
+        "relationshipGoal": pref_goal,
+    }
+    if data.get("pref_gender"):
+        payload["preferredGender"] = data["pref_gender"]
+
+    try:
+        await api.save_preferences(session, payload)
+    except ApiError as exc:
+        await handle_api_error(callback, exc, store, state)
+        return
+
+    if data.get("edit_only") == "prefs":
+        await state.clear()
+        if callback.message:
+            await callback.message.answer(
+                "✅ <b>Preferences updated!</b>",
+                reply_markup=main_menu_keyboard(session.is_verified),
+            )
+        await callback.answer("Saved")
+        return
+
+    available = await api.get_interests(session)
+    await state.update_data(available_interests=available, selected_interests=[])
+    await state.set_state(OnboardingStates.selecting_interests)
+    if callback.message:
+        await callback.message.answer(
+            "✅ Preferences saved!\n\n"
+            "<b>Step 3 of 5: Interests</b>\n"
+            "Tap at least <b>3 passions</b> below, then press Continue:",
+            reply_markup=interests_keyboard(available, set()),
+        )
+    await callback.answer()
+
+
+# ------------------------------------------------------------------
+# Step 3: Interests Multi-Select
+# ------------------------------------------------------------------
+@router.callback_query(
+    OnboardingStates.selecting_interests, F.data.startswith("ob_int:toggle:")
+)
+async def toggle_interest(callback: CallbackQuery, state: FSMContext) -> None:
+    iid = callback.data.split(":", 2)[2]
+    data = await state.get_data()
+    available = data.get("available_interests") or []
+    selected = set(data.get("selected_interests") or [])
+    if iid in selected:
+        selected.remove(iid)
+    else:
+        selected.add(iid)
+    await state.update_data(selected_interests=list(selected))
+    if callback.message:
+        await callback.message.edit_reply_markup(
+            reply_markup=interests_keyboard(available, selected)
+        )
+    await callback.answer()
+
+
+@router.callback_query(OnboardingStates.selecting_interests, F.data == "ob_int:done")
+async def save_interests(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(callback, store, api)
+    if not session:
+        return
+    data = await state.get_data()
+    selected = list(data.get("selected_interests") or [])
+    if len(selected) < 3:
+        await callback.answer("Please select at least 3 interests!", show_alert=True)
+        return
+
+    try:
+        await api.set_interests(session, selected)
+    except ApiError:
+        pass
+
+    if data.get("edit_only") == "interests":
+        await state.clear()
+        if callback.message:
+            await callback.message.answer(
+                "✅ <b>Interests updated!</b>",
+                reply_markup=main_menu_keyboard(session.is_verified),
+            )
+        await callback.answer("Saved")
+        return
+
+    await state.set_state(OnboardingStates.waiting_for_photo)
+    if callback.message:
+        await callback.message.answer(
+            "✅ Interests saved!\n\n"
+            "<b>Step 4 of 5: Profile Photo</b>\n"
+            "Send a photo of yourself now (or skip to finish).",
+            reply_markup=onboarding_photo_keyboard(),
+        )
+    await callback.answer()
+
+
+# ------------------------------------------------------------------
+# Step 4 & 5: Photo Upload & Completion
+# ------------------------------------------------------------------
+@router.message(OnboardingStates.waiting_for_photo, F.photo)
+async def upload_profile_photo(
+    message: Message,
+    state: FSMContext,
+    bot: Bot,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(message, store, api)
+    if not session or not message.photo:
+        return
+
+    photo = message.photo[-1]
+    file = await bot.get_file(photo.file_id)
+    buf = await bot.download_file(file.file_path)
+    image_bytes = buf.read()
+
+    try:
+        await api.upload_photo(session, image_bytes, mime_type="image/jpeg", is_primary=True)
+    except ApiError as exc:
+        await handle_api_error(message, exc, store, state)
+        return
+
+    await _finish_onboarding(message, state, store, api)
+
+
+@router.callback_query(OnboardingStates.waiting_for_photo, F.data == "ob_photo:done")
+async def skip_profile_photo(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    if callback.message:
+        await _finish_onboarding(callback.message, state, store, api, user_id=callback.from_user.id)
+    await callback.answer()
+
+
+async def _finish_onboarding(
+    message: Message,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+    user_id: int | None = None,
+) -> None:
+    uid = user_id or (message.from_user.id if message.from_user else 0)
+    session = await store.get(uid)
+    data = await state.get_data()
+    await state.clear()
+
+    if data.get("edit_only") == "photo":
+        await message.answer(
+            "📸 <b>Photo uploaded!</b>",
+            reply_markup=main_menu_keyboard(session.is_verified),
+        )
+        return
+
+    profile = await api.get_profile(session)
+    user = await api.get_me(session)
+    prefs = await api.get_preferences(session)
+
+    if profile:
+        summary = format_my_profile(profile, user, prefs)
+        await message.answer(
+            f"🎉 <b>Profile Setup Complete! (Step 5 of 5)</b>\n\n{summary}",
+            reply_markup=main_menu_keyboard(session.is_verified),
+        )
+    else:
+        await message.answer(
+            "🎉 <b>Onboarding Complete!</b>",
+            reply_markup=main_menu_keyboard(session.is_verified),
+        )
+
+    if not session.is_verified:
+        await message.answer(
+            "🪪 <b>One Last Step: Fayda ID Verification</b>\n\n"
+            "Verify your Ethiopian Fayda ID to unlock full Discovery, Likes, and Matches.",
+            reply_markup=verification_prompt_keyboard(),
+        )

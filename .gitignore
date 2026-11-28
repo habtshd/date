@@ -6,8 +6,11 @@ node_modules/
 # Build outputs
 dist/
 build/
-.dart_tool/
-.packages
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+telegram_bot/data/
 
 # Environment files
 .env

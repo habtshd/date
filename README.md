@@ -11,8 +11,8 @@
                                             │
                        ┌────────────────────┴────────────────────┐
                        │                                         │
-              Flutter Mobile App                          Web Application
-                 (iOS / Android)                         (React / Vite SPA)
+              Telegram Bot (Python)                       Web Application
+                 (aiogram 3)                             (React / Vite SPA)
                        │                                         │
                        └────────────────────┬────────────────────┘
                                             │
@@ -60,17 +60,17 @@
 | **23** | Background Jobs | Backend | ✅ Complete | BullMQ workers for cleanup, expiry, and notification retry |
 | **24** | Security Hardening | Backend | ✅ Complete | Centralized `AppError`, Helmet headers, CORS, rate limiting |
 | **25** | Backend Tests | Backend | ✅ Complete | Comprehensive test matrix (all suites passing) |
-| **26** | Flutter Foundation | Mobile | ✅ Complete | Obsidian & Ethiopian gold theme, Riverpod, GoRouter, Dio |
-| **27** | Flutter Auth | Mobile | ✅ Complete | Splash, Welcome, Phone registration, OTP entry |
-| **28** | Flutter Onboarding | Mobile | ✅ Complete | 5-step flow: Profile, Preferences, Interests, Photos, Preview |
-| **29** | Flutter Verification | Mobile | ✅ Complete | Fayda biometric check, status polling, verification prompt |
-| **30** | Flutter Discovery | Mobile | ✅ Complete | Swipeable card stack, unverified blurred preview mode |
-| **31** | Flutter Likes/Matches | Mobile | ✅ Complete | Swipe right (Like), swipe left (Pass), "It's a Match!" celebration |
-| **32** | Flutter Payments | Mobile | ✅ Complete | Telebirr / Chapa payment sheet, 150 ETB checkout, unlock polling |
-| **33** | Flutter Chat | Mobile | ✅ Complete | Real-time private chat, locked paywall, WebSocket integration |
-| **34** | Flutter Safety | Mobile | ✅ Complete | Report user dialog, block user confirmation, safety policies |
-| **35** | Flutter Notifications | Mobile | ✅ Complete | Dedicated Notification Center, unread state, type badges |
-| **36** | Flutter Testing | Mobile | ✅ Complete | 11 unit & widget test suites passing, 0 analyzer issues |
+| **26** | Telegram Bot Foundation | Bot | ✅ Complete | Python `aiogram 3`, SQLite session store, `httpx` API client |
+| **27** | Telegram Bot Auth | Bot | ✅ Complete | Welcome flow, phone sharing/entry, OTP verification |
+| **28** | Telegram Bot Onboarding | Bot | ✅ Complete | 5-step flow: Profile, Preferences, Interests, Photos, Preview |
+| **29** | Telegram Bot Verification | Bot | ✅ Complete | Fayda biometric check, status polling, verification prompt |
+| **30** | Telegram Bot Discovery | Bot | ✅ Complete | Interactive photo cards, unverified preview mode |
+| **31** | Telegram Bot Likes/Matches | Bot | ✅ Complete | Like, Pass, "It's a Match!" celebration & unmatch |
+| **32** | Telegram Bot Payments | Bot | ✅ Complete | Chapa, Telebirr, CBE Birr & Manual Bank Transfer (150 ETB) |
+| **33** | Telegram Bot Chat | Bot | ✅ Complete | Private chat, locked paywall, WebSocket push delivery |
+| **34** | Telegram Bot Safety | Bot | ✅ Complete | Report user flow, block/unblock users, safety policies |
+| **35** | Telegram Bot Notifications | Bot | ✅ Complete | Notification Center, unread badges, mark all read |
+| **36** | Telegram Bot Testing | Bot | ✅ Complete | `pytest` unit & integration test suites passing |
 | **37** | Web Application | Web | ✅ Complete | React + Vite client, landing page, discovery cards, chat |
 | **38** | Admin Dashboard | Admin | ✅ Complete | Command Center: verification queue, moderation, ledger, audit logs |
 | **39** | Integration Testing | DevOps | ✅ Complete | Cross-platform validation and API communication tests |
@@ -108,12 +108,12 @@ npm test          # Run all security and architecture unit tests
 npm run dev       # Starts server on http://localhost:3000
 ```
 
-#### 2. Mobile App (Flutter)
+#### 2. Telegram Bot (Python / aiogram)
 ```bash
-cd dating_app
-flutter pub get
-flutter test      # Run all 11 unit & widget test suites
-flutter run       # Launch on iOS Simulator, Android Emulator, or device
+cd telegram_bot
+copy .env.example .env   # Set BOT_TOKEN from @BotFather
+.venv\Scripts\pytest.exe
+.venv\Scripts\python.exe -m app.bot
 ```
 
 #### 3. Web User Application (React + Vite)

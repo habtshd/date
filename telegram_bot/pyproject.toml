@@ -1,0 +1,24 @@
+[project]
+name = "date-telegram-bot"
+version = "1.0.0"
+description = "Identity-Verified Ethiopian Dating Platform - Python Telegram Bot (aiogram 3)"
+requires-python = ">=3.11"
+dependencies = [
+    "aiogram>=3.15,<4",
+    "aiosqlite>=0.20",
+    "httpx>=0.28",
+    "pydantic-settings>=2.7",
+    "websockets>=14.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
+testpaths = ["tests"]

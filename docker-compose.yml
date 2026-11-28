@@ -119,7 +119,27 @@ services:
     networks:
       - sovereign_net
 
-  # 7. Caddy Reverse Proxy & Automatic TLS
+  # 7. Telegram Bot (Python aiogram)
+  telegram_bot:
+    build:
+      context: ./telegram_bot
+      dockerfile: Dockerfile
+    container_name: sovereign_telegram_bot
+    restart: unless-stopped
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      API_BASE_URL: http://api:3000/api/v1
+      WS_BASE_URL: ws://api:3000/api/v1/ws
+      SESSION_DB_PATH: /app/data/sessions.sqlite3
+      WS_ENABLED: "true"
+    volumes:
+      - bot_data:/app/data
+    depends_on:
+      - api
+    networks:
+      - sovereign_net
+
+  # 8. Caddy Reverse Proxy & Automatic TLS
   caddy:
     image: caddy:2-alpine
     container_name: sovereign_caddy
@@ -142,6 +162,7 @@ volumes:
   postgres_data:
   redis_data:
   minio_data:
+  bot_data:
   caddy_data:
   caddy_config:
 
