@@ -1,4 +1,4 @@
-"""HTML formatters and validation helpers for Telegram messages."""
+"""Rich HTML formatters with Telegram custom emojis, clean bullet layouts, and photo extractors."""
 
 from __future__ import annotations
 
@@ -6,7 +6,15 @@ from datetime import date, datetime
 from html import escape
 from typing import Any
 
-from .constants import GENDERS, POST_CATEGORY_ICONS, RELATIONSHIP_GOALS
+from .constants import CUSTOM_EMOJI_IDS, GENDERS, POST_CATEGORY_ICONS, RELATIONSHIP_GOALS
+
+
+def pe(emoji: str) -> str:
+    """Wrap a standard emoji in Telegram's <tg-emoji> tag when a custom ID exists."""
+    cid = CUSTOM_EMOJI_IDS.get(emoji)
+    if cid:
+        return f'<tg-emoji emoji-id="{cid}">{emoji}</tg-emoji>'
+    return emoji
 
 
 def calculate_age(dob_str: str) -> int | None:
@@ -42,22 +50,49 @@ def normalize_ethiopian_phone(raw: str, default_country_code: str = "+251") -> s
     return cleaned
 
 
-def extract_photo_url(profile: dict[str, Any]) -> str | None:
-    """Extract primary photo URL from a profile or match payload."""
+def extract_photo_urls(profile: dict[str, Any]) -> list[str]:
+    """Extract all valid photo URLs from a profile or match payload."""
+    urls: list[str] = []
     photos = profile.get("photos")
-    if isinstance(photos, list) and photos:
+    if isinstance(photos, list):
+        ordered = sorted(
+            [p for p in photos if isinstance(p, dict) and p.get("url")],
+            key=lambda p: (0 if p.get("isPrimary") else 1, int(p.get("order") or 0)),
+        )
+        for ph in ordered:
+            u = str(ph["url"])
+            if u not in urls:
+                urls.append(u)
         for ph in photos:
-            if isinstance(ph, dict) and ph.get("isPrimary") and ph.get("url"):
-                return str(ph["url"])
-        first = photos[0]
-        if isinstance(first, dict) and first.get("url"):
-            return str(first["url"])
-        if isinstance(first, str):
-            return first
+            if isinstance(ph, str) and ph not in urls:
+                urls.append(ph)
     for key in ("photoUrl", "primaryPhotoUrl", "otherUserPhoto", "matchedUserPhoto"):
-        if profile.get(key):
-            return str(profile[key])
-    return None
+        val = profile.get(key)
+        if val and str(val) not in urls:
+            urls.append(str(val))
+    return urls
+
+
+def extract_photo_url(profile: dict[str, Any], photo_index: int = 0) -> str | None:
+    """Extract a specific photo URL by index (defaulting to primary)."""
+    urls = extract_photo_urls(profile)
+    if not urls:
+        return None
+    return urls[photo_index % len(urls)]
+
+
+def format_hub_message(phone: str, is_verified: bool) -> str:
+    """Format the main premium control desk hub matching clean Telegram Premium layout."""
+    badge = f"{pe('✅')} Fayda Verified {pe('🇪🇹')}" if is_verified else f"{pe('🪪')} Unverified"
+    return (
+        f"{pe('👑')} <b>Sovereign Date — Member Desk</b>\n\n"
+        f"Authentic Ethiopian dating backed by Fayda National ID &amp; "
+        f"intentional 150 ETB match unlocks.\n\n"
+        f"• <b>Account:—</b> <code>{escape(phone or 'Active')}</code> ({badge})\n"
+        f"• <b>Discovery &amp; Posts:—</b> Swipe verified photo cards or browse date ideas.\n"
+        f"• <b>Matches &amp; Chat:—</b> Unlock conversations via Chapa, Telebirr, or Bank.\n\n"
+        f"{pe('✨')} <i>Choose an action below:-</i>"
+    )
 
 
 def format_discovery_card(
@@ -65,46 +100,48 @@ def format_discovery_card(
     index: int,
     total: int,
     is_preview: bool = False,
+    photo_index: int = 0,
+    photo_total: int = 1,
 ) -> str:
-    """Format a discovery profile card in Telegram HTML."""
+    """Format a rich discovery profile card for swipe mode."""
     name = escape(str(profile.get("firstName") or "Member"))
     age = profile.get("age")
     age_text = f", {age}" if age else ""
     city = escape(str(profile.get("city") or "Ethiopia"))
     verified = bool(profile.get("isVerified") or profile.get("faydaVerified"))
-    badge = " ✅ <i>Fayda Verified</i>" if verified else ""
+    badge = f" {pe('✅')}" if verified else ""
     goal_raw = str(profile.get("relationshipGoal") or "")
     goal = RELATIONSHIP_GOALS.get(goal_raw.upper(), goal_raw.replace("_", " ").title())
     bio = escape(str(profile.get("bio") or ""))
 
     raw_interests = profile.get("interests") or []
     interests_list: list[str] = []
-    for item in raw_interests[:6]:
+    for item in raw_interests[:5]:
         if isinstance(item, dict):
             interests_list.append(escape(str(item.get("name") or item.get("id") or "")))
         else:
             interests_list.append(escape(str(item)))
 
+    photo_counter = f"  •  📸 {photo_index + 1}/{photo_total}" if photo_total > 1 else ""
     lines = [
-        f"<b>{name}{age_text}</b>{badge}",
-        f"📍 {city}",
+        f"{pe('👑')} <b>{name}{age_text}</b>{badge}  •  📍 {city}",
     ]
     if goal:
-        lines.append(f"🎯 {escape(goal)}")
+        lines.append(f"{pe('🎯')} <b>Goal:</b> {escape(goal)}")
     if bio:
-        lines.append(f"\n{bio}")
+        lines.append(f"\n<blockquote>{bio}</blockquote>")
     if interests_list:
-        lines.append(f"\n✨ <i>{', '.join(interests_list)}</i>")
+        lines.append(f"{pe('✨')} <i>{' · '.join(interests_list)}</i>")
     if is_preview:
         lines.append(
-            "\n🔒 <b>Preview Mode</b> — Complete Fayda verification (/verify) to like & match."
+            f"\n{pe('🪪')} <b>Preview Mode</b> — Verify with Fayda to unblur &amp; match."
         )
-    lines.append(f"\n<code>Profile {index + 1} of {total}</code>")
+    lines.append(f"\n<code>Swipe {index + 1} of {total}{photo_counter}</code>")
     return "\n".join(lines)
 
 
 def format_my_profile(profile: dict[str, Any], user: dict[str, Any], prefs: dict[str, Any]) -> str:
-    """Format the user's own profile summary."""
+    """Format the user's own profile with rich Telegram HTML formatting."""
     name = escape(str(profile.get("firstName") or "Member"))
     age = profile.get("age") or calculate_age(str(profile.get("dateOfBirth") or "")) or ""
     gender_raw = str(profile.get("gender") or "")
@@ -118,7 +155,7 @@ def format_my_profile(profile: dict[str, Any], user: dict[str, Any], prefs: dict
         or bool(user.get("isVerified"))
         or bool(profile.get("isVerified"))
     )
-    badge = "✅ Fayda ID Verified 🇪🇹" if is_verified else "⏳ Unverified (Run /verify)"
+    badge = f"{pe('✅')} Fayda ID Verified {pe('🇪🇹')}" if is_verified else f"{pe('🪪')} Unverified"
 
     interests_raw = profile.get("interests") or []
     interests_str = ", ".join(
@@ -132,13 +169,13 @@ def format_my_profile(profile: dict[str, Any], user: dict[str, Any], prefs: dict
     pref_gender = {"FEMALE": "Women", "MALE": "Men"}.get(pref_gender_raw, "Everyone")
 
     return (
-        f"👤 <b>{name}{f', {age}' if age else ''}</b>\n"
-        f"🛡 <b>Status:</b> {badge}\n"
-        f"📍 <b>City:</b> {city} • {escape(gender)}\n"
-        f"🎯 <b>Goal:</b> {escape(goal)}\n\n"
-        f"📝 <b>Bio:</b>\n{bio}\n\n"
-        f"✨ <b>Interests:</b> {interests_str}\n\n"
-        f"🔎 <b>Looking For:</b> {pref_gender}, ages {min_age}–{max_age} in {pref_city}"
+        f"{pe('👤')} <b>{name}{f', {age}' if age else ''}</b>\n\n"
+        f"• <b>Identity:—</b> {badge}\n"
+        f"• <b>Location:—</b> 📍 {city} ({escape(gender)})\n"
+        f"• <b>Goal:—</b> {pe('🎯')} {escape(goal)}\n\n"
+        f"<blockquote>{bio}</blockquote>\n"
+        f"{pe('✨')} <b>Interests:</b> <i>{interests_str}</i>\n"
+        f"{pe('🔍')} <b>Looking For:</b> {pref_gender}, ages <code>{min_age}–{max_age}</code> in <b>{pref_city}</b>"
     )
 
 
@@ -146,11 +183,12 @@ def format_match_list(matches: list[dict[str, Any]]) -> str:
     """Format mutual matches summary."""
     if not matches:
         return (
-            "💖 <b>No Matches Yet</b>\n\n"
-            "Keep exploring /discover! When someone you liked likes you back, "
-            "your mutual match will appear here."
+            f"{pe('💖')} <b>No Matches Yet</b>\n\n"
+            "<blockquote>Keep swiping in Discover! When someone you liked likes you back, "
+            "your mutual match will appear here.</blockquote>"
         )
-    lines = ["💖 <b>Your Mutual Matches</b>\n"]
+    lines = [f"{pe('💖')} <b>Your Mutual Matches</b>\n"]
+    rows_text: list[str] = []
     for idx, m in enumerate(matches, start=1):
         name = escape(str(m.get("matchedUserName") or m.get("firstName") or "Match"))
         age = m.get("matchedUserAge") or m.get("age") or ""
@@ -162,9 +200,12 @@ def format_match_list(matches: list[dict[str, Any]]) -> str:
             or convo.get("isUnlocked")
             or str(convo.get("status") or "").upper() == "ACTIVE"
         )
-        lock_label = "💬 Unlocked" if unlocked else "🔒 Locked (150 ETB)"
-        lines.append(f"{idx}. <b>{name}{f', {age}' if age else ''}</b> ({city}) — {lock_label}")
-    lines.append("\nSelect a match below to open chat or unlock:")
+        lock_label = f"{pe('💬')} Unlocked" if unlocked else f"{pe('💰')} Locked (150 ETB)"
+        rows_text.append(
+            f"• <b>{idx}. {name}{f', {age}' if age else ''}</b> ({city}) — {lock_label}"
+        )
+    lines.extend(rows_text)
+    lines.append(f"\n{pe('✨')} <i>Choose a match below:-</i>")
     return "\n".join(lines)
 
 
@@ -173,18 +214,18 @@ def format_chat_history(
     messages: list[dict[str, Any]],
     current_user_id: str,
 ) -> str:
-    """Format a private chat transcript."""
+    """Format a private chat transcript inside a rich blockquote."""
     other_name = escape(str(conversation.get("otherUserName") or "Match"))
     lines = [
-        f"💬 <b>Chat with {other_name}</b>",
-        "<i>Type any message below to send it directly. Use /cancel or Exit to leave chat mode.</i>\n",
+        f"{pe('💬')} <b>Chat with {other_name}</b>",
+        "<i>Type any message below to send it live.</i>\n",
     ]
     if not messages:
-        lines.append("<i>No messages yet. Say Selam! ☕</i>")
+        lines.append("<blockquote><i>No messages yet. Say Selam! ☕</i></blockquote>")
         return "\n".join(lines)
 
-    # Backend returns newest-first; display chronological (oldest -> newest)
     ordered = sorted(messages, key=lambda m: str(m.get("createdAt") or ""))[-15:]
+    transcript: list[str] = []
     for msg in ordered:
         sender = str(msg.get("senderId") or "")
         body = escape(str(msg.get("content") or msg.get("text") or ""))
@@ -192,7 +233,8 @@ def format_chat_history(
             continue
         is_me = sender in (current_user_id, "me") and current_user_id != ""
         prefix = "<b>You</b>" if is_me else f"<b>{other_name}</b>"
-        lines.append(f"{prefix}: {body}")
+        transcript.append(f"{prefix}: {body}")
+    lines.append("<blockquote>" + "\n".join(transcript) + "</blockquote>")
     return "\n".join(lines)
 
 
@@ -205,31 +247,33 @@ def format_post_card(post: dict[str, Any], index: int, total: int) -> str:
     icon = POST_CATEGORY_ICONS.get(category, "💡")
     content = escape(str(post.get("content") or ""))
     likes = int(post.get("likesCount") or 0)
-    liked_icon = "❤️" if post.get("isLiked") else "🤍"
+    liked_icon = pe("❤️") if post.get("isLiked") else "🤍"
 
-    header = f"{icon} <b>{escape(category)}</b>"
-    meta = f"👤 <b>{author}{f', {age}' if age else ''}</b> • 📍 {city}"
-    footer = f"{liked_icon} {likes} likes   •   <code>Post {index + 1}/{total}</code>"
-    return f"{header}\n{meta}\n\n{content}\n\n{footer}"
+    header = f"{pe(icon) if icon in CUSTOM_EMOJI_IDS else icon} <b>{escape(category)}</b>"
+    meta = f"{pe('👤')} <b>{author}{f', {age}' if age else ''}</b>  •  📍 {city}"
+    footer = f"{liked_icon} <b>{likes}</b> likes   •   <code>Post {index + 1}/{total}</code>"
+    return f"{header}\n{meta}\n\n<blockquote>{content}</blockquote>\n{footer}"
 
 
 def format_notifications(items: list[dict[str, Any]]) -> str:
     """Format notification center list."""
     if not items:
-        return "🔔 <b>Notifications</b>\n\nYou're all caught up — no notifications yet."
+        return f"{pe('🔔')} <b>Notifications</b>\n\n<blockquote>You're all caught up — no alerts yet.</blockquote>"
     icon_map = {
-        "VERIFICATION_COMPLETE": "🛡",
-        "NEW_MATCH": "💖",
-        "NEW_MESSAGE": "💬",
-        "PAYMENT_SUCCESS": "💳",
+        "VERIFICATION_COMPLETE": pe("🪪"),
+        "NEW_MATCH": pe("💖"),
+        "NEW_MESSAGE": pe("💬"),
+        "PAYMENT_SUCCESS": pe("💰"),
         "REPORT_UPDATE": "📋",
     }
-    lines = ["🔔 <b>Notifications</b>\n"]
+    lines = [f"{pe('🔔')} <b>Notification Center</b>\n"]
+    blocks: list[str] = []
     for item in items[:15]:
         n_type = str(item.get("type") or "")
-        icon = icon_map.get(n_type, "🔔")
+        icon = icon_map.get(n_type, pe("🔔"))
         unread = "🔵 " if not item.get("readAt") else ""
         title = escape(str(item.get("title") or "Update"))
         body = escape(str(item.get("body") or ""))
-        lines.append(f"{unread}{icon} <b>{title}</b>\n{body}\n")
+        blocks.append(f"{unread}{icon} <b>{title}</b>\n{body}")
+    lines.append("<blockquote expandable>" + "\n\n".join(blocks) + "</blockquote>")
     return "\n".join(lines)

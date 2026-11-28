@@ -1,10 +1,11 @@
-"""Reply and inline keyboard builders for all Telegram bot screens."""
+"""Inline keyboard builders with Telegram Bot API 9.4 button styles, custom emojis, and swipe controls."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from aiogram.types import (
+    CopyTextButton,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     KeyboardButton,
@@ -12,16 +13,9 @@ from aiogram.types import (
 )
 
 from .constants import (
+    CUSTOM_EMOJI_IDS,
     ETHIOPIAN_CITIES,
     GENDERS,
-    MENU_ALERTS,
-    MENU_CHATS,
-    MENU_DISCOVER,
-    MENU_MATCHES,
-    MENU_POSTS,
-    MENU_PROFILE,
-    MENU_SETTINGS,
-    MENU_VERIFY,
     PAYMENT_PROVIDERS,
     PHOTO_PRESETS,
     POST_CATEGORIES,
@@ -32,29 +26,82 @@ from .constants import (
 )
 
 
-def main_menu_keyboard(is_verified: bool = True) -> ReplyKeyboardMarkup:
-    """Persistent bottom navigation keyboard replacing Flutter's bottom nav shell."""
-    rows = [
-        [KeyboardButton(text=MENU_DISCOVER), KeyboardButton(text=MENU_POSTS)],
-        [KeyboardButton(text=MENU_MATCHES), KeyboardButton(text=MENU_CHATS)],
-        [KeyboardButton(text=MENU_PROFILE), KeyboardButton(text=MENU_ALERTS)],
+def ibtn(
+    text: str,
+    callback_data: str | None = None,
+    *,
+    emoji: str | None = None,
+    style: str | None = None,
+    copy_text: str | None = None,
+    url: str | None = None,
+) -> InlineKeyboardButton:
+    """Create a styled InlineKeyboardButton with optional custom emoji icon and CopyText."""
+    icon_id = CUSTOM_EMOJI_IDS.get(emoji) if emoji else None
+    kwargs: dict[str, Any] = {"text": text}
+    if callback_data is not None:
+        kwargs["callback_data"] = callback_data
+    if icon_id:
+        kwargs["icon_custom_emoji_id"] = icon_id
+    if style in ("primary", "success", "danger"):
+        kwargs["style"] = style
+    if copy_text:
+        kwargs["copy_text"] = CopyTextButton(text=copy_text)
+    if url:
+        kwargs["url"] = url
+    return InlineKeyboardButton(**kwargs)
+
+
+def main_menu_inline_keyboard(is_verified: bool = True) -> InlineKeyboardMarkup:
+    """Styled 2-column premium inline hub matching modern Telegram Bot UI."""
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            ibtn("Discover Swipe", "nav:discover", emoji="🔍", style="primary"),
+            ibtn("Posts & Ideas", "nav:posts", emoji="💡", style="primary"),
+        ],
+        [
+            ibtn("New Post", "post:create", emoji="➕", style="success"),
+            ibtn("Matches", "nav:matches", emoji="💖"),
+        ],
+        [
+            ibtn("Open Chats", "nav:chats", emoji="💬", style="success"),
+            ibtn("My Profile", "nav:profile", emoji="👤"),
+        ],
+        [
+            ibtn("Notifications", "nav:notifications", emoji="🔔", style="primary"),
+            ibtn("Edit Photos", "ob:edit_photo", emoji="📸"),
+        ],
+        [
+            ibtn("Settings & Safety", "nav:settings", emoji="✨"),
+            ibtn(
+                "Fayda Verified" if is_verified else "Verify Fayda",
+                "verify:status" if is_verified else "verify:start",
+                emoji="🪪",
+                style="success" if is_verified else "danger",
+            ),
+        ],
     ]
-    if is_verified:
-        rows.append([KeyboardButton(text=MENU_SETTINGS)])
-    else:
-        rows.append([KeyboardButton(text=MENU_VERIFY), KeyboardButton(text=MENU_SETTINGS)])
-    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def back_to_menu_row() -> list[InlineKeyboardButton]:
+    """Compact footer navigation row for sub-screens."""
+    return [
+        ibtn("Home Hub", "nav:menu", emoji="🌟", style="primary"),
+        ibtn("Discover", "nav:discover", emoji="🔍"),
+        ibtn("Chats", "nav:chats", emoji="💬"),
+    ]
 
 
 def auth_welcome_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="📱 Get Started with Phone", callback_data="auth:start")]
+            [ibtn("Get Started with Phone", "auth:start", emoji="📱", style="primary")]
         ]
     )
 
 
 def share_phone_keyboard() -> ReplyKeyboardMarkup:
+    """Temporary one-time keyboard solely for Telegram Contact sharing."""
     return ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text="📲 Share My Phone Number", request_contact=True)],
@@ -65,12 +112,17 @@ def share_phone_keyboard() -> ReplyKeyboardMarkup:
     )
 
 
+def otp_helper_keyboard(demo_code: str | None = None) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    if demo_code:
+        rows.append([ibtn(f"Copy Test Code ({demo_code})", copy_text=demo_code, emoji="💡", style="primary")])
+    rows.append([ibtn("Cancel", "nav:cancel", emoji="❌", style="danger")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 def gender_keyboard(prefix: str = "ob_gender", include_any: bool = False) -> InlineKeyboardMarkup:
     source = PREFERRED_GENDERS if include_any else GENDERS
-    buttons = [
-        InlineKeyboardButton(text=label, callback_data=f"{prefix}:{code}")
-        for code, label in source.items()
-    ]
+    buttons = [ibtn(label, f"{prefix}:{code}", style="primary") for code, label in source.items()]
     return InlineKeyboardMarkup(inline_keyboard=[buttons])
 
 
@@ -78,15 +130,13 @@ def city_keyboard(prefix: str = "ob_city") -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for idx in range(0, len(ETHIOPIAN_CITIES), 3):
         chunk = ETHIOPIAN_CITIES[idx : idx + 3]
-        rows.append(
-            [InlineKeyboardButton(text=c, callback_data=f"{prefix}:{c}") for c in chunk]
-        )
+        rows.append([ibtn(c, f"{prefix}:{c}") for c in chunk])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def relationship_goal_keyboard(prefix: str = "ob_goal") -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton(text=label, callback_data=f"{prefix}:{code}")]
+        [ibtn(label, f"{prefix}:{code}", emoji="🎯", style="primary")]
         for code, label in RELATIONSHIP_GOALS.items()
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -101,24 +151,35 @@ def interests_keyboard(
         row: list[InlineKeyboardButton] = []
         for item in available[idx : idx + 2]:
             iid = str(item["id"])
-            prefix = "✅ " if iid in selected_ids else ""
+            is_sel = iid in selected_ids
             row.append(
-                InlineKeyboardButton(
-                    text=f"{prefix}{item['name']}",
-                    callback_data=f"ob_int:toggle:{iid}",
+                ibtn(
+                    item["name"],
+                    f"ob_int:toggle:{iid}",
+                    emoji="✅" if is_sel else None,
+                    style="success" if is_sel else None,
                 )
             )
         rows.append(row)
     count = len(selected_ids)
-    done_text = f"Continue ({count} selected ✓)" if count >= 3 else f"Select at least 3 ({count}/3)"
-    rows.append([InlineKeyboardButton(text=done_text, callback_data="ob_int:done")])
+    done_text = f"Continue ({count} selected)" if count >= 3 else f"Select at least 3 ({count}/3)"
+    rows.append(
+        [
+            ibtn(
+                done_text,
+                "ob_int:done",
+                emoji="✨" if count >= 3 else None,
+                style="primary" if count >= 3 else None,
+            )
+        ]
+    )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def onboarding_photo_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="⏭ Skip / Finish Setup", callback_data="ob_photo:done")]
+            [ibtn("Skip / Finish Setup", "ob_photo:done", emoji="✨", style="primary")]
         ]
     )
 
@@ -126,51 +187,83 @@ def onboarding_photo_keyboard() -> InlineKeyboardMarkup:
 def verification_prompt_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="🪪 Start Fayda Verification", callback_data="verify:start")],
-            [InlineKeyboardButton(text="🔄 Check Status", callback_data="verify:status")],
-            [InlineKeyboardButton(text="👀 Preview Feed (Unverified)", callback_data="verify:preview")],
+            [ibtn("Start Fayda Verification", "verify:start", emoji="🪪", style="success")],
+            [ibtn("Check Status", "verify:status", emoji="🔄", style="primary")],
+            [ibtn("Preview Feed (Blurred)", "verify:preview", emoji="🔍")],
+            back_to_menu_row(),
         ]
     )
 
 
 def discovery_card_keyboard(
     target_user_id: str,
+    *,
     is_preview: bool = False,
+    photo_index: int = 0,
+    photo_total: int = 1,
 ) -> InlineKeyboardMarkup:
-    if is_preview:
-        return InlineKeyboardMarkup(
-            inline_keyboard=[
-                [InlineKeyboardButton(text="🪪 Verify with Fayda to Unlock", callback_data="verify:start")],
-                [InlineKeyboardButton(text="➡️ Next Preview", callback_data=f"disc:pass:{target_user_id}")],
+    rows: list[list[InlineKeyboardButton]] = []
+    if photo_total > 1:
+        rows.append(
+            [
+                ibtn("◀ Prev Photo", f"disc:photo:{photo_index - 1}", emoji="🔄"),
+                ibtn(
+                    f"Photo Pack ({photo_total})",
+                    f"disc:pack:{target_user_id}",
+                    emoji="🌟",
+                    style="primary",
+                ),
+                ibtn("Next Photo ▶", f"disc:photo:{photo_index + 1}", emoji="🔄"),
             ]
         )
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
+    else:
+        rows.append(
             [
-                InlineKeyboardButton(text="👎 Pass", callback_data=f"disc:pass:{target_user_id}"),
-                InlineKeyboardButton(text="❤️ Like", callback_data=f"disc:like:{target_user_id}"),
+                ibtn(
+                    "Profile Article & Photo",
+                    f"disc:pack:{target_user_id}",
+                    emoji="🌟",
+                    style="primary",
+                )
+            ]
+        )
+
+    if is_preview:
+        rows.append([ibtn("Verify with Fayda to Unlock", "verify:start", emoji="🪪", style="success")])
+        rows.append([ibtn("Next Preview ▶", f"disc:pass:{target_user_id}", emoji="🔍", style="primary")])
+        rows.append(back_to_menu_row())
+        return InlineKeyboardMarkup(inline_keyboard=rows)
+
+    rows.extend(
+        [
+            [
+                ibtn("Pass", f"disc:pass:{target_user_id}", emoji="👎", style="danger"),
+                ibtn("Like", f"disc:like:{target_user_id}", emoji="❤️", style="success"),
             ],
             [
-                InlineKeyboardButton(text="🛡 Report", callback_data=f"safety:report:{target_user_id}"),
-                InlineKeyboardButton(text="🚫 Block", callback_data=f"safety:block:{target_user_id}"),
-                InlineKeyboardButton(text="🔄 Refresh", callback_data="disc:refresh"),
+                ibtn("Report", f"safety:report:{target_user_id}", emoji="❌"),
+                ibtn("Block", f"safety:block:{target_user_id}", emoji="❌", style="danger"),
+                ibtn("Refresh", "disc:refresh", emoji="🔄"),
             ],
+            back_to_menu_row(),
         ]
     )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def match_celebration_keyboard(conversation_id: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="💬 Open / Unlock Chat", callback_data=f"chat:open:{conversation_id}")],
-            [InlineKeyboardButton(text="🔍 Keep Discovering", callback_data="disc:next")],
+            [ibtn("Open / Unlock Chat", f"chat:open:{conversation_id}", emoji="💬", style="success")],
+            [ibtn("Keep Swiping", "disc:next", emoji="🔍", style="primary")],
+            back_to_menu_row(),
         ]
     )
 
 
 def matches_list_keyboard(matches: list[dict[str, Any]]) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
-    for m in matches[:15]:
+    for m in matches[:12]:
         name = str(m.get("matchedUserName") or m.get("firstName") or "Match")
         conv_id = str(m.get("conversationId") or "")
         match_id = str(m.get("id") or "")
@@ -180,46 +273,77 @@ def matches_list_keyboard(matches: list[dict[str, Any]]) -> InlineKeyboardMarkup
             or m.get("isConversationActive")
             or convo.get("isUnlocked")
         )
-        icon = "💬" if unlocked else "🔒"
-        row = []
+        row: list[InlineKeyboardButton] = []
         if conv_id:
             row.append(
-                InlineKeyboardButton(text=f"{icon} {name}", callback_data=f"chat:open:{conv_id}")
+                ibtn(
+                    name,
+                    f"chat:open:{conv_id}",
+                    emoji="💬" if unlocked else "💰",
+                    style="success" if unlocked else "primary",
+                )
             )
         if match_id:
-            row.append(
-                InlineKeyboardButton(text="💔 Unmatch", callback_data=f"match:unmatch:{match_id}")
-            )
+            row.append(ibtn("Unmatch", f"match:unmatch:{match_id}", emoji="❌", style="danger"))
         if row:
             rows.append(row)
-    rows.append([InlineKeyboardButton(text="🔄 Refresh Matches", callback_data="match:refresh")])
+    rows.append([ibtn("Refresh Matches", "match:refresh", emoji="🔄", style="primary")])
+    rows.append(back_to_menu_row())
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def conversations_list_keyboard(conversations: list[dict[str, Any]]) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
-    for c in conversations[:15]:
+    for c in conversations[:12]:
         cid = str(c.get("id") or "")
         name = str(c.get("otherUserName") or "Match")
         unlocked = bool(c.get("isUnlocked")) or str(c.get("status") or "").upper() == "ACTIVE"
-        icon = "💬" if unlocked else "🔒"
-        rows.append([InlineKeyboardButton(text=f"{icon} {name}", callback_data=f"chat:open:{cid}")])
-    rows.append([InlineKeyboardButton(text="🔄 Refresh Chats", callback_data="chat:list")])
+        rows.append(
+            [
+                ibtn(
+                    f"{name}" + (" (Unlocked)" if unlocked else " (150 ETB)"),
+                    f"chat:open:{cid}",
+                    emoji="💬" if unlocked else "💰",
+                    style="success" if unlocked else "primary",
+                )
+            ]
+        )
+    rows.append([ibtn("Refresh Chats", "chat:list", emoji="🔄", style="primary")])
+    rows.append(back_to_menu_row())
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def locked_conversation_keyboard(conversation_id: str, amount_etb: float = 150.0) -> InlineKeyboardMarkup:
     rows = [
         [
-            InlineKeyboardButton(
-                text=f"💳 Pay {amount_etb:.0f} ETB with {label}",
-                callback_data=f"pay:method:{conversation_id}:{code}",
+            ibtn(
+                f"Pay {amount_etb:.0f} ETB — {label}",
+                f"pay:method:{conversation_id}:{code}",
+                emoji="🏦" if code == "MANUAL" else "💰",
+                style="success" if code in ("CHAPA", "TELEBIRR") else "primary",
             )
         ]
         for code, label in PAYMENT_PROVIDERS.items()
     ]
-    rows.append([InlineKeyboardButton(text="🔄 Check Unlock Status", callback_data=f"chat:open:{conversation_id}")])
-    rows.append([InlineKeyboardButton(text="⬅️ Back to Chats", callback_data="chat:list")])
+    rows.append([ibtn("Check Unlock Status", f"chat:open:{conversation_id}", emoji="🔄")])
+    rows.append(
+        [
+            ibtn("Back to Chats", "chat:list", emoji="💬"),
+            ibtn("Home Hub", "nav:menu", emoji="🌟", style="primary"),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def manual_accounts_keyboard(accounts: list[dict[str, Any]]) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for acc in accounts[:4]:
+        bank = str(acc.get("bank") or "Account").split("(")[0].strip()
+        num = str(acc.get("accountNumber") or "")
+        if num:
+            rows.append([ibtn(f"Copy {bank}: {num}", copy_text=num, emoji="🏦", style="primary")])
+    rows.append([ibtn("Confirm Payment Now", "pay:manual_quick", emoji="✅", style="success")])
+    rows.append([ibtn("Cancel", "nav:chats", emoji="❌", style="danger")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -227,15 +351,12 @@ def active_chat_keyboard(conversation_id: str, other_user_id: str) -> InlineKeyb
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🔄 Refresh", callback_data=f"chat:open:{conversation_id}"),
-                InlineKeyboardButton(text="🚪 Exit Chat", callback_data="chat:exit"),
+                ibtn("Refresh", f"chat:open:{conversation_id}", emoji="🔄", style="primary"),
+                ibtn("Exit Chat", "chat:exit", emoji="👋"),
             ],
             [
-                InlineKeyboardButton(
-                    text="🛡 Report",
-                    callback_data=f"safety:report:{other_user_id}:{conversation_id}",
-                ),
-                InlineKeyboardButton(text="🚫 Block", callback_data=f"safety:block:{other_user_id}"),
+                ibtn("Report", f"safety:report:{other_user_id}:{conversation_id}", emoji="❌"),
+                ibtn("Block", f"safety:block:{other_user_id}", emoji="❌", style="danger"),
             ],
         ]
     )
@@ -249,22 +370,31 @@ def posts_keyboard(
     total: int,
     active_category: str,
 ) -> InlineKeyboardMarkup:
-    like_label = f"{'❤️' if is_liked else '🤍'} Like ({likes_count})"
+    like_label = f"Like ({likes_count})"
     nav_row: list[InlineKeyboardButton] = []
     if index > 0:
-        nav_row.append(InlineKeyboardButton(text="⬅️ Prev", callback_data=f"post:nav:{index - 1}"))
-    nav_row.append(InlineKeyboardButton(text=like_label, callback_data=f"post:like:{post_id}:{index}"))
+        nav_row.append(ibtn("◀ Prev", f"post:nav:{index - 1}", style="primary"))
+    nav_row.append(
+        ibtn(
+            like_label,
+            f"post:like:{post_id}:{index}",
+            emoji="❤️" if is_liked else "💖",
+            style="danger" if is_liked else "success",
+        )
+    )
     if index + 1 < total:
-        nav_row.append(InlineKeyboardButton(text="Next ➡️", callback_data=f"post:nav:{index + 1}"))
+        nav_row.append(ibtn("Next ▶", f"post:nav:{index + 1}", style="primary"))
 
     filter_rows: list[list[InlineKeyboardButton]] = []
     cats = ["All", *POST_CATEGORIES]
     for i in range(0, len(cats), 3):
         filter_rows.append(
             [
-                InlineKeyboardButton(
-                    text=("✓ " if c == active_category else "") + c,
-                    callback_data=f"post:cat:{c}",
+                ibtn(
+                    c,
+                    f"post:cat:{c}",
+                    emoji="✅" if c == active_category else None,
+                    style="primary" if c == active_category else None,
                 )
                 for c in cats[i : i + 3]
             ]
@@ -273,8 +403,9 @@ def posts_keyboard(
     return InlineKeyboardMarkup(
         inline_keyboard=[
             nav_row,
-            [InlineKeyboardButton(text="➕ New Post", callback_data="post:create")],
+            [ibtn("Create New Post", "post:create", emoji="➕", style="success")],
             *filter_rows,
+            back_to_menu_row(),
         ]
     )
 
@@ -282,22 +413,25 @@ def posts_keyboard(
 def post_category_keyboard() -> InlineKeyboardMarkup:
     rows = [
         [
-            InlineKeyboardButton(
-                text=f"{POST_CATEGORY_ICONS.get(c, '💡')} {c}",
-                callback_data=f"post_new:cat:{c}",
+            ibtn(
+                c,
+                f"post_new:cat:{c}",
+                emoji=POST_CATEGORY_ICONS.get(c, "💡"),
+                style="primary",
             )
         ]
         for c in POST_CATEGORIES
     ]
+    rows.append([ibtn("Cancel", "nav:posts", emoji="❌", style="danger")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def post_photo_keyboard() -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton(text=p["label"], callback_data=f"post_new:preset:{p['id']}")]
+        [ibtn(p["label"], f"post_new:preset:{p['id']}")]
         for p in PHOTO_PRESETS
     ]
-    rows.append([InlineKeyboardButton(text="⏭ Publish Without Photo", callback_data="post_new:publish")])
+    rows.append([ibtn("Publish Without Photo", "post_new:publish", emoji="🔥", style="success")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -305,46 +439,48 @@ def profile_actions_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="✏️ Edit Profile", callback_data="ob:edit_profile"),
-                InlineKeyboardButton(text="🎯 Preferences", callback_data="ob:edit_prefs"),
+                ibtn("Edit Profile", "ob:edit_profile", emoji="✏️", style="primary"),
+                ibtn("Preferences", "ob:edit_prefs", emoji="🎯", style="primary"),
             ],
             [
-                InlineKeyboardButton(text="✨ Interests", callback_data="ob:edit_interests"),
-                InlineKeyboardButton(text="📸 Upload Photo", callback_data="ob:edit_photo"),
+                ibtn("Interests", "ob:edit_interests", emoji="✨", style="success"),
+                ibtn("Upload Photo", "ob:edit_photo", emoji="📸", style="success"),
             ],
-            [InlineKeyboardButton(text="🪪 Fayda Verification", callback_data="verify:status")],
+            [ibtn("Fayda Verification", "verify:status", emoji="🪪", style="primary")],
+            back_to_menu_row(),
         ]
     )
 
 
 def report_reasons_keyboard(target_user_id: str, conversation_id: str = "") -> InlineKeyboardMarkup:
     rows = [
-        [
-            InlineKeyboardButton(
-                text=label,
-                callback_data=f"safety:reason:{code}",
-            )
-        ]
+        [ibtn(label, f"safety:reason:{code}")]
         for code, label in REPORT_REASONS.items()
     ]
-    rows.append([InlineKeyboardButton(text="❌ Cancel", callback_data="safety:cancel")])
+    rows.append([ibtn("Cancel", "safety:cancel", emoji="❌", style="danger")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def notifications_keyboard(has_unread: bool) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     if has_unread:
-        rows.append([InlineKeyboardButton(text="✅ Mark All Read", callback_data="notif:read_all")])
-    rows.append([InlineKeyboardButton(text="🔄 Refresh", callback_data="notif:refresh")])
+        rows.append([ibtn("Mark All Read", "notif:read_all", emoji="✅", style="success")])
+    rows.append([ibtn("Refresh Alerts", "notif:refresh", emoji="🔄", style="primary")])
+    rows.append(back_to_menu_row())
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def settings_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="🪪 Identity Verification", callback_data="verify:status")],
-            [InlineKeyboardButton(text="🚫 Blocked Users", callback_data="settings:blocks")],
-            [InlineKeyboardButton(text="🔒 Privacy Policy & Terms", callback_data="settings:legal")],
-            [InlineKeyboardButton(text="🚪 Log Out", callback_data="auth:logout_confirm")],
+            [
+                ibtn("Identity Verification", "verify:status", emoji="🪪", style="success"),
+                ibtn("Blocked Users", "settings:blocks", emoji="❌", style="primary"),
+            ],
+            [
+                ibtn("Privacy & Terms", "settings:legal", emoji="✨"),
+                ibtn("Log Out", "auth:logout_confirm", emoji="👋", style="danger"),
+            ],
+            back_to_menu_row(),
         ]
     )

@@ -8,17 +8,15 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from ..api_client import ApiError, BackendApiClient
-from ..constants import MENU_MATCHES
 from ..formatters import format_match_list
 from ..keyboards import matches_list_keyboard
 from ..storage import SessionStore
-from .helpers import ensure_user_ready, handle_api_error
+from .helpers import ensure_user_ready, handle_api_error, rich_answer
 
 router = Router(name="matches")
 
 
 @router.message(Command("matches"))
-@router.message(F.text == MENU_MATCHES)
 async def cmd_matches(
     message: Message,
     state: FSMContext,
@@ -34,7 +32,7 @@ async def cmd_matches(
     except ApiError as exc:
         await handle_api_error(message, exc, store, state)
         return
-    await message.answer(format_match_list(matches), reply_markup=matches_list_keyboard(matches))
+    await rich_answer(message, format_match_list(matches), reply_markup=matches_list_keyboard(matches))
 
 
 @router.callback_query(F.data == "match:refresh")
@@ -52,8 +50,10 @@ async def cb_refresh_matches(
         await handle_api_error(callback, exc, store)
         return
     if callback.message:
-        await callback.message.answer(
-            format_match_list(matches), reply_markup=matches_list_keyboard(matches)
+        await rich_answer(
+            callback.message,
+            format_match_list(matches),
+            reply_markup=matches_list_keyboard(matches),
         )
     await callback.answer("Updated")
 
@@ -76,7 +76,8 @@ async def cb_unmatch(
         return
 
     if callback.message:
-        await callback.message.answer(
+        await rich_answer(
+            callback.message,
             "💔 Unmatched.\n\n" + format_match_list(matches),
             reply_markup=matches_list_keyboard(matches),
         )

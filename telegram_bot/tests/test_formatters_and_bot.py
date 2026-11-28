@@ -1,17 +1,26 @@
-"""Unit tests for formatters, validators, and bot dispatcher wiring."""
+"""Unit tests for formatters, rich inline keyboards, multi-photo swipe, and bot wiring."""
 
+from app.api_client import BackendApiClient
+from app.bot import create_dispatcher
 from app.config import Settings
 from app.formatters import (
     calculate_age,
+    extract_photo_urls,
     format_chat_history,
     format_discovery_card,
+    format_hub_message,
     format_match_list,
     format_post_card,
     normalize_ethiopian_phone,
+    pe,
 )
-from app.bot import create_dispatcher
+from app.handlers.helpers import strip_button_custom_emojis, strip_custom_emojis_html
+from app.keyboards import (
+    discovery_card_keyboard,
+    main_menu_inline_keyboard,
+    manual_accounts_keyboard,
+)
 from app.storage import SessionStore
-from app.api_client import BackendApiClient
 from app.ws_listener import WebSocketManager
 
 
@@ -24,26 +33,44 @@ def test_phone_normalization() -> None:
 
 def test_age_calculation() -> None:
     assert calculate_age("1998-05-14") >= 25
-    assert calculate_age("2025-01-01") == 1 or calculate_age("2025-01-01") is not None
     assert calculate_age("not-a-date") is None
 
 
-def test_formatters_escape_html() -> None:
+def test_rich_formatters_and_multi_photo_extraction() -> None:
+    emoji_tag = pe("🔥")
+    assert '<tg-emoji emoji-id="' in emoji_tag
+    assert strip_custom_emojis_html(emoji_tag) == "🔥"
+
+    profile = {
+        "firstName": "Sara <script>",
+        "age": 24,
+        "city": "Addis Ababa",
+        "bio": "Coffee & Jazz <3",
+        "isVerified": True,
+        "interests": [{"name": "☕ Coffee"}],
+        "photos": [
+            {"url": "https://example.com/2.jpg", "isPrimary": False, "order": 1},
+            {"url": "https://example.com/1.jpg", "isPrimary": True, "order": 0},
+        ],
+    }
+    urls = extract_photo_urls(profile)
+    assert urls == ["https://example.com/1.jpg", "https://example.com/2.jpg"]
+
     card = format_discovery_card(
-        {
-            "firstName": "Sara <script>",
-            "age": 24,
-            "city": "Addis Ababa",
-            "bio": "Coffee & Jazz <3",
-            "isVerified": True,
-            "interests": [{"name": "☕ Coffee"}],
-        },
+        profile,
         index=0,
         total=5,
+        photo_index=1,
+        photo_total=2,
     )
     assert "&lt;script&gt;" in card
-    assert "Fayda Verified" in card
-    assert "Profile 1 of 5" in card
+    assert "<blockquote>Coffee &amp; Jazz &lt;3</blockquote>" in card
+    assert "📸 2/2" in card
+    assert "Swipe 1 of 5" in card
+
+    hub = format_hub_message("+251911223344", True)
+    assert "Member Desk" in hub
+    assert "Choose an action below" in hub
 
     matches_text = format_match_list(
         [{"matchedUserName": "Liya", "age": 23, "city": "Hawassa", "isConversationUnlocked": False}]
@@ -71,8 +98,31 @@ def test_formatters_escape_html() -> None:
         index=0,
         total=1,
     )
-    assert "Buna at Tomoca?" in post_text
-    assert "❤️ 4 likes" in post_text
+    assert "<blockquote>Buna at Tomoca?</blockquote>" in post_text
+
+
+def test_inline_keyboards_swipe_and_copy_text() -> None:
+    menu = main_menu_inline_keyboard(is_verified=True)
+    first_btn = menu.inline_keyboard[0][0]
+    assert first_btn.callback_data == "nav:discover"
+    assert first_btn.style == "primary"
+    assert first_btn.icon_custom_emoji_id is not None
+
+    disc_kb = discovery_card_keyboard("usr-1", photo_index=0, photo_total=2)
+    assert disc_kb.inline_keyboard[0][0].callback_data == "disc:photo:-1"
+    assert disc_kb.inline_keyboard[0][1].callback_data == "disc:pack:usr-1"
+    assert disc_kb.inline_keyboard[0][2].callback_data == "disc:photo:1"
+
+    stripped = strip_button_custom_emojis(menu)
+    assert stripped is not None
+    assert stripped.inline_keyboard[0][0].icon_custom_emoji_id is None
+    assert stripped.inline_keyboard[0][0].style == "primary"
+
+    manual_kb = manual_accounts_keyboard(
+        [{"bank": "CBE", "accountNumber": "1000482910492"}]
+    )
+    assert manual_kb.inline_keyboard[0][0].copy_text is not None
+    assert manual_kb.inline_keyboard[0][0].copy_text.text == "1000482910492"
 
 
 def test_dispatcher_wires_all_routers() -> None:

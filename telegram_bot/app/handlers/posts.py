@@ -1,4 +1,4 @@
-"""Community Posts / Date Ideas feed and post creation handlers."""
+"""Community Posts / Date Ideas feed with in-place swipe mode and post creation."""
 
 from __future__ import annotations
 
@@ -10,12 +10,17 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from ..api_client import ApiError, BackendApiClient
-from ..constants import MENU_POSTS, PHOTO_PRESETS
-from ..formatters import format_post_card
-from ..keyboards import main_menu_keyboard, post_category_keyboard, post_photo_keyboard, posts_keyboard
+from ..constants import EFFECT_FIRE, PHOTO_PRESETS
+from ..formatters import format_post_card, pe
+from ..keyboards import (
+    main_menu_inline_keyboard,
+    post_category_keyboard,
+    post_photo_keyboard,
+    posts_keyboard,
+)
 from ..states import PostStates
 from ..storage import SessionStore, UserSession
-from .helpers import ensure_user_ready, handle_api_error, send_card_message
+from .helpers import ensure_user_ready, handle_api_error, rich_answer, send_or_swipe_card
 
 router = Router(name="posts")
 
@@ -26,11 +31,18 @@ def _filtered_posts(session: UserSession) -> list[dict]:
     return [p for p in session.posts_cache if p.get("category") == session.posts_category]
 
 
-async def _show_post(target: Message, session: UserSession) -> None:
+async def show_post(
+    target: Message,
+    session: UserSession,
+    *,
+    edit_in_place: bool = False,
+) -> None:
     items = _filtered_posts(session)
     if not items:
-        await target.answer(
-            f"💡 <b>No posts in {session.posts_category}</b>\nBe the first to share a thought!",
+        await rich_answer(
+            target,
+            f"{pe('💡')} <b>No posts in {session.posts_category}</b>\n"
+            "<blockquote>Be the first to share a thought or date idea!</blockquote>",
             reply_markup=posts_keyboard("none", False, 0, 0, 1, session.posts_category),
         )
         return
@@ -47,11 +59,16 @@ async def _show_post(target: Message, session: UserSession) -> None:
         total=len(items),
         active_category=session.posts_category,
     )
-    await send_card_message(target, text, photo_url=post.get("imageUrl"), reply_markup=kb)
+    await send_or_swipe_card(
+        target,
+        text,
+        photo_url=post.get("imageUrl"),
+        reply_markup=kb,
+        edit_in_place=edit_in_place,
+    )
 
 
 @router.message(Command("posts"))
-@router.message(F.text == MENU_POSTS)
 async def cmd_posts(
     message: Message,
     state: FSMContext,
@@ -70,7 +87,7 @@ async def cmd_posts(
     except ApiError as exc:
         await handle_api_error(message, exc, store, state)
         return
-    await _show_post(message, session)
+    await show_post(message, session, edit_in_place=False)
 
 
 @router.callback_query(F.data.startswith("post:nav:"))
@@ -85,7 +102,7 @@ async def cb_post_nav(
     session.posts_index = int(callback.data.split(":", 2)[2])
     await store.save(session)
     if callback.message:
-        await _show_post(callback.message, session)
+        await show_post(callback.message, session, edit_in_place=True)
     await callback.answer()
 
 
@@ -102,7 +119,7 @@ async def cb_post_category(
     session.posts_index = 0
     await store.save(session)
     if callback.message:
-        await _show_post(callback.message, session)
+        await show_post(callback.message, session, edit_in_place=True)
     await callback.answer(f"Filter: {session.posts_category}")
 
 
@@ -133,7 +150,7 @@ async def cb_like_post(
     session.posts_index = int(idx_str)
     await store.save(session)
     if callback.message:
-        await _show_post(callback.message, session)
+        await show_post(callback.message, session, edit_in_place=True)
     await callback.answer("❤️" if res.get("isLiked") else "Unliked")
 
 
@@ -149,8 +166,9 @@ async def cb_create_post_start(
         return
     await state.set_state(PostStates.choosing_category)
     if callback.message:
-        await callback.message.answer(
-            "✍️ <b>Create New Post</b>\nChoose a category:",
+        await rich_answer(
+            callback.message,
+            f"{pe('➕')} <b>Create New Post</b>\n\nChoose a category:",
             reply_markup=post_category_keyboard(),
         )
     await callback.answer()
@@ -162,8 +180,9 @@ async def cb_new_post_cat(callback: CallbackQuery, state: FSMContext) -> None:
     await state.update_data(post_category=cat)
     await state.set_state(PostStates.waiting_for_content)
     if callback.message:
-        await callback.message.answer(
-            f"📝 Category: <b>{cat}</b>\n\nType your idea, thought, or question:"
+        await rich_answer(
+            callback.message,
+            f"{pe('✏️')} Category: <b>{cat}</b>\n\nType your idea, thought, or question:",
         )
     await callback.answer()
 
@@ -176,7 +195,8 @@ async def step_new_post_content(message: Message, state: FSMContext) -> None:
         return
     await state.update_data(post_content=content)
     await state.set_state(PostStates.waiting_for_photo)
-    await message.answer(
+    await rich_answer(
+        message,
         "📸 Send a photo to attach, pick an Ethiopian backdrop preset, or publish without a photo:",
         reply_markup=post_photo_keyboard(),
     )
@@ -254,8 +274,10 @@ async def _publish_post(
         await handle_api_error(message, exc, store, state)
         return
     await state.clear()
-    await message.answer(
-        "✅ <b>Post published!</b>",
-        reply_markup=main_menu_keyboard(session.is_verified),
+    await rich_answer(
+        message,
+        f"{pe('🔥')} <b>Post published!</b>",
+        reply_markup=main_menu_inline_keyboard(session.is_verified),
+        message_effect_id=EFFECT_FIRE,
     )
-    await _show_post(message, session)
+    await show_post(message, session, edit_in_place=False)

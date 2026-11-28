@@ -6,13 +6,14 @@ from html import escape
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..api_client import ApiError, BackendApiClient
-from ..keyboards import main_menu_keyboard, report_reasons_keyboard
+from ..formatters import pe
+from ..keyboards import ibtn, main_menu_inline_keyboard, report_reasons_keyboard
 from ..states import SafetyStates
 from ..storage import SessionStore
-from .helpers import ensure_user_ready, handle_api_error
+from .helpers import ensure_user_ready, handle_api_error, rich_answer
 
 router = Router(name="safety")
 
@@ -43,10 +44,11 @@ async def cb_block_user(
         return
 
     if callback.message:
-        await callback.message.answer(
-            "🚫 <b>User Blocked</b>\n\n"
-            "They have been removed from your Discovery, Matches, and Chat.",
-            reply_markup=main_menu_keyboard(session.is_verified),
+        await rich_answer(
+            callback.message,
+            f"{pe('❌')} <b>User Blocked</b>\n\n"
+            "<blockquote>They have been removed from your Discovery, Matches, and Chat.</blockquote>",
+            reply_markup=main_menu_inline_keyboard(session.is_verified),
         )
     await callback.answer("Blocked")
 
@@ -67,7 +69,7 @@ async def cb_unblock_user(
         await handle_api_error(callback, exc, store)
         return
     if callback.message:
-        await callback.message.answer("✅ User unblocked.")
+        await rich_answer(callback.message, f"{pe('✅')} User unblocked.")
     await callback.answer("Unblocked")
 
 
@@ -90,7 +92,8 @@ async def cb_report_start(
     )
     await state.set_state(SafetyStates.choosing_reason)
     if callback.message:
-        await callback.message.answer(
+        await rich_answer(
+            callback.message,
             "🛡 <b>Report User</b>\n\nSelect the reason for your safety report:",
             reply_markup=report_reasons_keyboard(target_user_id, conversation_id),
         )
@@ -111,11 +114,12 @@ async def cb_report_reason(callback: CallbackQuery, state: FSMContext) -> None:
     await state.update_data(report_reason=reason)
     await state.set_state(SafetyStates.waiting_for_description)
     if callback.message:
-        await callback.message.answer(
+        await rich_answer(
+            callback.message,
             f"Reason: <b>{escape(reason)}</b>\n\n"
-            "Enter optional details for our Trust & Safety team, or send <code>-</code> to submit now:",
+            "<blockquote>Enter optional details for our Trust &amp; Safety team, or tap Submit Now:</blockquote>",
             reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[[InlineKeyboardButton(text="⏭ Submit Now", callback_data="safety:submit")]]
+                inline_keyboard=[[ibtn("Submit Now", "safety:submit", emoji="✅", style="success")]]
             ),
         )
     await callback.answer()
@@ -173,8 +177,9 @@ async def _submit_report(
         return
 
     await state.clear()
-    await message.answer(
-        "🛡 <b>Report Submitted</b>\n\n"
-        "Thank you for keeping our community safe. Our moderation team reviews all reports within 24 hours.",
-        reply_markup=main_menu_keyboard(session.is_verified),
+    await rich_answer(
+        message,
+        f"{pe('✅')} <b>Report Submitted</b>\n\n"
+        "<blockquote>Thank you for keeping our community safe. Our moderation team reviews all reports within 24 hours.</blockquote>",
+        reply_markup=main_menu_inline_keyboard(session.is_verified),
     )

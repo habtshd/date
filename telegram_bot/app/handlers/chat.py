@@ -1,4 +1,4 @@
-"""Conversations, locked paywall, and real-time chat handlers."""
+"""Conversations, locked paywall, and live chat handlers."""
 
 from __future__ import annotations
 
@@ -10,39 +10,42 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from ..api_client import ApiError, BackendApiClient
-from ..constants import (
-    MENU_ALERTS,
-    MENU_CHATS,
-    MENU_DISCOVER,
-    MENU_MATCHES,
-    MENU_POSTS,
-    MENU_PROFILE,
-    MENU_SETTINGS,
-    MENU_VERIFY,
-)
-from ..formatters import format_chat_history
+from ..formatters import format_chat_history, pe
 from ..keyboards import (
     active_chat_keyboard,
     conversations_list_keyboard,
     locked_conversation_keyboard,
-    main_menu_keyboard,
+    main_menu_inline_keyboard,
 )
 from ..states import ChatStates
 from ..storage import SessionStore, UserSession
-from .helpers import ensure_user_ready, handle_api_error
+from .helpers import ensure_user_ready, handle_api_error, rich_answer
 
 router = Router(name="chat")
 
-ALL_MENU_TEXTS = {
-    MENU_DISCOVER,
-    MENU_POSTS,
-    MENU_MATCHES,
-    MENU_CHATS,
-    MENU_PROFILE,
-    MENU_ALERTS,
-    MENU_SETTINGS,
-    MENU_VERIFY,
-}
+
+async def show_chats_list(
+    target: Message,
+    store: SessionStore,
+    api: BackendApiClient,
+    session: UserSession,
+) -> None:
+    conversations = await api.get_conversations(session)
+    if not conversations:
+        await rich_answer(
+            target,
+            f"{pe('💬')} <b>No Conversations Yet</b>\n\n"
+            "<blockquote>Match with someone in Discover to start a private conversation!</blockquote>",
+            reply_markup=main_menu_inline_keyboard(session.is_verified),
+        )
+        return
+
+    await rich_answer(
+        target,
+        f"{pe('💬')} <b>Your Conversations</b>\n\n"
+        "<blockquote>Select a match below to open or unlock chat:</blockquote>",
+        reply_markup=conversations_list_keyboard(conversations),
+    )
 
 
 async def _open_conversation_view(
@@ -62,11 +65,12 @@ async def _open_conversation_view(
         await state.clear()
         session.active_conversation_id = None
         await store.save(session)
-        await target.answer(
+        await rich_answer(
+            target,
             f"🔒 <b>Conversation with {other_name} is Locked</b>\n\n"
-            f"To keep Sovereign Date intentional and spam-free, unlocking a new match "
-            f"requires a one-time <b>{fee:.0f} ETB</b> payment.\n\n"
-            f"Choose your payment method below:",
+            f"<blockquote>To keep Sovereign Date intentional and spam-free, unlocking a new match "
+            f"requires a one-time <b>{fee:.0f} ETB</b> payment.</blockquote>\n\n"
+            "Choose a payment method below:",
             reply_markup=locked_conversation_keyboard(conversation_id, amount_etb=fee),
         )
         return
@@ -78,14 +82,14 @@ async def _open_conversation_view(
     await state.update_data(active_conversation_id=conversation_id)
 
     other_user_id = str(convo.get("otherUserId") or "")
-    await target.answer(
+    await rich_answer(
+        target,
         format_chat_history(convo, messages, session.user_id),
         reply_markup=active_chat_keyboard(conversation_id, other_user_id),
     )
 
 
 @router.message(Command("chats"))
-@router.message(F.text == MENU_CHATS)
 async def cmd_chats(
     message: Message,
     state: FSMContext,
@@ -97,22 +101,9 @@ async def cmd_chats(
     if not session:
         return
     try:
-        conversations = await api.get_conversations(session)
+        await show_chats_list(message, store, api, session)
     except ApiError as exc:
         await handle_api_error(message, exc, store, state)
-        return
-
-    if not conversations:
-        await message.answer(
-            "💬 <b>No Conversations Yet</b>\n\n"
-            "Match with someone on /discover to start a conversation!"
-        )
-        return
-
-    await message.answer(
-        "💬 <b>Your Conversations</b>\nTap a match to open or unlock chat:",
-        reply_markup=conversations_list_keyboard(conversations),
-    )
 
 
 @router.callback_query(F.data == "chat:list")
@@ -127,15 +118,11 @@ async def cb_chat_list(
     if not session:
         return
     try:
-        conversations = await api.get_conversations(session)
+        if callback.message:
+            await show_chats_list(callback.message, store, api, session)
     except ApiError as exc:
         await handle_api_error(callback, exc, store, state)
         return
-    if callback.message:
-        await callback.message.answer(
-            "💬 <b>Your Conversations</b>",
-            reply_markup=conversations_list_keyboard(conversations),
-        )
     await callback.answer()
 
 
@@ -176,9 +163,10 @@ async def cb_exit_chat(
         session.active_conversation_id = None
         await store.save(session)
         if callback.message:
-            await callback.message.answer(
-                "🚪 Exited chat mode.",
-                reply_markup=main_menu_keyboard(session.is_verified),
+            await rich_answer(
+                callback.message,
+                f"{pe('👋')} <b>Exited chat mode</b>",
+                reply_markup=main_menu_inline_keyboard(session.is_verified),
             )
     await callback.answer()
 
@@ -187,7 +175,6 @@ async def cb_exit_chat(
     ChatStates.in_conversation,
     F.text,
     ~F.text.startswith("/"),
-    ~F.text.in_(ALL_MENU_TEXTS),
 )
 async def handle_outgoing_chat_message(
     message: Message,
@@ -206,7 +193,11 @@ async def handle_outgoing_chat_message(
     conv_id = str(data.get("active_conversation_id") or session.active_conversation_id or "")
     if not conv_id:
         await state.clear()
-        await message.answer("No active chat selected. Tap 💬 Chats to pick one.")
+        await rich_answer(
+            message,
+            "No active chat selected.",
+            reply_markup=main_menu_inline_keyboard(session.is_verified),
+        )
         return
 
     try:
@@ -214,12 +205,14 @@ async def handle_outgoing_chat_message(
     except ApiError as exc:
         if exc.is_payment_required:
             await state.clear()
-            await message.answer(
-                "🔒 <b>Payment Required (150 ETB)</b>\nUnlock this conversation before sending messages.",
+            await rich_answer(
+                message,
+                f"{pe('💰')} <b>Payment Required (150 ETB)</b>\n"
+                "<blockquote>Unlock this conversation before sending messages.</blockquote>",
                 reply_markup=locked_conversation_keyboard(conv_id),
             )
             return
         await handle_api_error(message, exc, store, state)
         return
 
-    await message.answer("✓ <i>Sent</i>")
+    await rich_answer(message, f"{pe('✅')} <i>Sent</i>")

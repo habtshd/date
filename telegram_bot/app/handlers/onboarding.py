@@ -8,54 +8,64 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from ..api_client import ApiError, BackendApiClient
-from ..constants import MENU_PROFILE
-from ..formatters import calculate_age, format_my_profile
+from ..constants import EFFECT_CONFETTI
+from ..formatters import calculate_age, format_my_profile, pe
 from ..keyboards import (
     city_keyboard,
     gender_keyboard,
     interests_keyboard,
-    main_menu_keyboard,
+    main_menu_inline_keyboard,
     onboarding_photo_keyboard,
     profile_actions_keyboard,
     relationship_goal_keyboard,
     verification_prompt_keyboard,
 )
 from ..states import OnboardingStates
-from ..storage import SessionStore
-from .helpers import ensure_user_ready, handle_api_error
+from ..storage import SessionStore, UserSession
+from .helpers import ensure_user_ready, handle_api_error, rich_answer
 
 router = Router(name="onboarding")
 
 
+async def render_my_profile(
+    target: Message,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+    session: UserSession,
+) -> None:
+    try:
+        profile = await api.get_profile(session)
+        user = await api.get_me(session)
+        prefs = await api.get_preferences(session)
+    except ApiError as exc:
+        await handle_api_error(target, exc, store, state)
+        return
+
+    if not profile:
+        await state.set_state(OnboardingStates.waiting_for_first_name)
+        await rich_answer(
+            target,
+            f"{pe('✏️')} <b>Create Your Profile (Step 1 of 5)</b>\n\nWhat is your <b>First Name</b>?",
+        )
+        return
+
+    text = format_my_profile(profile, user, prefs)
+    await rich_answer(target, text, reply_markup=profile_actions_keyboard())
+
+
 @router.message(Command("profile"))
-@router.message(F.text == MENU_PROFILE)
 async def show_my_profile(
     message: Message,
     state: FSMContext,
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
+    await state.clear()
     session = await ensure_user_ready(message, store, api)
     if not session:
         return
-
-    try:
-        profile = await api.get_profile(session)
-        user = await api.get_me(session)
-        prefs = await api.get_preferences(session)
-    except ApiError as exc:
-        await handle_api_error(message, exc, store, state)
-        return
-
-    if not profile:
-        await state.set_state(OnboardingStates.waiting_for_first_name)
-        await message.answer(
-            "📝 <b>Create Your Profile (Step 1 of 5)</b>\n\nWhat is your <b>First Name</b>?"
-        )
-        return
-
-    text = format_my_profile(profile, user, prefs)
-    await message.answer(text, reply_markup=profile_actions_keyboard())
+    await render_my_profile(message, state, store, api, session)
 
 
 @router.callback_query(F.data == "ob:edit_profile")
@@ -71,7 +81,7 @@ async def cb_edit_profile(
     await state.update_data(edit_only="profile")
     await state.set_state(OnboardingStates.waiting_for_first_name)
     if callback.message:
-        await callback.message.answer("✏️ <b>Update Profile</b>\n\nEnter your <b>First Name</b>:")
+        await rich_answer(callback.message, f"{pe('✏️')} <b>Update Profile</b>\n\nEnter your <b>First Name</b>:")
     await callback.answer()
 
 
@@ -88,8 +98,9 @@ async def cb_edit_prefs(
     await state.update_data(edit_only="prefs")
     await state.set_state(OnboardingStates.waiting_for_pref_min_age)
     if callback.message:
-        await callback.message.answer(
-            "🎯 <b>Update Dating Preferences</b>\n\nEnter <b>minimum preferred age</b> (18–65):"
+        await rich_answer(
+            callback.message,
+            f"{pe('🎯')} <b>Update Dating Preferences</b>\n\nEnter <b>minimum preferred age</b> (18–65):",
         )
     await callback.answer()
 
@@ -112,8 +123,9 @@ async def cb_edit_interests(
     )
     await state.set_state(OnboardingStates.selecting_interests)
     if callback.message:
-        await callback.message.answer(
-            "✨ <b>Select Your Interests</b>\nChoose at least 3 passions:",
+        await rich_answer(
+            callback.message,
+            f"{pe('✨')} <b>Select Your Interests</b>\nChoose at least 3 passions:",
             reply_markup=interests_keyboard(available, set()),
         )
     await callback.answer()
@@ -132,7 +144,8 @@ async def cb_edit_photo(
     await state.update_data(edit_only="photo")
     await state.set_state(OnboardingStates.waiting_for_photo)
     if callback.message:
-        await callback.message.answer(
+        await rich_answer(
+            callback.message,
             "📸 <b>Upload Profile Photo</b>\n\nSend a clear photo of yourself right here in Telegram.",
             reply_markup=onboarding_photo_keyboard(),
         )
@@ -150,9 +163,10 @@ async def step_first_name(message: Message, state: FSMContext) -> None:
         return
     await state.update_data(firstName=name)
     await state.set_state(OnboardingStates.waiting_for_dob)
-    await message.answer(
+    await rich_answer(
+        message,
         "🎂 Enter your <b>Date of Birth</b> in <code>YYYY-MM-DD</code> format\n"
-        "(Example: <code>1999-05-14</code> — must be 18+):"
+        "<blockquote>Example: <code>1999-05-14</code> — must be 18+</blockquote>",
     )
 
 
@@ -169,7 +183,7 @@ async def step_dob(message: Message, state: FSMContext) -> None:
 
     await state.update_data(dateOfBirth=dob)
     await state.set_state(OnboardingStates.waiting_for_gender)
-    await message.answer("⚧ Select your <b>Gender</b>:", reply_markup=gender_keyboard("ob_gender"))
+    await rich_answer(message, "⚧ Select your <b>Gender</b>:", reply_markup=gender_keyboard("ob_gender"))
 
 
 @router.callback_query(OnboardingStates.waiting_for_gender, F.data.startswith("ob_gender:"))
@@ -178,7 +192,7 @@ async def step_gender(callback: CallbackQuery, state: FSMContext) -> None:
     await state.update_data(gender=gender)
     await state.set_state(OnboardingStates.waiting_for_city)
     if callback.message:
-        await callback.message.answer("📍 Select your <b>Ethiopian City</b>:", reply_markup=city_keyboard("ob_city"))
+        await rich_answer(callback.message, "📍 Select your <b>Ethiopian City</b>:", reply_markup=city_keyboard("ob_city"))
     await callback.answer()
 
 
@@ -188,8 +202,9 @@ async def step_city(callback: CallbackQuery, state: FSMContext) -> None:
     await state.update_data(city=city)
     await state.set_state(OnboardingStates.waiting_for_bio)
     if callback.message:
-        await callback.message.answer(
-            "📝 Write a short <b>Bio</b> about yourself (or send <code>-</code> to skip):"
+        await rich_answer(
+            callback.message,
+            f"{pe('✏️')} Write a short <b>Bio</b> about yourself (or send <code>-</code> to skip):",
         )
     await callback.answer()
 
@@ -200,8 +215,9 @@ async def step_bio(message: Message, state: FSMContext) -> None:
     bio = None if raw in ("-", "skip", "Skip") else raw[:500]
     await state.update_data(bio=bio)
     await state.set_state(OnboardingStates.waiting_for_goal)
-    await message.answer(
-        "🎯 What is your <b>Relationship Goal</b>?",
+    await rich_answer(
+        message,
+        f"{pe('🎯')} What is your <b>Relationship Goal</b>?",
         reply_markup=relationship_goal_keyboard("ob_goal"),
     )
 
@@ -238,19 +254,21 @@ async def step_goal(
     if data.get("edit_only") == "profile":
         await state.clear()
         if callback.message:
-            await callback.message.answer(
-                "✅ <b>Profile updated!</b>",
-                reply_markup=main_menu_keyboard(session.is_verified),
+            await rich_answer(
+                callback.message,
+                f"{pe('✅')} <b>Profile updated!</b>",
+                reply_markup=main_menu_inline_keyboard(session.is_verified),
             )
         await callback.answer("Saved")
         return
 
     await state.set_state(OnboardingStates.waiting_for_pref_min_age)
     if callback.message:
-        await callback.message.answer(
-            "✅ Basic profile saved!\n\n"
+        await rich_answer(
+            callback.message,
+            f"{pe('✅')} Basic profile saved!\n\n"
             "<b>Step 2 of 5: Dating Preferences</b>\n"
-            "Enter your <b>minimum preferred age</b> (18–65):"
+            "Enter your <b>minimum preferred age</b> (18–65):",
         )
     await callback.answer()
 
@@ -287,8 +305,9 @@ async def step_pref_max_age(message: Message, state: FSMContext) -> None:
         return
     await state.update_data(pref_max_age=max_age)
     await state.set_state(OnboardingStates.waiting_for_pref_gender)
-    await message.answer(
-        "💘 Who are you <b>interested in</b>?",
+    await rich_answer(
+        message,
+        f"{pe('💘')} Who are you <b>interested in</b>?",
         reply_markup=gender_keyboard("ob_pref_gender", include_any=True),
     )
 
@@ -301,7 +320,8 @@ async def step_pref_gender(callback: CallbackQuery, state: FSMContext) -> None:
     await state.update_data(pref_gender=None if pref_gender == "ANY" else pref_gender)
     await state.set_state(OnboardingStates.waiting_for_pref_city)
     if callback.message:
-        await callback.message.answer(
+        await rich_answer(
+            callback.message,
             "📍 Select your <b>preferred city</b>:",
             reply_markup=city_keyboard("ob_pref_city"),
         )
@@ -316,8 +336,9 @@ async def step_pref_city(callback: CallbackQuery, state: FSMContext) -> None:
     await state.update_data(pref_city=pref_city)
     await state.set_state(OnboardingStates.waiting_for_pref_goal)
     if callback.message:
-        await callback.message.answer(
-            "🎯 Preferred <b>relationship goal</b>?",
+        await rich_answer(
+            callback.message,
+            f"{pe('🎯')} Preferred <b>relationship goal</b>?",
             reply_markup=relationship_goal_keyboard("ob_pref_goal"),
         )
     await callback.answer()
@@ -355,9 +376,10 @@ async def step_pref_goal(
     if data.get("edit_only") == "prefs":
         await state.clear()
         if callback.message:
-            await callback.message.answer(
-                "✅ <b>Preferences updated!</b>",
-                reply_markup=main_menu_keyboard(session.is_verified),
+            await rich_answer(
+                callback.message,
+                f"{pe('✅')} <b>Preferences updated!</b>",
+                reply_markup=main_menu_inline_keyboard(session.is_verified),
             )
         await callback.answer("Saved")
         return
@@ -366,10 +388,11 @@ async def step_pref_goal(
     await state.update_data(available_interests=available, selected_interests=[])
     await state.set_state(OnboardingStates.selecting_interests)
     if callback.message:
-        await callback.message.answer(
-            "✅ Preferences saved!\n\n"
-            "<b>Step 3 of 5: Interests</b>\n"
-            "Tap at least <b>3 passions</b> below, then press Continue:",
+        await rich_answer(
+            callback.message,
+            f"{pe('✅')} Preferences saved!\n\n"
+            f"<b>Step 3 of 5: Interests</b>\n"
+            f"Tap at least <b>3 passions</b> below, then press Continue:",
             reply_markup=interests_keyboard(available, set()),
         )
     await callback.answer()
@@ -392,9 +415,12 @@ async def toggle_interest(callback: CallbackQuery, state: FSMContext) -> None:
         selected.add(iid)
     await state.update_data(selected_interests=list(selected))
     if callback.message:
-        await callback.message.edit_reply_markup(
-            reply_markup=interests_keyboard(available, selected)
-        )
+        try:
+            await callback.message.edit_reply_markup(
+                reply_markup=interests_keyboard(available, selected)
+            )
+        except Exception:
+            pass
     await callback.answer()
 
 
@@ -422,17 +448,19 @@ async def save_interests(
     if data.get("edit_only") == "interests":
         await state.clear()
         if callback.message:
-            await callback.message.answer(
-                "✅ <b>Interests updated!</b>",
-                reply_markup=main_menu_keyboard(session.is_verified),
+            await rich_answer(
+                callback.message,
+                f"{pe('✅')} <b>Interests updated!</b>",
+                reply_markup=main_menu_inline_keyboard(session.is_verified),
             )
         await callback.answer("Saved")
         return
 
     await state.set_state(OnboardingStates.waiting_for_photo)
     if callback.message:
-        await callback.message.answer(
-            "✅ Interests saved!\n\n"
+        await rich_answer(
+            callback.message,
+            f"{pe('✅')} Interests saved!\n\n"
             "<b>Step 4 of 5: Profile Photo</b>\n"
             "Send a photo of yourself now (or skip to finish).",
             reply_markup=onboarding_photo_keyboard(),
@@ -494,9 +522,11 @@ async def _finish_onboarding(
     await state.clear()
 
     if data.get("edit_only") == "photo":
-        await message.answer(
-            "📸 <b>Photo uploaded!</b>",
-            reply_markup=main_menu_keyboard(session.is_verified),
+        await rich_answer(
+            message,
+            f"{pe('✅')} <b>Photo uploaded!</b>",
+            reply_markup=main_menu_inline_keyboard(session.is_verified),
+            message_effect_id=EFFECT_CONFETTI,
         )
         return
 
@@ -506,19 +536,24 @@ async def _finish_onboarding(
 
     if profile:
         summary = format_my_profile(profile, user, prefs)
-        await message.answer(
-            f"🎉 <b>Profile Setup Complete! (Step 5 of 5)</b>\n\n{summary}",
-            reply_markup=main_menu_keyboard(session.is_verified),
+        await rich_answer(
+            message,
+            f"{pe('🎉')} <b>Profile Setup Complete! (Step 5 of 5)</b>\n\n{summary}",
+            reply_markup=main_menu_inline_keyboard(session.is_verified),
+            message_effect_id=EFFECT_CONFETTI,
         )
     else:
-        await message.answer(
-            "🎉 <b>Onboarding Complete!</b>",
-            reply_markup=main_menu_keyboard(session.is_verified),
+        await rich_answer(
+            message,
+            f"{pe('🎉')} <b>Onboarding Complete!</b>",
+            reply_markup=main_menu_inline_keyboard(session.is_verified),
+            message_effect_id=EFFECT_CONFETTI,
         )
 
     if not session.is_verified:
-        await message.answer(
-            "🪪 <b>One Last Step: Fayda ID Verification</b>\n\n"
-            "Verify your Ethiopian Fayda ID to unlock full Discovery, Likes, and Matches.",
+        await rich_answer(
+            message,
+            f"{pe('🪪')} <b>One Last Step: Fayda ID Verification</b>\n\n"
+            "<blockquote>Verify your Ethiopian Fayda ID to unlock full Discovery, Likes, and Matches.</blockquote>",
             reply_markup=verification_prompt_keyboard(),
         )

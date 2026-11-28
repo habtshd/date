@@ -1,15 +1,197 @@
-"""Shared helper utilities for Telegram bot handlers."""
+"""Shared helper utilities for rich Telegram messages, in-place media swipe, and graceful fallbacks."""
 
 from __future__ import annotations
 
-from typing import Optional
+import logging
+import re
+from typing import Any, Optional
 
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InputMediaPhoto,
+    LinkPreviewOptions,
+    Message,
+)
 
 from ..api_client import ApiError, BackendApiClient
 from ..keyboards import auth_welcome_keyboard
 from ..storage import SessionStore, UserSession
+
+logger = logging.getLogger(__name__)
+_TG_EMOJI_RE = re.compile(r'<tg-emoji\s+emoji-id="[^"]+">([^<]*)</tg-emoji>')
+
+# Cached runtime capability flag: if Telegram rejects <tg-emoji> / icon_custom_emoji_id
+# for a bot without Fragment username/premium, automatically degrade cleanly.
+_PREMIUM_EMOJI_SUPPORTED: bool = True
+
+
+def strip_custom_emojis_html(text: str) -> str:
+    """Replace <tg-emoji ...>X</tg-emoji> with plain X."""
+    return _TG_EMOJI_RE.sub(r"\1", text)
+
+
+def strip_button_custom_emojis(markup: Optional[InlineKeyboardMarkup]) -> Optional[InlineKeyboardMarkup]:
+    """Return a copy of InlineKeyboardMarkup without icon_custom_emoji_id."""
+    if markup is None:
+        return None
+    new_rows: list[list[InlineKeyboardButton]] = []
+    for row in markup.inline_keyboard:
+        new_row: list[InlineKeyboardButton] = []
+        for btn in row:
+            data = btn.model_dump(exclude_none=True)
+            data.pop("icon_custom_emoji_id", None)
+            new_row.append(InlineKeyboardButton(**data))
+        new_rows.append(new_row)
+    return InlineKeyboardMarkup(inline_keyboard=new_rows)
+
+
+def _is_valid_remote_photo(url: Optional[str]) -> bool:
+    return bool(
+        url
+        and url.startswith(("http://", "https://"))
+        and "localhost" not in url
+        and "127.0.0.1" not in url
+    )
+
+
+async def rich_answer(
+    target: Message,
+    text: str,
+    *,
+    reply_markup: Any = None,
+    message_effect_id: Optional[str] = None,
+    link_preview_options: Optional[LinkPreviewOptions] = None,
+) -> Message:
+    """Send a rich HTML message with custom emojis & effects, degrading gracefully if rejected."""
+    global _PREMIUM_EMOJI_SUPPORTED
+    send_text = text if _PREMIUM_EMOJI_SUPPORTED else strip_custom_emojis_html(text)
+    send_markup = (
+        reply_markup
+        if (_PREMIUM_EMOJI_SUPPORTED or not isinstance(reply_markup, InlineKeyboardMarkup))
+        else strip_button_custom_emojis(reply_markup)
+    )
+    try:
+        return await target.answer(
+            send_text,
+            reply_markup=send_markup,
+            message_effect_id=message_effect_id,
+            link_preview_options=link_preview_options,
+        )
+    except TelegramBadRequest as exc:
+        err = str(exc).lower()
+        logger.warning("rich_answer fallback triggered: %s", exc)
+        if "custom_emoji" in err or "emoji" in err or "effect" in err or "style" in err:
+            if "custom_emoji" in err or "emoji" in err:
+                _PREMIUM_EMOJI_SUPPORTED = False
+            fallback_text = strip_custom_emojis_html(text)
+            fallback_markup = (
+                strip_button_custom_emojis(reply_markup)
+                if isinstance(reply_markup, InlineKeyboardMarkup)
+                else reply_markup
+            )
+            return await target.answer(
+                fallback_text,
+                reply_markup=fallback_markup,
+                link_preview_options=link_preview_options,
+            )
+        raise
+
+
+async def send_or_swipe_card(
+    target: Message,
+    text: str,
+    photo_url: Optional[str] = None,
+    reply_markup: Optional[InlineKeyboardMarkup] = None,
+    *,
+    edit_in_place: bool = False,
+    has_spoiler: bool = False,
+    message_effect_id: Optional[str] = None,
+) -> None:
+    """Send or edit-in-place a photo card for smooth swipe mode."""
+    global _PREMIUM_EMOJI_SUPPORTED
+    send_text = text if _PREMIUM_EMOJI_SUPPORTED else strip_custom_emojis_html(text)
+    send_markup = reply_markup if _PREMIUM_EMOJI_SUPPORTED else strip_button_custom_emojis(reply_markup)
+
+    # Try smooth in-place swipe on existing photo message
+    if edit_in_place and target.photo and _is_valid_remote_photo(photo_url):
+        media = InputMediaPhoto(
+            media=str(photo_url),
+            caption=send_text[:1024],
+            has_spoiler=has_spoiler,
+        )
+        try:
+            await target.edit_media(media=media, reply_markup=send_markup)
+            return
+        except TelegramBadRequest as exc:
+            err = str(exc).lower()
+            if "message is not modified" in err:
+                return
+            logger.warning("edit_media fallback: %s", exc)
+            if "custom_emoji" in err or "emoji" in err:
+                _PREMIUM_EMOJI_SUPPORTED = False
+                try:
+                    await target.edit_media(
+                        media=InputMediaPhoto(
+                            media=str(photo_url),
+                            caption=strip_custom_emojis_html(text)[:1024],
+                            has_spoiler=has_spoiler,
+                        ),
+                        reply_markup=strip_button_custom_emojis(reply_markup),
+                    )
+                    return
+                except Exception:
+                    pass
+        except Exception as exc:
+            logger.warning("edit_media failed: %s", exc)
+
+    # Try smooth in-place edit on existing text message when switching to text-only card
+    if edit_in_place and not target.photo and not _is_valid_remote_photo(photo_url):
+        try:
+            await target.edit_text(send_text, reply_markup=send_markup)
+            return
+        except TelegramBadRequest as exc:
+            if "message is not modified" in str(exc).lower():
+                return
+
+    if _is_valid_remote_photo(photo_url):
+        try:
+            await target.answer_photo(
+                photo=str(photo_url),
+                caption=send_text[:1024],
+                reply_markup=send_markup,
+                has_spoiler=has_spoiler,
+                message_effect_id=message_effect_id,
+            )
+            return
+        except TelegramBadRequest as exc:
+            err = str(exc).lower()
+            logger.warning("answer_photo fallback: %s", exc)
+            if "custom_emoji" in err or "emoji" in err or "effect" in err:
+                if "custom_emoji" in err or "emoji" in err:
+                    _PREMIUM_EMOJI_SUPPORTED = False
+                try:
+                    await target.answer_photo(
+                        photo=str(photo_url),
+                        caption=strip_custom_emojis_html(text)[:1024],
+                        reply_markup=strip_button_custom_emojis(reply_markup),
+                        has_spoiler=has_spoiler,
+                    )
+                    return
+                except Exception:
+                    pass
+        except Exception as exc:
+            logger.warning("answer_photo failed: %s", exc)
+
+    await rich_answer(
+        target,
+        text,
+        reply_markup=reply_markup,
+        message_effect_id=message_effect_id,
+    )
 
 
 async def get_authenticated_session(
@@ -26,14 +208,14 @@ async def get_authenticated_session(
 
     text = (
         "🔒 <b>Sign In Required</b>\n\n"
-        "Please register or sign in with your Ethiopian phone number first."
+        "<blockquote>Please register or sign in with your Ethiopian phone number first.</blockquote>"
     )
     if isinstance(event, CallbackQuery):
         if event.message:
-            await event.message.answer(text, reply_markup=auth_welcome_keyboard())
+            await rich_answer(event.message, text, reply_markup=auth_welcome_keyboard())
         await event.answer("Sign in required", show_alert=False)
     else:
-        await event.answer(text, reply_markup=auth_welcome_keyboard())
+        await rich_answer(event, text, reply_markup=auth_welcome_keyboard())
     return None
 
 
@@ -48,9 +230,9 @@ async def handle_api_error(
         await store.delete(event.from_user.id)
         if state:
             await state.clear()
-        msg = "🔐 Your session expired. Please sign in again with /start."
+        msg = "🔐 Your session expired. Tap /start to sign in again."
     elif exc.is_verification_required:
-        msg = "🪪 Fayda ID verification is required for this action. Run /verify to verify."
+        msg = "🪪 Fayda ID verification is required for this action. Run /verify."
     else:
         msg = f"⚠️ {exc.message}"
 
@@ -60,26 +242,6 @@ async def handle_api_error(
         await event.answer()
     else:
         await event.answer(msg)
-
-
-async def send_card_message(
-    target: Message,
-    text: str,
-    photo_url: Optional[str] = None,
-    reply_markup: Optional[InlineKeyboardMarkup] = None,
-) -> None:
-    """Send a photo with caption when a valid URL is available, falling back to text."""
-    if photo_url and photo_url.startswith(("http://", "https://")) and "localhost" not in photo_url:
-        try:
-            await target.answer_photo(
-                photo=photo_url,
-                caption=text[:1024],
-                reply_markup=reply_markup,
-            )
-            return
-        except Exception:
-            pass
-    await target.answer(text, reply_markup=reply_markup)
 
 
 async def ensure_user_ready(

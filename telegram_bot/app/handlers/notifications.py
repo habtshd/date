@@ -8,17 +8,15 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from ..api_client import ApiError, BackendApiClient
-from ..constants import MENU_ALERTS
-from ..formatters import format_notifications
+from ..formatters import format_notifications, pe
 from ..keyboards import notifications_keyboard
 from ..storage import SessionStore
-from .helpers import ensure_user_ready, handle_api_error
+from .helpers import ensure_user_ready, handle_api_error, rich_answer
 
 router = Router(name="notifications")
 
 
 @router.message(Command("notifications"))
-@router.message(F.text == MENU_ALERTS)
 async def cmd_notifications(
     message: Message,
     state: FSMContext,
@@ -35,7 +33,8 @@ async def cmd_notifications(
         await handle_api_error(message, exc, store, state)
         return
     has_unread = any(not item.get("readAt") for item in items)
-    await message.answer(
+    await rich_answer(
+        message,
         format_notifications(items),
         reply_markup=notifications_keyboard(has_unread),
     )
@@ -57,7 +56,8 @@ async def cb_refresh_notifications(
         return
     has_unread = any(not item.get("readAt") for item in items)
     if callback.message:
-        await callback.message.answer(
+        await rich_answer(
+            callback.message,
             format_notifications(items),
             reply_markup=notifications_keyboard(has_unread),
         )
@@ -78,5 +78,5 @@ async def cb_mark_all_read(
     except ApiError:
         pass
     if callback.message:
-        await callback.message.answer("✅ All notifications marked as read.")
+        await rich_answer(callback.message, f"{pe('✅')} All notifications marked as read.")
     await callback.answer("Updated")

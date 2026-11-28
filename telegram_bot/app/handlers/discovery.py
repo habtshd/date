@@ -1,4 +1,4 @@
-"""Discovery feed, likes, passes, and match celebration handlers."""
+"""Discovery swipe mode, multi-photo carousel, Telegraph articles, and match celebrations."""
 
 from __future__ import annotations
 
@@ -7,34 +7,55 @@ from html import escape
 from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardMarkup,
+    InputMediaPhoto,
+    LinkPreviewOptions,
+    Message,
+)
 
 from ..api_client import ApiError, BackendApiClient
-from ..constants import MENU_DISCOVER
-from ..formatters import extract_photo_url, format_discovery_card
-from ..keyboards import discovery_card_keyboard, match_celebration_keyboard
+from ..constants import EFFECT_HEART
+from ..formatters import (
+    extract_photo_url,
+    extract_photo_urls,
+    format_discovery_card,
+    pe,
+)
+from ..keyboards import (
+    back_to_menu_row,
+    discovery_card_keyboard,
+    ibtn,
+    match_celebration_keyboard,
+)
 from ..storage import SessionStore, UserSession
-from .helpers import ensure_user_ready, handle_api_error, send_card_message
+from ..telegraph import TelegraphService
+from .helpers import ensure_user_ready, handle_api_error, rich_answer, send_or_swipe_card
 
 router = Router(name="discovery")
 
 
-async def _show_current_profile(
+async def show_current_profile(
     target: Message,
     session: UserSession,
     store: SessionStore,
     is_preview: bool,
+    *,
+    edit_in_place: bool = False,
 ) -> None:
     profiles = session.discovery_profiles
     idx = session.discovery_index
 
     if not profiles or idx >= len(profiles):
-        await target.answer(
-            "✨ <b>You're all caught up!</b>\n\n"
-            "No more profiles right now. Tap below to refresh the discovery feed.",
+        await rich_answer(
+            target,
+            f"{pe('✨')} <b>You're all caught up!</b>\n\n"
+            "No more profiles right now. Tap Refresh below to reload your feed.",
             reply_markup=InlineKeyboardMarkup(
                 inline_keyboard=[
-                    [InlineKeyboardButton(text="🔄 Refresh Feed", callback_data="disc:refresh")]
+                    [ibtn("Refresh Feed", "disc:refresh", emoji="🔄", style="primary")],
+                    back_to_menu_row(),
                 ]
             ),
         )
@@ -42,28 +63,59 @@ async def _show_current_profile(
 
     profile = profiles[idx]
     target_user_id = str(profile.get("userId") or profile.get("id") or "")
-    text = format_discovery_card(profile, idx, len(profiles), is_preview=is_preview)
-    photo_url = extract_photo_url(profile)
-    kb = discovery_card_keyboard(target_user_id, is_preview=is_preview)
-    await send_card_message(target, text, photo_url=photo_url, reply_markup=kb)
+    urls = extract_photo_urls(profile)
+    photo_total = len(urls)
+    photo_idx = session.discovery_photo_index % photo_total if photo_total else 0
+    photo_url = extract_photo_url(profile, photo_idx)
+
+    text = format_discovery_card(
+        profile,
+        idx,
+        len(profiles),
+        is_preview=is_preview,
+        photo_index=photo_idx,
+        photo_total=max(1, photo_total),
+    )
+    kb = discovery_card_keyboard(
+        target_user_id,
+        is_preview=is_preview,
+        photo_index=photo_idx,
+        photo_total=photo_total,
+    )
+    await send_or_swipe_card(
+        target,
+        text,
+        photo_url=photo_url,
+        reply_markup=kb,
+        edit_in_place=edit_in_place,
+        has_spoiler=is_preview,
+    )
 
 
-async def _load_and_show_feed(
+async def load_and_show_feed(
     target: Message,
     session: UserSession,
     store: SessionStore,
     api: BackendApiClient,
+    *,
+    edit_in_place: bool = False,
 ) -> None:
     is_preview = not session.is_verified
     profiles = await api.get_discovery(session, preview_only=is_preview)
     session.discovery_profiles = profiles
     session.discovery_index = 0
+    session.discovery_photo_index = 0
     await store.save(session)
-    await _show_current_profile(target, session, store, is_preview=is_preview)
+    await show_current_profile(
+        target,
+        session,
+        store,
+        is_preview=is_preview,
+        edit_in_place=edit_in_place,
+    )
 
 
 @router.message(Command("discover"))
-@router.message(F.text == MENU_DISCOVER)
 async def cmd_discover(
     message: Message,
     state: FSMContext,
@@ -76,7 +128,7 @@ async def cmd_discover(
         return
     try:
         await api.get_me(session)
-        await _load_and_show_feed(message, session, store, api)
+        await load_and_show_feed(message, session, store, api, edit_in_place=False)
     except ApiError as exc:
         await handle_api_error(message, exc, store, state)
 
@@ -94,9 +146,12 @@ async def cb_preview_feed(
         profiles = await api.get_discovery(session, preview_only=True)
         session.discovery_profiles = profiles
         session.discovery_index = 0
+        session.discovery_photo_index = 0
         await store.save(session)
         if callback.message:
-            await _show_current_profile(callback.message, session, store, is_preview=True)
+            await show_current_profile(
+                callback.message, session, store, is_preview=True, edit_in_place=False
+            )
     except ApiError as exc:
         await handle_api_error(callback, exc, store)
         return
@@ -114,7 +169,9 @@ async def cb_refresh_feed(
         return
     try:
         if callback.message:
-            await _load_and_show_feed(callback.message, session, store, api)
+            await load_and_show_feed(
+                callback.message, session, store, api, edit_in_place=True
+            )
     except ApiError as exc:
         await handle_api_error(callback, exc, store)
         return
@@ -131,8 +188,115 @@ async def cb_next_profile(
     if not session:
         return
     if callback.message:
-        await _show_current_profile(callback.message, session, store, is_preview=not session.is_verified)
+        await show_current_profile(
+            callback.message,
+            session,
+            store,
+            is_preview=not session.is_verified,
+            edit_in_place=False,
+        )
     await callback.answer()
+
+
+@router.callback_query(F.data.startswith("disc:photo:"))
+async def cb_swipe_photo(
+    callback: CallbackQuery,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(callback, store, api)
+    if not session:
+        return
+    profiles = session.discovery_profiles
+    if not profiles or session.discovery_index >= len(profiles):
+        await callback.answer("Profile unavailable")
+        return
+
+    profile = profiles[session.discovery_index]
+    urls = extract_photo_urls(profile)
+    if not urls:
+        await callback.answer("No photos")
+        return
+
+    new_idx = int(callback.data.split(":", 2)[2]) % len(urls)
+    session.discovery_photo_index = new_idx
+    await store.save(session)
+
+    if callback.message:
+        await show_current_profile(
+            callback.message,
+            session,
+            store,
+            is_preview=not session.is_verified,
+            edit_in_place=True,
+        )
+    await callback.answer(f"Photo {new_idx + 1}/{len(urls)}")
+
+
+@router.callback_query(F.data.startswith("disc:pack:"))
+async def cb_profile_article_pack(
+    callback: CallbackQuery,
+    store: SessionStore,
+    api: BackendApiClient,
+    telegraph: TelegraphService,
+) -> None:
+    """Send full swipeable Telegram photo album + Instant View Telegraph article."""
+    session = await ensure_user_ready(callback, store, api)
+    if not session or not callback.message:
+        return
+    target_user_id = callback.data.split(":", 2)[2]
+    profile = next(
+        (p for p in session.discovery_profiles if str(p.get("userId") or p.get("id")) == target_user_id),
+        None,
+    )
+    if not profile:
+        await callback.answer("Profile not found")
+        return
+
+    name = escape(str(profile.get("firstName") or "Member"))
+    urls = [
+        u
+        for u in extract_photo_urls(profile)
+        if u.startswith(("http://", "https://")) and "localhost" not in u and "127.0.0.1" not in u
+    ]
+
+    if len(urls) > 1:
+        try:
+            media = [
+                InputMediaPhoto(
+                    media=u,
+                    caption=f"{name} • Photo {i + 1}/{len(urls)}" if i == 0 else None,
+                    has_spoiler=not session.is_verified,
+                )
+                for i, u in enumerate(urls[:10])
+            ]
+            await callback.message.answer_media_group(media=media)
+        except Exception:
+            pass
+
+    article_url = await telegraph.create_profile_article(profile)
+    if article_url:
+        await rich_answer(
+            callback.message,
+            f"{pe('🌟')} <b>{name}'s Full Profile Article</b>\n"
+            f"Tap <i>Instant View</i> to swipe through all photos &amp; story:\n"
+            f"<a href=\"{article_url}\">Open Profile Gallery Article</a>",
+            link_preview_options=LinkPreviewOptions(
+                url=article_url,
+                show_above_text=True,
+                prefer_large_media=True,
+            ),
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [ibtn("Open Instant View", url=article_url, emoji="🌟", style="primary")],
+                    [ibtn("Like", f"disc:like:{target_user_id}", emoji="❤️", style="success")],
+                ]
+            ),
+        )
+    elif not urls:
+        await callback.message.answer(f"No additional photos for {name}.")
+
+    await callback.answer("Gallery loaded")
 
 
 @router.callback_query(F.data.startswith("disc:like:"))
@@ -160,22 +324,29 @@ async def cb_like_profile(
         return
 
     session.discovery_index += 1
+    session.discovery_photo_index = 0
     await store.save(session)
 
     if callback.message:
         if res.get("matched"):
             conv_id = str(res.get("conversationId") or "")
-            await callback.message.answer(
-                f"💖 <b>It's a Match!</b>\n\n"
-                f"You and <b>{target_name}</b> liked each other!\n"
+            await rich_answer(
+                callback.message,
+                f"{pe('💖')} <b>It's a Match!</b>\n\n"
+                f"You and <b>{target_name}</b> liked each other! "
                 f"Unlock your private conversation to start chatting.",
                 reply_markup=match_celebration_keyboard(conv_id),
+                message_effect_id=EFFECT_HEART,
             )
             await callback.answer("It's a Match! 💖")
             return
 
-        await _show_current_profile(
-            callback.message, session, store, is_preview=not session.is_verified
+        await show_current_profile(
+            callback.message,
+            session,
+            store,
+            is_preview=not session.is_verified,
+            edit_in_place=True,
         )
     await callback.answer("Liked ❤️")
 
@@ -198,10 +369,15 @@ async def cb_pass_profile(
             pass
 
     session.discovery_index += 1
+    session.discovery_photo_index = 0
     await store.save(session)
 
     if callback.message:
-        await _show_current_profile(
-            callback.message, session, store, is_preview=not session.is_verified
+        await show_current_profile(
+            callback.message,
+            session,
+            store,
+            is_preview=not session.is_verified,
+            edit_in_place=True,
         )
     await callback.answer("Passed")

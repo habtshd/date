@@ -15,6 +15,7 @@ from .api_client import BackendApiClient
 from .config import Settings, get_settings
 from .handlers import register_routers
 from .storage import SessionStore
+from .telegraph import TelegraphService
 from .ws_listener import WebSocketManager
 
 
@@ -23,7 +24,8 @@ async def register_bot_commands(bot: Bot) -> None:
     await bot.set_my_commands(
         [
             BotCommand(command="start", description="Welcome & sign in"),
-            BotCommand(command="discover", description="Browse & swipe profiles"),
+            BotCommand(command="menu", description="Open Member Desk hub"),
+            BotCommand(command="discover", description="Swipe verified photo cards"),
             BotCommand(command="posts", description="Community posts & date ideas"),
             BotCommand(command="matches", description="View your mutual matches"),
             BotCommand(command="chats", description="Open private conversations"),
@@ -42,12 +44,14 @@ def create_dispatcher(
     store: SessionStore,
     api: BackendApiClient,
     ws_manager: WebSocketManager,
+    telegraph: TelegraphService | None = None,
 ) -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage())
     dp["settings"] = settings
     dp["store"] = store
     dp["api"] = api
     dp["ws_manager"] = ws_manager
+    dp["telegraph"] = telegraph or TelegraphService()
     register_routers(dp)
     return dp
 
@@ -73,6 +77,7 @@ async def main() -> None:
         store=store,
         enabled=settings.ws_enabled,
     )
+    telegraph = TelegraphService()
 
     bot = Bot(
         token=settings.bot_token,
@@ -80,7 +85,7 @@ async def main() -> None:
     )
     ws_manager.attach_bot(bot)
 
-    dp = create_dispatcher(settings, store, api, ws_manager)
+    dp = create_dispatcher(settings, store, api, ws_manager, telegraph)
     await register_bot_commands(bot)
     await ws_manager.restore_all()
 

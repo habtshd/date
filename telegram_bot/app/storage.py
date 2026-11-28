@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
@@ -22,6 +22,7 @@ class UserSession:
     active_conversation_id: Optional[str] = None
     discovery_profiles: list[dict[str, Any]] = field(default_factory=list)
     discovery_index: int = 0
+    discovery_photo_index: int = 0
     posts_cache: list[dict[str, Any]] = field(default_factory=list)
     posts_index: int = 0
     posts_category: str = "All"
@@ -77,7 +78,9 @@ class SessionStore:
         if not row:
             return UserSession(telegram_id=telegram_id)
         data = json.loads(row[0])
-        return UserSession(**data)
+        valid_fields = {f for f in UserSession.__dataclass_fields__}
+        filtered = {k: v for k, v in data.items() if k in valid_fields}
+        return UserSession(**filtered)
 
     async def save(self, session: UserSession) -> None:
         payload = json.dumps(asdict(session), ensure_ascii=False)
@@ -105,8 +108,10 @@ class SessionStore:
         rows = await cursor.fetchall()
         await cursor.close()
         sessions: list[UserSession] = []
+        valid_fields = {f for f in UserSession.__dataclass_fields__}
         for (raw,) in rows:
-            sess = UserSession(**json.loads(raw))
+            data = json.loads(raw)
+            sess = UserSession(**{k: v for k, v in data.items() if k in valid_fields})
             if sess.is_authenticated:
                 sessions.append(sess)
         return sessions

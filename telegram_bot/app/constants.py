@@ -1,4 +1,4 @@
-"""Domain constants matching the backend API and original Flutter client."""
+"""Domain constants, Telegram custom emoji IDs, and message effect IDs."""
 
 ETHIOPIAN_CITIES: list[str] = [
     "Addis Ababa",
@@ -101,18 +101,51 @@ REPORT_REASONS: dict[str, str] = {
 }
 
 PAYMENT_PROVIDERS: dict[str, str] = {
-    "CHAPA": "Chapa (Telebirr / Cards / Mobile)",
+    "CHAPA": "Chapa (Telebirr / Cards)",
     "TELEBIRR": "Telebirr Instant",
     "CBE_BIRR": "CBE Birr",
     "MANUAL": "Manual Bank Transfer",
 }
 
-# Main reply keyboard labels
-MENU_DISCOVER = "🔍 Discover"
-MENU_POSTS = "💡 Posts"
-MENU_MATCHES = "💖 Matches"
-MENU_CHATS = "💬 Chats"
-MENU_PROFILE = "👤 Profile"
-MENU_ALERTS = "🔔 Alerts"
-MENU_SETTINGS = "⚙️ Settings"
-MENU_VERIFY = "🪪 Verify ID"
+# Official Telegram RestrictedEmoji custom_emoji_id mappings
+CUSTOM_EMOJI_IDS: dict[str, str] = {
+    "😍": "5372886001465170842",
+    "🥰": "5370900820336319679",
+    "😎": "5373141891321699086",
+    "🤩": "5373026167722876724",
+    "🥳": "5370870691140737817",
+    "👍": "5469770542288478598",
+    "👎": "5472309400536358507",
+    "👋": "5472055112702629499",
+    "👤": "5373012449597335010",
+    "👑": "5467406098367521267",
+    "🌟": "5458799228719472718",
+    "✨": "5472164874886846699",
+    "🔥": "5420315771991497307",
+    "🥂": "5372923951796198347",
+    "🏦": "5264895611517300926",
+    "📱": "5407025283456835913",
+    "💡": "5472146462362048818",
+    "💰": "5375296873982604963",
+    "🪪": "5422683699130933153",
+    "💎": "5471952986970267163",
+    "🎉": "5436040291507247633",
+    "✏️": "5334673106202010226",
+    "🔍": "5188217332748527444",
+    "❤️": "5449505950283078474",
+    "💖": "5465540480538254161",
+    "💘": "5452140079495518256",
+    "❌": "5465665476971471368",
+    "✅": "5427009714745517609",
+    "🔄": "5264727218734524899",
+    "➕": "5226945370684140473",
+    "🔔": "5242628160297641831",
+    "💬": "5465300082628763143",
+    "🇪🇹": "5269679685393989166",
+    "🎯": "5350460637182993292",
+}
+
+# Telegram Message Effects
+EFFECT_FIRE = "5104841245755180586"
+EFFECT_HEART = "5159385139981059251"
+EFFECT_CONFETTI = "5046509860389126442"

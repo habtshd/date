@@ -6,25 +6,28 @@ from html import escape
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..api_client import ApiError, BackendApiClient
 from ..config import Settings
-from ..formatters import normalize_ethiopian_phone
-from ..keyboards import main_menu_keyboard
+from ..constants import EFFECT_CONFETTI
+from ..formatters import normalize_ethiopian_phone, pe
+from ..keyboards import back_to_menu_row, ibtn, manual_accounts_keyboard
 from ..states import PaymentStates
 from ..storage import SessionStore
-from .helpers import ensure_user_ready, handle_api_error
+from .helpers import ensure_user_ready, handle_api_error, rich_answer
 
 router = Router(name="payments")
 
 
-def _unlock_success_keyboard(conversation_id: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="💬 Open Unlocked Chat", callback_data=f"chat:open:{conversation_id}")]
-        ]
-    )
+def _unlock_success_keyboard(conversation_id: str, ref: str) -> InlineKeyboardMarkup:
+    rows = [
+        [ibtn("Open Unlocked Chat", f"chat:open:{conversation_id}", emoji="💬", style="success")],
+    ]
+    if ref:
+        rows.append([ibtn(f"Copy Receipt ({ref})", copy_text=ref, emoji="💰", style="primary")])
+    rows.append(back_to_menu_row())
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 @router.callback_query(F.data.startswith("pay:method:"))
@@ -45,32 +48,61 @@ async def cb_select_payment_method(
         accounts_data = await api.get_payment_accounts(session)
         amount = float(accounts_data.get("amount") or 150.0)
         accounts = accounts_data.get("accounts") or []
-        lines = [
-            f"🏦 <b>Manual Bank / Mobile Transfer ({amount:.0f} ETB)</b>\n",
-            "Transfer to any official account below, then reply with your <b>Transaction Reference</b>:\n",
-        ]
+        acc_lines: list[str] = []
         for acc in accounts:
             bank = escape(str(acc.get("bank") or "Bank"))
             num = escape(str(acc.get("accountNumber") or ""))
             name = escape(str(acc.get("accountName") or ""))
             branch = escape(str(acc.get("branch") or ""))
-            lines.append(f"• <b>{bank}</b>\n  Acc: <code>{num}</code>\n  Name: {name} ({branch})\n")
-        lines.append("Reply with your <b>transaction reference</b> (e.g. <code>FT24091...</code>), or type <code>confirm</code>:")
+            acc_lines.append(f"• <b>{bank}</b>\n  Acc: <code>{num}</code> — {name} ({branch})")
 
         await state.set_state(PaymentStates.waiting_for_manual_ref)
         if callback.message:
-            await callback.message.answer("\n".join(lines))
+            await rich_answer(
+                callback.message,
+                f"{pe('🏦')} <b>Manual Bank / Mobile Transfer ({amount:.0f} ETB)</b>\n\n"
+                f"<blockquote expandable>" + "\n".join(acc_lines) + "</blockquote>\n\n"
+                "Tap any button below to copy the account number, then reply with your "
+                "<b>Transaction Reference</b> or tap <b>Confirm Payment Now</b>:",
+                reply_markup=manual_accounts_keyboard(accounts),
+            )
         await callback.answer()
         return
 
     default_phone = session.phone_number or "+251911223344"
     await state.set_state(PaymentStates.waiting_for_phone)
     if callback.message:
-        await callback.message.answer(
-            f"💳 <b>Pay 150 ETB via {escape(provider)}</b>\n\n"
-            f"Enter your Ethiopian payment phone number or reply <code>ok</code> to use <code>{escape(default_phone)}</code>:"
+        await rich_answer(
+            callback.message,
+            f"{pe('💰')} <b>Pay 150 ETB via {escape(provider)}</b>\n\n"
+            f"<blockquote>Send your Ethiopian payment phone number, or tap below to pay with "
+            f"<code>{escape(default_phone)}</code>:</blockquote>",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [ibtn(f"Use {default_phone}", "pay:use_saved_phone", emoji="✅", style="success")],
+                    [ibtn("Cancel", "nav:chats", emoji="❌", style="danger")],
+                ]
+            ),
         )
     await callback.answer()
+
+
+@router.callback_query(PaymentStates.waiting_for_phone, F.data == "pay:use_saved_phone")
+async def cb_use_saved_phone(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(callback, store, api)
+    if not session or not callback.message:
+        return
+    data = await state.get_data()
+    conv_id = str(data.get("pay_conversation_id") or "")
+    provider = str(data.get("pay_provider") or "CHAPA")
+    phone = session.phone_number or "+251911223344"
+    await _complete_payment(callback.message, state, store, api, session, conv_id, provider, phone=phone)
+    await callback.answer("Processing...")
 
 
 @router.message(PaymentStates.waiting_for_phone, F.text)
@@ -91,13 +123,39 @@ async def process_payment_phone(
     else:
         phone = normalize_ethiopian_phone(raw, settings.default_country_code) or ""
         if not phone:
-            await message.answer("⚠️ Invalid phone number. Try <code>+251911223344</code> or type <code>ok</code>.")
+            await message.answer("⚠️ Invalid phone number. Try <code>+251911223344</code>.")
             return
 
     data = await state.get_data()
     conv_id = str(data.get("pay_conversation_id") or "")
     provider = str(data.get("pay_provider") or "CHAPA")
     await _complete_payment(message, state, store, api, session, conv_id, provider, phone=phone)
+
+
+@router.callback_query(PaymentStates.waiting_for_manual_ref, F.data == "pay:manual_quick")
+async def cb_manual_quick(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(callback, store, api)
+    if not session or not callback.message:
+        return
+    data = await state.get_data()
+    conv_id = str(data.get("pay_conversation_id") or "")
+    await _complete_payment(
+        callback.message,
+        state,
+        store,
+        api,
+        session,
+        conv_id,
+        "MANUAL",
+        phone=session.phone_number,
+        txn_ref=None,
+    )
+    await callback.answer("Confirmed!")
 
 
 @router.message(PaymentStates.waiting_for_manual_ref, F.text)
@@ -152,23 +210,32 @@ async def _complete_payment(
 
     await state.clear()
     status = str(result.get("status") or "PENDING").upper()
-    ref = escape(str(result.get("transactionRef") or result.get("paymentId") or ""))
+    raw_ref = str(result.get("transactionRef") or result.get("paymentId") or "")
+    ref = escape(raw_ref)
     checkout_url = result.get("checkoutUrl")
 
-    if status == "SUCCESS" or result.get("success") and not checkout_url or "mock" in str(checkout_url or ""):
-        await message.answer(
-            f"✅ <b>Payment Confirmed — Chat Unlocked!</b>\n\n"
+    if status == "SUCCESS" or (result.get("success") and (not checkout_url or "mock" in str(checkout_url))):
+        await rich_answer(
+            message,
+            f"{pe('🎉')} <b>Payment Confirmed — Chat Unlocked!</b>\n\n"
+            f"<blockquote>"
             f"Amount: <b>150 ETB</b>\n"
             f"Provider: <b>{escape(provider)}</b>\n"
-            f"Reference: <code>{ref}</code>",
-            reply_markup=_unlock_success_keyboard(conv_id),
+            f"Reference: <code>{ref}</code>"
+            f"</blockquote>",
+            reply_markup=_unlock_success_keyboard(conv_id, raw_ref),
+            message_effect_id=EFFECT_CONFETTI,
         )
         return
 
-    await message.answer(
-        f"💳 <b>Checkout Initialized</b>\n\n"
-        f"Complete your 150 ETB payment here:\n{checkout_url}\n\n"
-        f"Once paid, tap below to open your unlocked chat.",
-        reply_markup=_unlock_success_keyboard(conv_id),
+    await rich_answer(
+        message,
+        f"{pe('💰')} <b>Checkout Initialized</b>\n\n"
+        f"<blockquote>Complete your 150 ETB payment using the link below, then tap Open Unlocked Chat.</blockquote>",
+        reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[
+                [ibtn("Pay on Chapa", url=str(checkout_url), emoji="💰", style="success")],
+                [ibtn("Open Unlocked Chat", f"chat:open:{conv_id}", emoji="💬", style="primary")],
+            ]
+        ),
     )
-    await message.answer("Menu restored.", reply_markup=main_menu_keyboard(session.is_verified))

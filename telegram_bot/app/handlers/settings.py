@@ -7,19 +7,48 @@ from html import escape
 from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..api_client import ApiError, BackendApiClient
-from ..constants import MENU_SETTINGS
-from ..keyboards import settings_keyboard
-from ..storage import SessionStore
-from .helpers import ensure_user_ready, handle_api_error
+from ..formatters import pe
+from ..keyboards import back_to_menu_row, ibtn, settings_keyboard
+from ..storage import SessionStore, UserSession
+from .helpers import ensure_user_ready, handle_api_error, rich_answer
 
 router = Router(name="settings")
 
 
+async def render_settings(
+    target: Message,
+    store: SessionStore,
+    api: BackendApiClient,
+    session: UserSession,
+) -> None:
+    try:
+        user = await api.get_me(session)
+    except ApiError as exc:
+        await handle_api_error(target, exc, store)
+        return
+
+    phone = escape(str(user.get("phoneNumber") or session.phone_number or "Not connected"))
+    badge = (
+        f"{pe('✅')} Fayda ID Verified {pe('🇪🇹')}"
+        if session.is_verified
+        else escape(session.verification_status)
+    )
+    await rich_answer(
+        target,
+        f"{pe('✨')} <b>Account &amp; Security Settings</b>\n\n"
+        f"<blockquote>"
+        f"{pe('📱')} <b>Phone:</b> <code>{phone}</code>\n"
+        f"{pe('🪪')} <b>Identity:</b> {badge}"
+        f"</blockquote>\n\n"
+        "Select an option below:",
+        reply_markup=settings_keyboard(),
+    )
+
+
 @router.message(Command("settings"))
-@router.message(F.text == MENU_SETTINGS)
 async def cmd_settings(
     message: Message,
     state: FSMContext,
@@ -30,21 +59,7 @@ async def cmd_settings(
     session = await ensure_user_ready(message, store, api)
     if not session:
         return
-    try:
-        user = await api.get_me(session)
-    except ApiError as exc:
-        await handle_api_error(message, exc, store, state)
-        return
-
-    phone = escape(str(user.get("phoneNumber") or session.phone_number or "Not connected"))
-    badge = "✅ Fayda ID Verified 🇪🇹" if session.is_verified else escape(session.verification_status)
-    await message.answer(
-        "⚙️ <b>Account & Security Settings</b>\n\n"
-        f"📱 <b>Phone:</b> <code>{phone}</code>\n"
-        f"🪪 <b>Identity:</b> {badge}\n\n"
-        "Select an option below:",
-        reply_markup=settings_keyboard(),
-    )
+    await render_settings(message, store, api, session)
 
 
 @router.callback_query(F.data == "settings:blocks")
@@ -67,19 +82,23 @@ async def cb_blocked_users(
         return
 
     if not blocks:
-        await callback.message.answer("🚫 <b>Blocked Users</b>\n\nYou haven't blocked anyone.")
+        await rich_answer(
+            callback.message,
+            "🚫 <b>Blocked Users</b>\n\n<blockquote>You haven't blocked anyone.</blockquote>",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
+        )
         await callback.answer()
         return
 
-    rows: list[list[InlineKeyboardButton]] = []
+    rows = []
     for b in blocks[:15]:
         uid = str(b.get("blockedUserId") or b.get("userId") or b.get("id") or "")
         name = str(b.get("firstName") or uid or "User")
         if uid:
-            rows.append(
-                [InlineKeyboardButton(text=f"🔓 Unblock {name}", callback_data=f"safety:unblock:{uid}")]
-            )
-    await callback.message.answer(
+            rows.append([ibtn(f"Unblock {name}", f"safety:unblock:{uid}", emoji="✅", style="success")])
+    rows.append(back_to_menu_row())
+    await rich_answer(
+        callback.message,
         "🚫 <b>Blocked Users</b>\nTap to unblock:",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
@@ -89,11 +108,15 @@ async def cb_blocked_users(
 @router.callback_query(F.data == "settings:legal")
 async def cb_legal_info(callback: CallbackQuery) -> None:
     if callback.message:
-        await callback.message.answer(
-            "🔒 <b>Privacy Policy & Safety Guidelines</b>\n\n"
+        await rich_answer(
+            callback.message,
+            f"{pe('💎')} <b>Privacy Policy &amp; Safety Guidelines</b>\n\n"
+            "<blockquote expandable>"
             "• <b>Zero Biometrics Storage:</b> Only cryptographic Fayda verification status is saved.\n"
             "• <b>Privacy Isolation:</b> Phone numbers and private reports are never shared.\n"
             "• <b>Bidirectional Blocking:</b> Blocking removes visibility across Discovery, Matches, and Chat.\n"
             "• <b>Intentional Conversations:</b> One-time 150 ETB unlock per match."
+            "</blockquote>",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
         )
     await callback.answer()
