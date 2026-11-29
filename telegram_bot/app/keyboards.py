@@ -64,7 +64,7 @@ def main_menu_inline_keyboard(
                     ibtn("Community Posts", "nav:posts", emoji="💡", style="primary"),
                 ],
                 [
-                    ibtn("How It Works", "nav:features", emoji="🌟"),
+                    ibtn("How It Works", "nav:features", emoji="❓"),
                     ibtn("Start Chatting", "nav:chats", emoji="💬"),
                 ],
                 [
@@ -93,10 +93,10 @@ def main_menu_inline_keyboard(
         ],
         [
             ibtn("Notifications", "nav:notifications", emoji="🔔", style="primary"),
-            ibtn("How It Works", "nav:features", emoji="🌟"),
+            ibtn("How It Works", "nav:features", emoji="❓"),
         ],
         [
-            ibtn("Settings & Safety", "nav:settings", emoji="✨"),
+            ibtn("Settings & Safety", "nav:settings", emoji="⚙️"),
             ibtn(
                 "Fayda Verified" if is_verified else "Verify Fayda Now",
                 "verify:status" if is_verified else "verify:start",
@@ -118,7 +118,7 @@ def fayda_gate_keyboard(is_authenticated: bool) -> InlineKeyboardMarkup:
                 ibtn("Preview Profiles", "nav:discover", emoji="🔍", style="primary"),
                 ibtn("Read Posts", "nav:posts", emoji="💡"),
             ],
-            [ibtn("Home Hub", "nav:menu", emoji="🌟")],
+            [ibtn("Home Hub", "nav:menu", emoji="🏠")],
         ]
     )
 
@@ -126,7 +126,7 @@ def fayda_gate_keyboard(is_authenticated: bool) -> InlineKeyboardMarkup:
 def back_to_menu_row() -> list[InlineKeyboardButton]:
     """Compact footer navigation row for sub-screens."""
     return [
-        ibtn("Home Hub", "nav:menu", emoji="🌟", style="primary"),
+        ibtn("Home Hub", "nav:menu", emoji="🏠", style="primary"),
         ibtn("Discover", "nav:discover", emoji="🔍"),
         ibtn("Chats", "nav:chats", emoji="💬"),
     ]
@@ -260,7 +260,7 @@ def discovery_card_keyboard(
         rows.append(
             [
                 ibtn("Like & Match", f"disc:like:{target_user_id}", emoji="❤️", style="primary"),
-                ibtn("Photo Pack", f"disc:pack:{target_user_id}", emoji="🌟"),
+                ibtn("Photo Pack", f"disc:pack:{target_user_id}", emoji="🖼"),
             ]
         )
         rows.append(back_to_menu_row())
@@ -273,7 +273,7 @@ def discovery_card_keyboard(
                 ibtn(
                     f"Photo Pack ({photo_total})",
                     f"disc:pack:{target_user_id}",
-                    emoji="🌟",
+                    emoji="🖼",
                     style="primary",
                 ),
                 ibtn("Next Photo ▶", f"disc:photo:{photo_index + 1}", emoji="🔄"),
@@ -285,7 +285,7 @@ def discovery_card_keyboard(
                 ibtn(
                     "Profile Article & Photo",
                     f"disc:pack:{target_user_id}",
-                    emoji="🌟",
+                    emoji="🖼",
                     style="primary",
                 )
             ]
@@ -298,7 +298,7 @@ def discovery_card_keyboard(
                 ibtn("Like", f"disc:like:{target_user_id}", emoji="❤️", style="success"),
             ],
             [
-                ibtn("Report", f"safety:report:{target_user_id}", emoji="❌"),
+                ibtn("Report", f"safety:report:{target_user_id}", emoji="🛡"),
                 ibtn("Block", f"safety:block:{target_user_id}", emoji="❌", style="danger"),
                 ibtn("Refresh", "disc:refresh", emoji="🔄"),
             ],
@@ -412,7 +412,7 @@ def active_chat_keyboard(conversation_id: str, other_user_id: str) -> InlineKeyb
                 ibtn("Exit Chat", "chat:exit", emoji="👋"),
             ],
             [
-                ibtn("Report", f"safety:report:{other_user_id}:{conversation_id}", emoji="❌"),
+                ibtn("Report", f"safety:report:{other_user_id}:{conversation_id}", emoji="🛡"),
                 ibtn("Block", f"safety:block:{other_user_id}", emoji="❌", style="danger"),
             ],
         ]
@@ -532,10 +532,10 @@ def settings_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 ibtn("Identity Verification", "verify:status", emoji="🪪", style="success"),
-                ibtn("Blocked Users", "settings:blocks", emoji="❌", style="primary"),
+                ibtn("Blocked Users", "settings:blocks", emoji="🛡", style="primary"),
             ],
             [
-                ibtn("Privacy & Terms", "settings:legal", emoji="✨"),
+                ibtn("Privacy & Terms", "settings:legal", emoji="📖"),
                 ibtn("Log Out", "auth:logout_confirm", emoji="👋", style="danger"),
             ],
             back_to_menu_row(),
