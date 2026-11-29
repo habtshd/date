@@ -204,34 +204,30 @@ app.get('/api/v1/profile', (req, res) => {
   const token = authHeader.replace('Bearer ', '');
   const userId = token ? token.replace('token-', '') : 'usr-default';
 
+  const user = state.users.get(userId);
   let profile = state.profiles.get(userId);
   if (!profile) {
     profile = {
       userId,
-      firstName: 'You',
-      age: 26,
-      dateOfBirth: '1998-05-14',
-      gender: 'MALE',
+      firstName: user?.firstName || 'Member',
+      age: null,
+      dateOfBirth: null,
+      gender: null,
       city: 'Addis Ababa',
-      bio: 'Verified Fayda Member 🇪🇹 • Passionate about travel and coffee culture.',
+      bio: '',
       relationshipGoal: 'MARRIAGE',
-      interests: ['Coffee Ceremony', 'Music', 'Travel'],
-      isVerified: true,
-      faydaVerified: true,
-      faydaIdNumber: 'FAN-8492-ET',
-      photos: [
-        {
-          id: 'p-me',
-          url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=800&q=80',
-          isPrimary: true,
-          order: 0,
-        },
-      ],
+      interests: [],
+      isVerified: Boolean(user?.isVerified),
+      faydaVerified: Boolean(user?.faydaVerified),
+      faydaIdNumber: user?.faydaIdNumber || null,
+      photos: [],
     };
     state.profiles.set(userId, profile);
+  } else if (user) {
+    profile.isVerified = Boolean(user.isVerified);
+    profile.faydaVerified = Boolean(user.faydaVerified);
+    profile.faydaIdNumber = user.faydaIdNumber || profile.faydaIdNumber || null;
   }
-  profile.isVerified = true;
-  profile.faydaVerified = true;
   res.json({ profile });
 });
 
