@@ -282,11 +282,12 @@ app.post('/api/v1/profile', (req, res) => {
     body.fullName = fayda.fullName || existing?.fullName || body.fullName;
     body.dateOfBirth = fayda.dateOfBirth || existing?.dateOfBirth || body.dateOfBirth;
     body.gender = fayda.gender || existing?.gender || body.gender;
-    body.city = fayda.city || existing?.city || body.city;
+    body.address = fayda.address || existing?.address || body.address || fayda.city || existing?.city;
+    body.city = fayda.city || existing?.city || body.city || body.address;
   }
 
   const dob = body.dateOfBirth || existing?.dateOfBirth || null;
-  const computedAge = calculateAgeFromDob(dob) ?? existing?.age ?? null;
+  const computedAge = calculateAgeFromDob(dob) ?? body.age ?? existing?.age ?? null;
 
   const profile = {
     ...(existing || {}),
@@ -303,7 +304,7 @@ app.post('/api/v1/profile', (req, res) => {
   state.profiles.set(userId, profile);
   if (user) user.hasProfile = true;
 
-  console.log(`[PROFILE] Created profile for user ${userId}:`, profile.firstName);
+  console.log(`[PROFILE] Created profile for user ${userId}:`, profile.fullName || profile.firstName);
   res.json({ profile });
 });
 
@@ -319,12 +320,13 @@ app.patch('/api/v1/profile', (req, res) => {
 
   const incoming = { ...(req.body || {}) };
   if (isLocked) {
-    // Strip attempts to modify Fayda-verified identity fields
+    // Strip attempts to modify Fayda-verified identity fields (Full Name, Age/DOB, Gender, Address)
     delete incoming.firstName;
     delete incoming.fullName;
     delete incoming.dateOfBirth;
     delete incoming.age;
     delete incoming.gender;
+    delete incoming.address;
     if (fayda.city || existing.city) {
       delete incoming.city;
     }
@@ -339,6 +341,7 @@ app.patch('/api/v1/profile', (req, res) => {
     if (fayda.fullName || existing.fullName) merged.fullName = fayda.fullName || existing.fullName;
     if (fayda.dateOfBirth || existing.dateOfBirth) merged.dateOfBirth = fayda.dateOfBirth || existing.dateOfBirth;
     if (fayda.gender || existing.gender) merged.gender = fayda.gender || existing.gender;
+    if (fayda.address || existing.address) merged.address = fayda.address || existing.address;
     if (fayda.city || existing.city) merged.city = fayda.city || existing.city;
     merged.faydaLocked = true;
     merged.isVerified = true;
@@ -448,8 +451,9 @@ app.post('/api/v1/verification/start', (req, res) => {
   u.faydaProfile = extracted;
 
   const extractedDob = extracted.dateOfBirth || null;
-  const extractedAge = calculateAgeFromDob(extractedDob);
+  const extractedAge = calculateAgeFromDob(extractedDob) ?? (extracted.age ? Number(extracted.age) : null);
   const resolvedGender = oppositeGender(oppositeGender(extracted.gender)); // normalizes MALE/FEMALE or null
+  const extractedAddress = extracted.address || extracted.city || null;
 
   let p = state.profiles.get(userId);
   if (p) {
@@ -462,7 +466,8 @@ app.post('/api/v1/verification/start', (req, res) => {
     if (extractedDob) p.dateOfBirth = extractedDob;
     if (extractedAge !== null) p.age = extractedAge;
     if (resolvedGender) p.gender = resolvedGender;
-    if (extracted.city) p.city = extracted.city;
+    if (extractedAddress) p.address = extractedAddress;
+    if (extracted.city || extractedAddress) p.city = extracted.city || extractedAddress;
   } else {
     p = {
       userId,
@@ -471,7 +476,8 @@ app.post('/api/v1/verification/start', (req, res) => {
       dateOfBirth: extractedDob,
       age: extractedAge,
       gender: resolvedGender,
-      city: extracted.city || 'Addis Ababa',
+      address: extractedAddress || 'Addis Ababa',
+      city: extracted.city || extractedAddress || 'Addis Ababa',
       bio: '',
       relationshipGoal: 'MARRIAGE',
       interests: [],

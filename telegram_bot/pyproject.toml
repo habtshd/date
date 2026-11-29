@@ -6,6 +6,8 @@ requires-python = ">=3.11"
 dependencies = [
     "aiogram>=3.15,<4",
     "aiosqlite>=0.20",
+    "base45>=0.4",
+    "cbor2>=5.6",
     "httpx>=0.28",
     "pillow>=11.0",
     "pydantic-settings>=2.7",

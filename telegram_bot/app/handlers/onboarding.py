@@ -45,20 +45,30 @@ async def render_my_profile(
     if not profile:
         if session.is_verified:
             fayda = user.get("faydaProfile") if isinstance(user.get("faydaProfile"), dict) else {}
-            await state.update_data(
-                firstName=fayda.get("firstName") or "Member",
-                dateOfBirth=fayda.get("dateOfBirth") or "1998-01-01",
-                gender=fayda.get("gender") or ("MALE" if session.portal == "MEN" else "FEMALE"),
-                city=fayda.get("city") or "Addis Ababa",
-                fayda_locked=True,
-            )
-            await state.set_state(OnboardingStates.waiting_for_bio)
-            await rich_answer(
-                target,
-                f"{pe('🔒')} <b>Finish Your Fayda Profile</b>\n\n"
-                "Your name, age, gender &amp; city are filled from Fayda and locked.\n"
-                "Write a short <b>Bio</b> about yourself (or send <code>-</code> to skip):",
-            )
+            full_name = fayda.get("fullName") or fayda.get("firstName") or "Member"
+            dob = fayda.get("dateOfBirth")
+            addr = fayda.get("address") or fayda.get("city") or "Addis Ababa"
+            gender = fayda.get("gender") or ("MALE" if session.portal == "MEN" else "FEMALE")
+            payload = {
+                "fullName": full_name,
+                "firstName": fayda.get("firstName") or str(full_name).split()[0],
+                "gender": gender,
+                "address": addr,
+                "city": fayda.get("city") or addr,
+                "relationshipGoal": "MARRIAGE",
+                "faydaLocked": True,
+            }
+            if dob:
+                payload["dateOfBirth"] = dob
+                calc_age = calculate_age(str(dob))
+                if calc_age is not None:
+                    payload["age"] = calc_age
+            try:
+                profile = await api.save_profile(session, payload, is_update=False)
+            except ApiError:
+                profile = payload
+            text = format_my_profile(profile, user, prefs)
+            await rich_answer(target, text, reply_markup=profile_actions_keyboard(is_verified=True))
             return
         await state.set_state(OnboardingStates.waiting_for_first_name)
         await rich_answer(
@@ -105,17 +115,20 @@ async def cb_edit_profile(
         await state.update_data(
             edit_only="profile",
             fayda_locked=True,
+            fullName=prof.get("fullName") or prof.get("firstName") or "Member",
             firstName=prof.get("firstName") or "Member",
             dateOfBirth=prof.get("dateOfBirth"),
+            age=prof.get("age"),
             gender=prof.get("gender") or session.fayda_gender,
-            city=prof.get("city") or "Addis Ababa",
+            address=prof.get("address") or prof.get("city") or "Addis Ababa",
+            city=prof.get("city") or prof.get("address") or "Addis Ababa",
         )
         await state.set_state(OnboardingStates.waiting_for_bio)
         if callback.message:
             await rich_answer(
                 callback.message,
                 f"{pe('🔒')} <b>Fayda Details Locked</b>\n\n"
-                "Name, age, gender, and city come from your Fayda card and cannot be edited.\n\n"
+                "Full name, age, gender, and address come from your Fayda card and cannot be edited.\n\n"
                 f"{pe('✏️')} Send your updated <b>Bio</b> (or send <code>-</code> to keep it empty):",
             )
         await callback.answer("Fayda identity locked")

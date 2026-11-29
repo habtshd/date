@@ -41,9 +41,33 @@ def test_decode_real_fayda_json_qr_image() -> None:
     assert data.full_name == "Abebe Kebede"
     assert data.first_name == "Abebe"
     assert data.date_of_birth == "1996-05-14"
+    assert data.age is not None and data.age >= 29
     assert data.gender == "MALE"
+    assert data.address == "Addis Ababa"
     assert data.city == "Addis Ababa"
     assert data.raw_format == "JSON"
+
+
+def test_decode_multilingual_mosip_and_compound_address() -> None:
+    payload = json.dumps(
+        {
+            "fcn": "7788-9900-1122",
+            "fullName": [
+                {"language": "amh", "value": "ዳዊት መኮንን"},
+                {"language": "eng", "value": "Dawit Mekonnen Tesfaye"},
+            ],
+            "dateOfBirth": "1995-03-10",
+            "gender": [{"language": "eng", "value": "Male"}],
+            "woreda": "Woreda 03",
+            "subcity": "Bole",
+            "region": "Addis Ababa",
+        }
+    )
+    data = decode_fayda_payload(payload)
+    assert data.full_name == "Dawit Mekonnen Tesfaye"
+    assert data.age is not None and data.age >= 30
+    assert data.gender == "MALE"
+    assert data.address == "Woreda 03, Bole, Addis Ababa"
 
 
 def test_decode_mosip_bigint_zlib_qr_image() -> None:

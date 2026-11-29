@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from html import escape
 
 from aiogram import Bot, F, Router
@@ -19,6 +20,7 @@ from ..storage import SessionStore, UserSession
 from .helpers import ensure_user_ready, handle_api_error, rich_answer
 
 router = Router(name="verification")
+logger = logging.getLogger(__name__)
 
 
 async def prompt_fayda_id_entry(target: Message, state: FSMContext) -> None:
@@ -82,26 +84,44 @@ async def _complete_fayda_qr_verification(
     session.discovery_index = 0
     session.discovery_photo_index = 0
 
-    # Build profile automatically from Fayda details (keeping any existing bio/goal)
+    # Build profile automatically from Fayda details (Full Name, Age from birthday, Gender, Address)
     existing = None
     try:
         existing = await api.get_profile(session)
     except ApiError:
         existing = None
 
+    resolved_full_name = (
+        qr.full_name
+        or qr.first_name
+        or (existing or {}).get("fullName")
+        or (existing or {}).get("firstName")
+        or "Member"
+    )
+    resolved_first_name = qr.first_name or resolved_full_name.split()[0]
+    resolved_address = (
+        qr.address
+        or qr.city
+        or (existing or {}).get("address")
+        or (existing or {}).get("city")
+        or "Addis Ababa"
+    )
+    resolved_age = qr.age if qr.age is not None else (
+        calculate_age(qr.date_of_birth) if qr.date_of_birth else None
+    )
+
     profile_payload: dict[str, object] = {
-        "firstName": qr.first_name or qr.full_name or (existing or {}).get("firstName") or "Member",
-        "city": qr.city or (existing or {}).get("city") or "Addis Ababa",
+        "fullName": resolved_full_name,
+        "firstName": resolved_first_name,
+        "address": resolved_address,
+        "city": qr.city or resolved_address,
         "relationshipGoal": (existing or {}).get("relationshipGoal") or "MARRIAGE",
         "faydaLocked": True,
     }
-    if qr.full_name:
-        profile_payload["fullName"] = qr.full_name
     if qr.date_of_birth:
         profile_payload["dateOfBirth"] = qr.date_of_birth
-        computed_age = calculate_age(qr.date_of_birth)
-        if computed_age is not None:
-            profile_payload["age"] = computed_age
+    if resolved_age is not None:
+        profile_payload["age"] = resolved_age
     if resolved_gender:
         profile_payload["gender"] = resolved_gender
     if existing and existing.get("bio"):
@@ -115,32 +135,24 @@ async def _complete_fayda_qr_verification(
     await store.save(session)
     await state.clear()
 
-    display_name = qr.full_name or qr.first_name or str(profile_payload.get("firstName") or "")
-    age = calculate_age(qr.date_of_birth) if qr.date_of_birth else None
-    city = qr.city or str(profile_payload.get("city") or "")
-
-    details: list[str] = []
-    if display_name:
-        details.append(f"• <b>Name:—</b> {escape(display_name)}")
-    if age is not None:
-        details.append(f"• <b>Age:—</b> {age}")
+    details: list[str] = [
+        f"• <b>Full Name:—</b> {escape(resolved_full_name)}",
+    ]
+    if resolved_age is not None:
+        details.append(f"• <b>Age:—</b> {resolved_age}")
     if resolved_gender:
         gender_label = "Man" if resolved_gender == "MALE" else "Woman"
         details.append(f"• <b>Gender:—</b> {gender_label}")
-    if city:
-        details.append(f"• <b>City:—</b> {escape(city)}")
-    if session.portal == "MEN":
-        details.append("• <b>Discovering:—</b> Verified Women")
-    elif session.portal == "WOMEN":
-        details.append("• <b>Discovering:—</b> Verified Men")
+    if resolved_address:
+        details.append(f"• <b>Address:—</b> {escape(resolved_address)}")
 
-    summary_block = ("\n".join(details) + "\n\n") if details else ""
+    summary_block = "\n".join(details) + "\n\n"
 
     await rich_answer(
         target,
-        f"{pe('🎉')} <b>Welcome! Your Identity is Verified {pe('🇪🇹')}</b>\n\n"
+        f"{pe('🎉')} <b>Welcome! Your Profile is Ready {pe('🇪🇹')}</b>\n\n"
         f"{summary_block}"
-        "<blockquote>Your profile has been created from your Fayda card. Verified details are locked so everyone here stays real and safe.</blockquote>",
+        "<blockquote>Built automatically from your Fayda card. These details are locked and cannot be edited.</blockquote>",
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[
                 [

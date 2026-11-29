@@ -202,10 +202,22 @@ def test_fayda_gender_enforces_opposite_discovery_and_locked_profile() -> None:
     assert verified_kb.inline_keyboard[0][0].text == "Edit Bio & Goal"
 
     my_prof = format_my_profile(
-        {"firstName": "Abebe", "dateOfBirth": "1998-01-01", "gender": "MALE", "city": "Addis Ababa", "isVerified": True},
+        {
+            "fullName": "Abebe Kebede Bikila",
+            "firstName": "Abebe",
+            "dateOfBirth": "1998-01-01",
+            "gender": "MALE",
+            "address": "Bole, Addis Ababa",
+            "city": "Addis Ababa",
+            "isVerified": True,
+        },
         {"isVerified": True},
         {},
     )
+    assert "Full Name:—</b> Abebe Kebede Bikila" in my_prof
+    assert f"Age:—</b> {calculate_age('1998-01-01')}" in my_prof
+    assert "Gender:—</b> Man" in my_prof
+    assert "Bole, Addis Ababa" in my_prof
     assert "Locked" in my_prof
     assert "Looking For:</b> Women" in my_prof
     assert "Everyone" not in my_prof

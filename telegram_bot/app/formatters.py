@@ -202,14 +202,19 @@ def format_discovery_card(
 
 def format_my_profile(profile: dict[str, Any], user: dict[str, Any], prefs: dict[str, Any]) -> str:
     """Format the user's own profile with rich Telegram HTML formatting."""
-    name = escape(str(profile.get("firstName") or "Member"))
-    age = profile.get("age") or calculate_age(str(profile.get("dateOfBirth") or "")) or ""
-    gender_raw = str(profile.get("gender") or "")
-    gender = GENDERS.get(gender_raw.upper(), gender_raw.title())
-    city = escape(str(profile.get("city") or "Addis Ababa"))
+    full_name = escape(str(profile.get("fullName") or profile.get("firstName") or "Member"))
+    dob_str = str(profile.get("dateOfBirth") or "")
+    age = calculate_age(dob_str) if dob_str else None
+    if age is None:
+        age = profile.get("age")
+    gender_raw = str(profile.get("gender") or "").upper()
+    gender = {"MALE": "Man", "FEMALE": "Woman"}.get(
+        gender_raw, GENDERS.get(gender_raw, gender_raw.title() or "Not set")
+    )
+    address = escape(str(profile.get("address") or profile.get("city") or "Addis Ababa"))
     goal_raw = str(profile.get("relationshipGoal") or "MARRIAGE")
     goal = RELATIONSHIP_GOALS.get(goal_raw.upper(), goal_raw.title())
-    bio = escape(str(profile.get("bio") or "No bio set yet."))
+    bio = escape(str(profile.get("bio") or ""))
     is_verified = (
         str(user.get("verificationStatus") or "").upper() == "VERIFIED"
         or bool(user.get("isVerified"))
@@ -220,25 +225,34 @@ def format_my_profile(profile: dict[str, Any], user: dict[str, Any], prefs: dict
     interests_raw = profile.get("interests") or []
     interests_str = ", ".join(
         escape(str(i.get("name") if isinstance(i, dict) else i)) for i in interests_raw
-    ) or "None selected"
+    )
 
     min_age = prefs.get("minAge", 18)
     max_age = prefs.get("maxAge", 35)
-    pref_city = escape(str(prefs.get("preferredCity") or city))
+    pref_city = escape(str(prefs.get("preferredCity") or profile.get("city") or address))
     pref_gender_raw = str(prefs.get("preferredGender") or "").upper()
-    if is_verified and gender_raw.upper() in ("MALE", "FEMALE"):
-        pref_gender_raw = "FEMALE" if gender_raw.upper() == "MALE" else "MALE"
+    if is_verified and gender_raw in ("MALE", "FEMALE"):
+        pref_gender_raw = "FEMALE" if gender_raw == "MALE" else "MALE"
     pref_gender = {"FEMALE": "Women", "MALE": "Men"}.get(pref_gender_raw or "ANY", "Everyone")
 
-    return (
-        f"{pe('👤')} <b>{name}{f', {age}' if age else ''}</b>\n\n"
-        f"• <b>Identity:—</b> {badge}\n"
-        f"• <b>Location:—</b> 📍 {city} ({escape(gender)})\n"
-        f"• <b>Goal:—</b> {pe('🎯')} {escape(goal)}\n\n"
-        f"<blockquote>{bio}</blockquote>\n"
-        f"{pe('✨')} <b>Interests:</b> <i>{interests_str}</i>\n"
+    lines = [
+        f"{pe('👤')} <b>{full_name}</b>",
+        "",
+        f"• <b>Full Name:—</b> {full_name}",
+        f"• <b>Age:—</b> {age if age is not None else '—'}",
+        f"• <b>Gender:—</b> {escape(gender)}",
+        f"• <b>Address:—</b> 📍 {address}",
+        f"• <b>Status:—</b> {badge}",
+    ]
+    if bio:
+        lines.append(f"\n<blockquote>{bio}</blockquote>")
+    lines.append(f"\n• <b>Goal:—</b> {pe('🎯')} {escape(goal)}")
+    if interests_str:
+        lines.append(f"{pe('✨')} <b>Interests:</b> <i>{interests_str}</i>")
+    lines.append(
         f"{pe('🔍')} <b>Looking For:</b> {pref_gender}, ages <code>{min_age}–{max_age}</code> in <b>{pref_city}</b>"
     )
+    return "\n".join(lines)
 
 
 def format_match_list(matches: list[dict[str, Any]]) -> str:
