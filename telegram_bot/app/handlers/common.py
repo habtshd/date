@@ -1,4 +1,4 @@
-"""Common navigation commands and in-text inline hub routing."""
+"""Common navigation commands, 3-portal switching, and in-text inline hub routing."""
 
 from __future__ import annotations
 
@@ -8,15 +8,22 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, ReplyKeyboardRemove
 
 from ..api_client import ApiError, BackendApiClient
+from ..config import Settings
 from ..constants import EFFECT_HEART
-from ..formatters import format_hub_message, format_match_list, format_notifications, pe
+from ..formatters import (
+    format_hub_message,
+    format_match_list,
+    format_notifications,
+    format_portal_selector,
+    pe,
+)
 from ..keyboards import (
-    auth_welcome_keyboard,
     back_to_menu_row,
     ibtn,
     main_menu_inline_keyboard,
     matches_list_keyboard,
     notifications_keyboard,
+    portal_selector_keyboard,
 )
 from ..storage import SessionStore
 from .helpers import ensure_user_ready, require_fayda_verified, rich_answer
@@ -24,15 +31,50 @@ from .helpers import ensure_user_ready, require_fayda_verified, rich_answer
 router = Router(name="common")
 
 
+async def send_portal_selector(
+    target: Message,
+    *,
+    user_id: int | None = None,
+    settings: Settings | None = None,
+    remove_reply_kb: bool = False,
+    with_effect: bool = False,
+) -> None:
+    if remove_reply_kb:
+        msg = await target.answer("✨", reply_markup=ReplyKeyboardRemove())
+        try:
+            await msg.delete()
+        except Exception:
+            pass
+    uid = user_id if user_id is not None else (target.from_user.id if target.from_user else None)
+    show_admin = settings.is_admin_user(uid) if settings else False
+    await rich_answer(
+        target,
+        format_portal_selector(show_admin=show_admin),
+        reply_markup=portal_selector_keyboard(show_admin=show_admin),
+        message_effect_id=EFFECT_HEART if with_effect else None,
+    )
+
+
 async def send_main_hub(
     target: Message,
     store: SessionStore,
     user_id: int,
     *,
+    settings: Settings | None = None,
     remove_reply_kb: bool = False,
     with_effect: bool = False,
 ) -> None:
     session = await store.get(user_id)
+    if not session.portal:
+        await send_portal_selector(
+            target,
+            user_id=user_id,
+            settings=settings,
+            remove_reply_kb=remove_reply_kb,
+            with_effect=with_effect,
+        )
+        return
+
     if remove_reply_kb:
         msg = await target.answer("✨", reply_markup=ReplyKeyboardRemove())
         try:
@@ -45,24 +87,115 @@ async def send_main_hub(
             phone=session.phone_number,
             is_verified=session.is_verified,
             is_authenticated=session.is_authenticated,
+            portal=session.portal,
         ),
         reply_markup=main_menu_inline_keyboard(
             is_verified=session.is_verified,
             is_authenticated=session.is_authenticated,
+            portal=session.portal,
         ),
         message_effect_id=EFFECT_HEART if with_effect else None,
     )
 
 
+@router.message(Command("myid"))
+async def cmd_myid(message: Message, settings: Settings) -> None:
+    if message.from_user is None:
+        return
+    uid = message.from_user.id
+    role = "Admin ✅" if settings.is_admin_user(uid) else "Member"
+    await rich_answer(
+        message,
+        f"{pe('🪪')} <b>Your Telegram ID</b>\n\n"
+        f"• <b>ID:—</b> <code>{uid}</code>\n"
+        f"• <b>Portal Role:—</b> {role}",
+        reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[[ibtn("Copy My ID", copy_text=str(uid), emoji="🪪", style="primary")]]
+        ),
+    )
+
+
+@router.message(Command("portal"))
+async def cmd_portal(message: Message, state: FSMContext, settings: Settings) -> None:
+    await state.clear()
+    await send_portal_selector(
+        message,
+        user_id=message.from_user.id if message.from_user else None,
+        settings=settings,
+        remove_reply_kb=True,
+    )
+
+
+@router.callback_query(F.data == "nav:portals")
+async def cb_portals(callback: CallbackQuery, state: FSMContext, settings: Settings) -> None:
+    await state.clear()
+    if callback.message:
+        await send_portal_selector(
+            callback.message,
+            user_id=callback.from_user.id if callback.from_user else None,
+            settings=settings,
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("portal:select:"))
+async def cb_select_portal(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+    settings: Settings,
+) -> None:
+    if callback.from_user is None or callback.message is None:
+        return
+    portal = callback.data.split(":", 2)[2]
+    session = await store.get(callback.from_user.id)
+
+    if portal == "ADMIN":
+        if not settings.is_admin_user(callback.from_user.id):
+            await callback.answer("Admin access is restricted.", show_alert=True)
+            return
+        from .admin import open_admin_portal_prompt
+
+        await open_admin_portal_prompt(callback.message, state, store, api, session, settings)
+        await callback.answer("Admin Portal")
+        return
+
+    session.portal = portal
+    session.discovery_profiles = []
+    session.discovery_index = 0
+    session.discovery_photo_index = 0
+    await store.save(session)
+
+    # Sync preferredGender when user is already authenticated
+    if session.is_authenticated:
+        try:
+            await api.save_preferences(
+                session,
+                {"preferredGender": "FEMALE" if portal == "MEN" else "MALE"},
+            )
+        except ApiError:
+            pass
+
+    await send_main_hub(callback.message, store, callback.from_user.id, with_effect=True)
+    await callback.answer(
+        "Men's Portal" if portal == "MEN" else "Women's Portal"
+    )
+
+
 @router.message(Command("cancel"))
-async def cmd_cancel(message: Message, state: FSMContext, store: SessionStore) -> None:
+async def cmd_cancel(
+    message: Message, state: FSMContext, store: SessionStore, settings: Settings
+) -> None:
     await state.clear()
     if message.from_user is None:
         return
     session = await store.get(message.from_user.id)
     session.active_conversation_id = None
     await store.save(session)
-    await send_main_hub(message, store, message.from_user.id, remove_reply_kb=True)
+    await send_main_hub(
+        message, store, message.from_user.id, settings=settings, remove_reply_kb=True
+    )
 
 
 @router.callback_query(F.data == "nav:cancel")
@@ -70,19 +203,43 @@ async def cb_cancel(
     callback: CallbackQuery,
     state: FSMContext,
     store: SessionStore,
+    settings: Settings,
 ) -> None:
     await state.clear()
     if callback.from_user and callback.message:
-        await send_main_hub(callback.message, store, callback.from_user.id)
+        await send_main_hub(
+            callback.message, store, callback.from_user.id, settings=settings
+        )
     await callback.answer("Cancelled")
 
 
 @router.message(Command("menu"))
-async def cmd_menu(message: Message, state: FSMContext, store: SessionStore) -> None:
+async def cmd_menu(
+    message: Message,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+    settings: Settings,
+) -> None:
     await state.clear()
     if message.from_user is None:
         return
-    await send_main_hub(message, store, message.from_user.id, remove_reply_kb=True, with_effect=True)
+    session = await store.get(message.from_user.id)
+    if session.portal == "ADMIN":
+        if not settings.is_admin_user(message.from_user.id):
+            session.portal = ""
+            await store.save(session)
+            await send_portal_selector(
+                message, user_id=message.from_user.id, settings=settings, remove_reply_kb=True
+            )
+            return
+        from .admin import open_admin_portal_prompt
+
+        await open_admin_portal_prompt(message, state, store, api, session, settings)
+        return
+    await send_main_hub(
+        message, store, message.from_user.id, settings=settings, remove_reply_kb=True, with_effect=True
+    )
 
 
 @router.callback_query(F.data == "nav:menu")
@@ -90,10 +247,23 @@ async def cb_menu(
     callback: CallbackQuery,
     state: FSMContext,
     store: SessionStore,
+    api: BackendApiClient,
+    settings: Settings,
 ) -> None:
     await state.clear()
     if callback.from_user and callback.message:
-        await send_main_hub(callback.message, store, callback.from_user.id)
+        session = await store.get(callback.from_user.id)
+        if session.portal == "ADMIN" and settings.is_admin_user(callback.from_user.id):
+            from .admin import open_admin_portal_prompt
+
+            await open_admin_portal_prompt(callback.message, state, store, api, session, settings)
+        else:
+            if session.portal == "ADMIN":
+                session.portal = ""
+                await store.save(session)
+            await send_main_hub(
+                callback.message, store, callback.from_user.id, settings=settings
+            )
     await callback.answer()
 
 
@@ -106,10 +276,10 @@ async def cb_features(callback: CallbackQuery, store: SessionStore) -> None:
     await rich_answer(
         callback.message,
         f"{pe('🌟')} <b>How Sovereign Date Works</b>\n\n"
-        f"• {pe('🔍')} <b>1. Explore &amp; Get Inspired:—</b> Preview member profiles &amp; read Ethiopian community posts right away.\n"
+        f"• {pe('🌐')} <b>3 Dedicated Portals:—</b> Men looking for Women, Women looking for Men, and Admin Command Desk.\n"
+        f"• {pe('🔍')} <b>1. Explore &amp; Get Inspired:—</b> Preview profiles &amp; read Ethiopian community posts right away.\n"
         f"• {pe('🪪')} <b>2. Verify with Fayda ID:—</b> Confirm your Ethiopian National ID to unblur photos, like profiles, and prove you're real.\n"
-        f"• {pe('💖')} <b>3. Match &amp; Unlock Chat:—</b> When you both like each other, unlock private chat once (150 ETB via Chapa, Telebirr, or Bank) and talk freely.\n"
-        f"• {pe('💎')} <b>4. Zero Catfish Guarantee:—</b> Raw IDs &amp; biometrics are never stored or shared.\n\n"
+        f"• {pe('💖')} <b>3. Match &amp; Unlock Chat:—</b> When you both like each other, unlock private chat once (150 ETB via Chapa, Telebirr, or Bank) and talk freely.\n\n"
         f"{pe('✨')} <i>Ready to explore or verify?</i>",
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[
@@ -119,9 +289,9 @@ async def cb_features(callback: CallbackQuery, store: SessionStore) -> None:
                 ],
                 [
                     ibtn(
-                        "Fayda Verified ✅" if session.is_verified else "Verify with Fayda ID",
+                        "Fayda Verified" if session.is_verified else "Verify with Fayda ID",
                         "verify:status" if session.is_verified else verify_cb,
-                        emoji="🪪",
+                        emoji="✅" if session.is_verified else "🪪",
                         style="success",
                     )
                 ],
@@ -276,15 +446,15 @@ async def cmd_help(message: Message) -> None:
     await rich_answer(
         message,
         f"{pe('🇪🇹')} <b>Sovereign Date — Commands</b>\n\n"
-        "• /start — Open Member Desk &amp; explore features\n"
-        "• /menu — Open Member Desk hub\n"
-        "• /discover — Swipe profiles (preview or verified)\n"
+        "• /start — Choose Portal (Men, Women, Admin)\n"
+        "• /portal — Switch between Men, Women &amp; Admin portals\n"
+        "• /menu — Open your active portal hub\n"
+        "• /discover — Swipe profiles (Men→Women / Women→Men)\n"
         "• /posts — Community posts &amp; date ideas\n"
         "• /verify — Fayda National ID verification\n"
         "• /matches — Mutual matches (Fayda verified)\n"
         "• /chats — Private chats &amp; 150 ETB unlock\n"
         "• /profile — View &amp; edit profile\n"
-        "• /notifications — Alert center\n"
-        "• /settings — Account, blocks &amp; logout\n"
-        "• /cancel — Exit current chat or form",
+        "• /admin — Open Admin Command Portal\n"
+        "• /settings — Account, blocks &amp; logout",
     )

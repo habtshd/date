@@ -325,10 +325,14 @@ class BackendApiClient:
     # Discovery, Likes & Passes
     # ------------------------------------------------------------------
     async def get_discovery(
-        self, session: UserSession, preview_only: bool = False
+        self,
+        session: UserSession,
+        preview_only: bool = False,
+        preferred_gender: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         endpoint = "/discovery/preview" if preview_only else "/discovery"
-        data = await self._request("GET", endpoint, session=session)
+        params = {"preferredGender": preferred_gender} if preferred_gender else None
+        data = await self._request("GET", endpoint, session=session, params=params)
         return list(data.get("profiles") or [])
 
     async def like_user(self, session: UserSession, target_user_id: str) -> dict[str, Any]:
@@ -488,3 +492,76 @@ class BackendApiClient:
 
     async def mark_all_notifications_read(self, session: UserSession) -> None:
         await self._request("POST", "/notifications/read-all", session=session)
+
+    # ------------------------------------------------------------------
+    # Admin Portal APIs
+    # ------------------------------------------------------------------
+    async def _admin_request(
+        self,
+        method: str,
+        path: str,
+        session: UserSession,
+        *,
+        json_body: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        headers = {"Accept": "application/json"}
+        if session.admin_token:
+            headers["Authorization"] = f"Bearer {session.admin_token}"
+        resp = await self.client.request(method=method, url=path, headers=headers, json=json_body)
+        if resp.status_code >= 400:
+            try:
+                data = resp.json()
+            except Exception:
+                data = {}
+            msg = data.get("message") or data.get("error") or f"Admin request failed ({resp.status_code})"
+            raise ApiError(msg, status_code=resp.status_code, code=str(data.get("error") or "ADMIN_ERROR"))
+        return resp.json() if resp.content else {"success": True}
+
+    async def admin_login(self, session: UserSession, pin_or_password: str) -> UserSession:
+        data = await self._admin_request(
+            "POST",
+            "/admin/login",
+            session,
+            json_body={"pin": pin_or_password, "password": pin_or_password},
+        )
+        session.admin_token = str(data.get("accessToken") or "admin-token")
+        session.is_admin = True
+        session.portal = "ADMIN"
+        await self.session_store.save(session)
+        return session
+
+    async def admin_get_metrics(self, session: UserSession) -> dict[str, Any]:
+        data = await self._admin_request("GET", "/admin/metrics", session)
+        return dict(data.get("metrics") or data)
+
+    async def admin_get_users(self, session: UserSession) -> list[dict[str, Any]]:
+        data = await self._admin_request("GET", "/admin/users", session)
+        return list(data.get("users") or [])
+
+    async def admin_get_verification_queue(self, session: UserSession) -> list[dict[str, Any]]:
+        data = await self._admin_request("GET", "/admin/verification", session)
+        return list(data.get("queue") or data.get("users") or [])
+
+    async def admin_approve_verification(self, session: UserSession, user_id: str) -> dict[str, Any]:
+        return await self._admin_request("POST", f"/admin/verification/{user_id}/approve", session)
+
+    async def admin_get_reports(self, session: UserSession) -> list[dict[str, Any]]:
+        data = await self._admin_request("GET", "/admin/reports", session)
+        return list(data.get("reports") or [])
+
+    async def admin_update_report(
+        self, session: UserSession, report_id: str, status: str
+    ) -> dict[str, Any]:
+        return await self._admin_request(
+            "PATCH",
+            f"/admin/reports/{report_id}",
+            session,
+            json_body={"status": status},
+        )
+
+    async def admin_get_payments(self, session: UserSession) -> list[dict[str, Any]]:
+        data = await self._admin_request("GET", "/admin/payments", session)
+        return list(data.get("payments") or [])
+
+    async def admin_reset_conversations(self, session: UserSession) -> dict[str, Any]:
+        return await self._admin_request("POST", "/payments/reset-conversations", session)

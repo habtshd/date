@@ -6,19 +6,23 @@ from app.config import Settings
 from app.formatters import (
     calculate_age,
     extract_photo_urls,
+    format_admin_metrics,
     format_chat_history,
     format_discovery_card,
     format_hub_message,
     format_match_list,
+    format_portal_selector,
     format_post_card,
     normalize_ethiopian_phone,
     pe,
 )
 from app.handlers.helpers import strip_button_custom_emojis, strip_custom_emojis_html
 from app.keyboards import (
+    admin_dashboard_keyboard,
     discovery_card_keyboard,
     main_menu_inline_keyboard,
     manual_accounts_keyboard,
+    portal_selector_keyboard,
 )
 from app.storage import SessionStore
 from app.ws_listener import WebSocketManager
@@ -106,9 +110,32 @@ def test_rich_formatters_and_multi_photo_extraction() -> None:
 
 
 def test_inline_keyboards_swipe_and_copy_text() -> None:
-    guest_menu = main_menu_inline_keyboard(is_verified=False, is_authenticated=False)
+    guest_menu = main_menu_inline_keyboard(is_verified=False, is_authenticated=False, portal="MEN")
     assert guest_menu.inline_keyboard[0][0].callback_data == "nav:discover"
+    assert "Explore Women" in guest_menu.inline_keyboard[0][0].text
     assert guest_menu.inline_keyboard[2][0].callback_data == "verify:gate_start"
+
+    women_menu = main_menu_inline_keyboard(is_verified=True, is_authenticated=True, portal="WOMEN")
+    assert "Swipe Men" in women_menu.inline_keyboard[0][0].text
+
+    non_admin_kb = portal_selector_keyboard(show_admin=False)
+    assert len(non_admin_kb.inline_keyboard) == 2
+    assert non_admin_kb.inline_keyboard[0][0].callback_data == "portal:select:MEN"
+    assert non_admin_kb.inline_keyboard[1][0].callback_data == "portal:select:WOMEN"
+    assert "Admin Portal" not in format_portal_selector(show_admin=False)
+
+    portals_kb = portal_selector_keyboard(show_admin=True)
+    assert len(portals_kb.inline_keyboard) == 3
+    assert portals_kb.inline_keyboard[2][0].callback_data == "portal:select:ADMIN"
+    assert "Admin Portal" in format_portal_selector(show_admin=True)
+
+    admin_settings = Settings(bot_token="123:TEST", admin_telegram_ids="1122213593, 999")
+    assert admin_settings.is_admin_user(1122213593) is True
+    assert admin_settings.is_admin_user(8509901536) is False
+    assert "Platform Overview" in format_admin_metrics({"totalUsers": 3, "verifiedUsers": 2})
+
+    admin_kb = admin_dashboard_keyboard()
+    assert admin_kb.inline_keyboard[0][1].callback_data == "admin:verifications"
 
     menu = main_menu_inline_keyboard(is_verified=True, is_authenticated=True)
     first_btn = menu.inline_keyboard[0][0]

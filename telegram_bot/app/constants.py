@@ -107,56 +107,65 @@ PAYMENT_PROVIDERS: dict[str, str] = {
     "MANUAL": "Manual Bank Transfer",
 }
 
-# High-end adaptive UI icon set (Apple SFSymbols + TablerIcons + GlassIcons, needs_repainting=True)
+# Hybrid high-end Telegram Premium custom emojis:
+# - PremiumBadges (animated verified checkmarks)
+# - Animated RestrictedEmoji (vibrant animated celebration/heart/crown/sparkle emojis)
+# - SFSymbols (animated adaptive UI icons, needs_repainting=True)
 CUSTOM_EMOJI_IDS: dict[str, str] = {
-    "🔍": "6021451978993834164",  # SFSymbols magnifying glass
-    "🔎": "6021451978993834164",  # SFSymbols magnifying glass
-    "💡": "6019364380074843443",  # SFSymbols lightbulb
-    "➕": "6021659039367173797",  # SFSymbols plus
-    "💖": "6024112397701093503",  # SFSymbols heart
-    "❤️": "6024112397701093503",  # SFSymbols heart
-    "💘": "6024112397701093503",  # SFSymbols heart
-    "💬": "6019107055699236857",  # SFSymbols chat bubble
-    "👤": "6021437281615748449",  # SFSymbols person
-    "👥": "6021642336239360403",  # SFSymbols people
-    "🔔": "6021536113108196448",  # SFSymbols bell
-    "📷": "6021321527952153006",  # SFSymbols camera
-    "📸": "6021321527952153006",  # SFSymbols camera
-    "🖼": "6021686501388064714",  # SFSymbols photo stack
-    "🖼️": "6021686501388064714",  # SFSymbols photo stack
-    "⚙️": "6021637109264160908",  # SFSymbols gear
-    "⚙": "6021637109264160908",   # SFSymbols gear
-    "✨": "6019145074749740966",  # SFSymbols sparkles
-    "🪪": "6021367625836140615",  # SFSymbols ID card
-    "🛡": "6019328362479097179",  # SFSymbols shield
-    "🛡️": "6019328362479097179",  # SFSymbols shield
-    "🔒": "6030789912205204974",  # SFSymbols lock
-    "🔓": "6039401794080087203",  # GlassIcons unlock
-    "🏠": "6023896773162967617",  # SFSymbols home
-    "🌟": "6024111667556653374",  # SFSymbols star
-    "⭐️": "6024111667556653374",  # SFSymbols star
-    "⭐": "6024111667556653374",  # SFSymbols star
-    "🎯": "6025879072368761539",  # SFSymbols target
-    "💳": "6030602393933060595",  # SFSymbols card
-    "💰": "5294399519989981899",  # TablerIcons money/pay
-    "🏦": "5300937164589124530",  # IconsEmoji bank
-    "📱": "6021839011381778328",  # SFSymbols phone
-    "📍": "6023989024765516223",  # SFSymbols pin
-    "✏️": "6030591832608479858",  # SFSymbols pencil
-    "🔄": "6030517456659814017",  # SFSymbols refresh
-    "❌": "5807651380332076999",  # SFSymbols xmark
-    "✅": "6019175208240289774",  # SFSymbols checkmark
-    "👎": "6021852682262682598",  # SFSymbols thumbs down
-    "👍": "6023940002008799618",  # SFSymbols thumbs up
-    "🔥": "6021384767050618542",  # SFSymbols flame
-    "🎉": "6023579259115674297",  # SFSymbols celebration
-    "👋": "6023985511482268644",  # SFSymbols wave
-    "👑": "6021428854889913572",  # SFSymbols crown
-    "👀": "6021517988346206310",  # SFSymbols eye
-    "📖": "6021526054294788288",  # SFSymbols book
-    "❓": "5807800879553715710",  # SFSymbols question mark
-    "🌐": "6019205852831947754",  # SFSymbols globe
-    "🇪🇹": "5269679685393989166",  # Ethiopian flag
+    # Verified Badges (PremiumBadges — animated)
+    "✅": "5411309092427834175",
+    "☑️": "5361891404878479492",
+    "✔️": "5411592839442243387",
+    # Vibrant Animated Premium Emojis (RestrictedEmoji — animated)
+    "👑": "5467406098367521267",
+    "🔥": "5420315771991497307",
+    "💖": "5465540480538254161",
+    "❤️": "5449505950283078474",
+    "💘": "5452140079495518256",
+    "🎉": "5436040291507247633",
+    "✨": "5472164874886846699",
+    "🌟": "5458799228719472718",
+    "💎": "5471952986970267163",
+    "🇪🇹": "5269679685393989166",
+    # Adaptive Animated UI Icons (SFSymbols + TablerIcons + GlassIcons)
+    "🔍": "6021451978993834164",
+    "🔎": "6021451978993834164",
+    "💡": "6019364380074843443",
+    "➕": "6021659039367173797",
+    "💬": "6019107055699236857",
+    "👤": "6021437281615748449",
+    "👥": "6021642336239360403",
+    "🔔": "6021536113108196448",
+    "📷": "6021321527952153006",
+    "📸": "6021321527952153006",
+    "🖼": "6021686501388064714",
+    "🖼️": "6021686501388064714",
+    "⚙️": "6021637109264160908",
+    "⚙": "6021637109264160908",
+    "🪪": "6021367625836140615",
+    "🛡": "6019328362479097179",
+    "🛡️": "6019328362479097179",
+    "🔒": "6030789912205204974",
+    "🔓": "6039401794080087203",
+    "🏠": "6023896773162967617",
+    "⭐️": "6024111667556653374",
+    "⭐": "6024111667556653374",
+    "🎯": "6025879072368761539",
+    "💳": "6030602393933060595",
+    "💰": "5294399519989981899",
+    "🏦": "5300937164589124530",
+    "📱": "6021839011381778328",
+    "📍": "6023989024765516223",
+    "✏️": "6030591832608479858",
+    "🔄": "6030517456659814017",
+    "❌": "5807651380332076999",
+    "👎": "6021852682262682598",
+    "👍": "6023940002008799618",
+    "👋": "6023985511482268644",
+    "👀": "6021517988346206310",
+    "📖": "6021526054294788288",
+    "❓": "5807800879553715710",
+    "🌐": "6019205852831947754",
 }
 
 # Telegram Message Effects

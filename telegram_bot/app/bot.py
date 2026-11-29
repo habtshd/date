@@ -23,14 +23,16 @@ async def register_bot_commands(bot: Bot) -> None:
     """Register slash commands shown in the Telegram client command menu."""
     await bot.set_my_commands(
         [
-            BotCommand(command="start", description="Welcome & sign in"),
-            BotCommand(command="menu", description="Open Member Desk hub"),
-            BotCommand(command="discover", description="Swipe verified photo cards"),
+            BotCommand(command="start", description="Choose Portal (Men / Women / Admin)"),
+            BotCommand(command="portal", description="Switch Portal"),
+            BotCommand(command="menu", description="Open active portal hub"),
+            BotCommand(command="discover", description="Swipe profiles"),
             BotCommand(command="posts", description="Community posts & date ideas"),
             BotCommand(command="matches", description="View your mutual matches"),
             BotCommand(command="chats", description="Open private conversations"),
             BotCommand(command="profile", description="View & edit your profile"),
             BotCommand(command="verify", description="Fayda National ID verification"),
+            BotCommand(command="myid", description="Show your Telegram ID"),
             BotCommand(command="notifications", description="View alerts"),
             BotCommand(command="settings", description="Account, blocks & logout"),
             BotCommand(command="cancel", description="Cancel current form or chat"),

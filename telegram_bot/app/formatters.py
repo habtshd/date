@@ -81,31 +81,77 @@ def extract_photo_url(profile: dict[str, Any], photo_index: int = 0) -> str | No
     return urls[photo_index % len(urls)]
 
 
+def format_portal_selector(show_admin: bool = False) -> str:
+    """Format the portal entry screen (Men, Women, and Admin only for authorized IDs)."""
+    lines = [
+        f"{pe('👑')} <b>Sovereign Date — Choose Your Portal</b>",
+        f"<i>Ethiopia's Fayda-Verified Dating Platform {pe('🇪🇹')}</i>\n",
+        f"• {pe('👤')} <b>Men's Portal:—</b> Men looking for verified Women",
+        f"• {pe('💖')} <b>Women's Portal:—</b> Women looking for verified Men",
+    ]
+    if show_admin:
+        lines.append(
+            f"• {pe('🛡')} <b>Admin Portal:—</b> Verification queue, reports, users &amp; payments"
+        )
+    lines.append(f"\n{pe('✨')} <i>Select your portal below:-</i>")
+    return "\n".join(lines)
+
+
 def format_hub_message(
     phone: str = "",
     is_verified: bool = False,
     is_authenticated: bool = False,
+    portal: str = "",
 ) -> str:
-    """Format the main premium control desk hub for guests, unverified, and verified members."""
+    """Format the main premium control desk hub tailored to Men, Women, or Guest state."""
+    if portal == "MEN":
+        portal_title = "Men's Portal — Looking for Women"
+        portal_icon = pe("👑")
+        explore_desc = "Browse &amp; swipe verified women in Ethiopia."
+    elif portal == "WOMEN":
+        portal_title = "Women's Portal — Looking for Men"
+        portal_icon = pe("💎")
+        explore_desc = "Browse &amp; swipe verified men in Ethiopia."
+    else:
+        portal_title = "Member Desk — Ethiopia"
+        portal_icon = pe("👑")
+        explore_desc = "Swipe verified profiles in photo mode."
+
     if is_verified:
         status_line = f"{pe('✅')} Fayda Verified {pe('🇪🇹')} (<code>{escape(phone or 'Active')}</code>)"
-        cta = "Your account is verified — swipe clear photos, match, and chat."
+        cta = "Your account is Fayda-verified — view clear photos, match, and chat."
     elif is_authenticated:
         status_line = f"{pe('🪪')} Phone Linked (<code>{escape(phone)}</code>) • <b>Fayda Pending</b>"
-        cta = "Explore preview profiles &amp; posts, or verify with Fayda ID to unlock full photos &amp; chat."
+        cta = "Explore preview profiles &amp; posts, or verify with Fayda ID to unlock clear photos &amp; chat."
     else:
         status_line = f"{pe('🌟')} <b>Guest Explorer</b>"
-        cta = "Explore features, preview profiles &amp; read community posts — verify with Fayda anytime to chat!"
+        cta = "Explore features, preview profiles &amp; read posts — verify with Fayda anytime to chat!"
 
     return (
-        f"{pe('👑')} <b>Sovereign Date — Ethiopia</b>\n"
-        f"<i>Meaningful Dating, Built on Trust.</i>\n\n"
+        f"{portal_icon} <b>Sovereign Date — {portal_title}</b>\n\n"
         f"• <b>Status:—</b> {status_line}\n"
-        f"• <b>Explore Profiles:—</b> Browse verified members in swipe mode.\n"
-        f"• <b>Community Posts:—</b> Discover Ethiopian date ideas &amp; stories.\n"
+        f"• <b>Discovery:—</b> {explore_desc}\n"
+        f"• <b>Community Posts:—</b> Read Ethiopian date ideas &amp; stories.\n"
         f"• <b>Fayda Protection:—</b> Only Fayda-verified members can unblur photos, match &amp; chat.\n\n"
         f"<blockquote>{cta}</blockquote>\n"
         f"{pe('✨')} <i>Choose an action below:-</i>"
+    )
+
+
+def format_admin_metrics(metrics: dict[str, Any]) -> str:
+    """Format Admin Command Desk metrics overview."""
+    return (
+        f"{pe('🛡')} <b>Admin Command Desk — Platform Overview</b>\n\n"
+        f"• {pe('👥')} <b>Registered Users:—</b> <code>{metrics.get('totalUsers', 0)}</code> "
+        f"(Verified: <code>{metrics.get('verifiedUsers', 0)}</code> | Pending: <code>{metrics.get('pendingVerification', 0)}</code>)\n"
+        f"• {pe('🔍')} <b>Discovery Pool:—</b> <code>{metrics.get('discoveryProfiles', 0)}</code> profiles\n"
+        f"• {pe('💬')} <b>Conversations:—</b> Unlocked: <code>{metrics.get('activeConversations', 0)}</code> | "
+        f"Locked: <code>{metrics.get('lockedConversations', 0)}</code>\n"
+        f"• {pe('💰')} <b>Payments:—</b> <code>{metrics.get('totalPayments', 0)}</code> txns "
+        f"(<code>{float(metrics.get('totalRevenueEtb', 0)):.0f} ETB</code>)\n"
+        f"• {pe('💡')} <b>Community Posts:—</b> <code>{metrics.get('totalPosts', 0)}</code>\n"
+        f"• <b>Pending Safety Reports:—</b> <code>{metrics.get('pendingReports', 0)}</code>\n\n"
+        f"{pe('✨')} <i>Select an admin module below:-</i>"
     )
 
 

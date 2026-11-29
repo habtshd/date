@@ -51,16 +51,81 @@ def ibtn(
     return InlineKeyboardButton(**kwargs)
 
 
+def portal_selector_keyboard(show_admin: bool = False) -> InlineKeyboardMarkup:
+    """Portal entry selector: Men, Women, and Admin button shown only for authorized admin IDs."""
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            ibtn(
+                "Men's Portal (Looking for Women)",
+                "portal:select:MEN",
+                emoji="👑",
+                style="primary",
+            )
+        ],
+        [
+            ibtn(
+                "Women's Portal (Looking for Men)",
+                "portal:select:WOMEN",
+                emoji="💖",
+                style="success",
+            )
+        ],
+    ]
+    if show_admin:
+        rows.append(
+            [
+                ibtn(
+                    "Admin Command Portal",
+                    "portal:select:ADMIN",
+                    emoji="🛡",
+                )
+            ]
+        )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def admin_dashboard_keyboard() -> InlineKeyboardMarkup:
+    """Admin Command Desk controls."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                ibtn("Refresh Metrics", "admin:metrics", emoji="🔄", style="primary"),
+                ibtn("Verification Queue", "admin:verifications", emoji="🪪", style="success"),
+            ],
+            [
+                ibtn("Safety Reports", "admin:reports", emoji="🛡", style="danger"),
+                ibtn("Payments Ledger", "admin:payments", emoji="💰", style="primary"),
+            ],
+            [
+                ibtn("Members List", "admin:users", emoji="👥"),
+                ibtn("Reset Test Chats", "admin:reset_chats", emoji="🔄", style="danger"),
+            ],
+            [
+                ibtn("Switch Portal", "nav:portals", emoji="🌐"),
+                ibtn("Admin Log Out", "admin:logout", emoji="👋", style="danger"),
+            ],
+        ]
+    )
+
+
 def main_menu_inline_keyboard(
     is_verified: bool = True,
     is_authenticated: bool = True,
+    portal: str = "",
 ) -> InlineKeyboardMarkup:
-    """Styled 2-column premium inline hub tailored to Guest, Unverified, and Verified states."""
+    """Styled 2-column premium inline hub tailored to Men, Women, Guest, and Verified states."""
+    explore_label = (
+        "Explore Women" if portal == "MEN" else "Explore Men" if portal == "WOMEN" else "Explore Profiles"
+    )
+    swipe_label = (
+        "Swipe Women" if portal == "MEN" else "Swipe Men" if portal == "WOMEN" else "Discover Swipe"
+    )
+
     if not is_authenticated:
         return InlineKeyboardMarkup(
             inline_keyboard=[
                 [
-                    ibtn("Explore Profiles (Preview)", "nav:discover", emoji="🔍", style="primary"),
+                    ibtn(f"{explore_label} (Preview)", "nav:discover", emoji="🔍", style="primary"),
                     ibtn("Community Posts", "nav:posts", emoji="💡", style="primary"),
                 ],
                 [
@@ -69,6 +134,7 @@ def main_menu_inline_keyboard(
                 ],
                 [
                     ibtn("Verify with Fayda ID", "verify:gate_start", emoji="🪪", style="success"),
+                    ibtn("Switch Portal", "nav:portals", emoji="🌐"),
                 ],
             ]
         )
@@ -76,7 +142,7 @@ def main_menu_inline_keyboard(
     rows: list[list[InlineKeyboardButton]] = [
         [
             ibtn(
-                "Discover Swipe" if is_verified else "Preview Profiles",
+                swipe_label if is_verified else f"{explore_label} (Preview)",
                 "nav:discover",
                 emoji="🔍",
                 style="primary",
@@ -100,9 +166,12 @@ def main_menu_inline_keyboard(
             ibtn(
                 "Fayda Verified" if is_verified else "Verify Fayda Now",
                 "verify:status" if is_verified else "verify:start",
-                emoji="🪪",
+                emoji="✅" if is_verified else "🪪",
                 style="success" if is_verified else "danger",
             ),
+        ],
+        [
+            ibtn("Switch Portal", "nav:portals", emoji="🌐"),
         ],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)

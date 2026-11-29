@@ -11,7 +11,21 @@ class Settings(BaseSettings):
     session_db_path: str = "./data/sessions.sqlite3"
     ws_enabled: bool = True
     default_country_code: str = "+251"
+    admin_pin: str = "admin123"
+    admin_telegram_ids: str = ""
     log_level: str = "INFO"
+
+    @property
+    def admin_id_set(self) -> set[int]:
+        ids: set[int] = set()
+        for part in self.admin_telegram_ids.split(","):
+            raw = part.strip()
+            if raw.isdigit():
+                ids.add(int(raw))
+        return ids
+
+    def is_admin_user(self, telegram_user_id: int | None) -> bool:
+        return telegram_user_id is not None and telegram_user_id in self.admin_id_set
 
     model_config = SettingsConfigDict(
         env_file=str(Path(__file__).resolve().parent.parent / ".env"),

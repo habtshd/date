@@ -19,6 +19,9 @@ class UserSession:
     phone_number: str = ""
     verification_status: str = "UNVERIFIED"
     has_profile: bool = False
+    portal: str = ""  # "", "MEN", "WOMEN", "ADMIN"
+    admin_token: str = ""
+    is_admin: bool = False
     active_conversation_id: Optional[str] = None
     discovery_profiles: list[dict[str, Any]] = field(default_factory=list)
     discovery_index: int = 0

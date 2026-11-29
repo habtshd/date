@@ -1,4 +1,4 @@
-"""Authentication handlers: open /start hub, Phone OTP login, and Logout."""
+"""Authentication handlers: 3-portal entry on /start, Phone OTP login, and Logout."""
 
 from __future__ import annotations
 
@@ -12,10 +12,16 @@ from aiogram.types import CallbackQuery, Message, ReplyKeyboardRemove
 from ..api_client import ApiError, BackendApiClient
 from ..config import Settings
 from ..constants import EFFECT_CONFETTI, EFFECT_HEART
-from ..formatters import format_hub_message, normalize_ethiopian_phone, pe
+from ..formatters import (
+    format_hub_message,
+    format_portal_selector,
+    normalize_ethiopian_phone,
+    pe,
+)
 from ..keyboards import (
     main_menu_inline_keyboard,
     otp_helper_keyboard,
+    portal_selector_keyboard,
     share_phone_keyboard,
 )
 from ..states import AuthStates, OnboardingStates
@@ -32,6 +38,7 @@ async def cmd_start(
     state: FSMContext,
     store: SessionStore,
     api: BackendApiClient,
+    settings: Settings,
 ) -> None:
     await state.clear()
     if message.from_user is None:
@@ -52,16 +59,43 @@ async def cmd_start(
                 await store.delete(message.from_user.id)
                 session = await store.get(message.from_user.id)
 
+    show_admin = settings.is_admin_user(message.from_user.id)
+
+    # Clear unauthorized admin portal state if user is not an admin ID
+    if session.portal == "ADMIN" and not show_admin:
+        session.portal = ""
+        session.is_admin = False
+        session.admin_token = ""
+        await store.save(session)
+
+    # Present portal selector when no portal selected yet (Admin button shown ONLY to admin IDs)
+    if not session.portal:
+        await rich_answer(
+            message,
+            format_portal_selector(show_admin=show_admin),
+            reply_markup=portal_selector_keyboard(show_admin=show_admin),
+            message_effect_id=EFFECT_HEART,
+        )
+        return
+
+    if session.portal == "ADMIN":
+        from .admin import open_admin_portal_prompt
+
+        await open_admin_portal_prompt(message, state, store, api, session, settings)
+        return
+
     await rich_answer(
         message,
         format_hub_message(
             phone=session.phone_number,
             is_verified=session.is_verified,
             is_authenticated=session.is_authenticated,
+            portal=session.portal,
         ),
         reply_markup=main_menu_inline_keyboard(
             is_verified=session.is_verified,
             is_authenticated=session.is_authenticated,
+            portal=session.portal,
         ),
         message_effect_id=EFFECT_HEART,
     )
@@ -93,6 +127,7 @@ async def cancel_phone_input(
     message: Message,
     state: FSMContext,
     store: SessionStore,
+    settings: Settings,
 ) -> None:
     await state.clear()
     clr = await message.answer("Cancelled.", reply_markup=ReplyKeyboardRemove())
@@ -103,16 +138,26 @@ async def cancel_phone_input(
     if message.from_user is None:
         return
     session = await store.get(message.from_user.id)
+    show_admin = settings.is_admin_user(message.from_user.id)
+    if not session.portal:
+        await rich_answer(
+            message,
+            format_portal_selector(show_admin=show_admin),
+            reply_markup=portal_selector_keyboard(show_admin=show_admin),
+        )
+        return
     await rich_answer(
         message,
         format_hub_message(
             phone=session.phone_number,
             is_verified=session.is_verified,
             is_authenticated=session.is_authenticated,
+            portal=session.portal,
         ),
         reply_markup=main_menu_inline_keyboard(
             is_verified=session.is_verified,
             is_authenticated=session.is_authenticated,
+            portal=session.portal,
         ),
     )
 
@@ -189,7 +234,6 @@ async def process_otp(
 
     await ws_manager.ensure_connected(session)
 
-    # If they came from a Fayda Gate ("Unblur / Start Chat"), take them straight to Step 2: Fayda ID!
     if after_otp_fayda and not session.is_verified:
         from .verification import prompt_fayda_id_entry
 
@@ -220,10 +264,12 @@ async def process_otp(
             phone=session.phone_number,
             is_verified=session.is_verified,
             is_authenticated=session.is_authenticated,
+            portal=session.portal,
         ),
         reply_markup=main_menu_inline_keyboard(
             is_verified=session.is_verified,
             is_authenticated=session.is_authenticated,
+            portal=session.portal,
         ),
         message_effect_id=EFFECT_CONFETTI,
     )
@@ -236,6 +282,7 @@ async def cb_logout(
     store: SessionStore,
     api: BackendApiClient,
     ws_manager: WebSocketManager,
+    settings: Settings,
 ) -> None:
     if callback.from_user is None:
         return
@@ -243,11 +290,12 @@ async def cb_logout(
     await ws_manager.disconnect(callback.from_user.id)
     await api.logout(session)
     await state.clear()
+    show_admin = settings.is_admin_user(callback.from_user.id)
     if callback.message:
         await rich_answer(
             callback.message,
-            f"{pe('👋')} <b>Logged Out</b>\n\nYou are back in Guest Explorer mode.",
-            reply_markup=main_menu_inline_keyboard(is_verified=False, is_authenticated=False),
+            f"{pe('👋')} <b>Logged Out</b>\n\nChoose a portal below:",
+            reply_markup=portal_selector_keyboard(show_admin=show_admin),
         )
     await callback.answer("Logged out")
 
@@ -259,6 +307,7 @@ async def cmd_logout(
     store: SessionStore,
     api: BackendApiClient,
     ws_manager: WebSocketManager,
+    settings: Settings,
 ) -> None:
     if message.from_user is None:
         return
@@ -266,8 +315,9 @@ async def cmd_logout(
     await ws_manager.disconnect(message.from_user.id)
     await api.logout(session)
     await state.clear()
+    show_admin = settings.is_admin_user(message.from_user.id)
     await rich_answer(
         message,
-        f"{pe('👋')} <b>Logged Out</b>\n\nYou are back in Guest Explorer mode.",
-        reply_markup=main_menu_inline_keyboard(is_verified=False, is_authenticated=False),
+        f"{pe('👋')} <b>Logged Out</b>\n\nChoose a portal below:",
+        reply_markup=portal_selector_keyboard(show_admin=show_admin),
     )

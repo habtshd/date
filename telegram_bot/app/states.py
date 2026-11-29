@@ -46,3 +46,7 @@ class PostStates(StatesGroup):
 class SafetyStates(StatesGroup):
     choosing_reason = State()
     waiting_for_description = State()
+
+
+class AdminStates(StatesGroup):
+    waiting_for_pin = State()

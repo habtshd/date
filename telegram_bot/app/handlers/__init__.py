@@ -2,6 +2,7 @@
 
 from aiogram import Dispatcher
 
+from .admin import router as admin_router
 from .auth import router as auth_router
 from .chat import router as chat_router
 from .common import router as common_router
@@ -19,6 +20,7 @@ from .verification import router as verification_router
 def register_routers(dp: Dispatcher) -> None:
     """Register all feature routers in priority order."""
     dp.include_router(common_router)
+    dp.include_router(admin_router)
     dp.include_router(auth_router)
     dp.include_router(onboarding_router)
     dp.include_router(verification_router)

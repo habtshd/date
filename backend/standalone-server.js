@@ -37,6 +37,8 @@ const state = {
   photos: new Map(),
   verification: new Map(),
   payments: new Map(),
+  reports: [],
+  blocks: new Map(),
 };
 
 // Seed 100 verified discovery profiles for immediate rich UX
@@ -351,7 +353,16 @@ app.get('/api/v1/verification/status', (req, res) => {
   });
 });
 
-// Discovery feed
+// Discovery feed (supports ?preferredGender=FEMALE|MALE portal filter)
+function filterProfilesByGender(list, preferredGender) {
+  if (!preferredGender) return list;
+  const g = String(preferredGender).toUpperCase();
+  if (g === 'MALE' || g === 'FEMALE') {
+    return list.filter((p) => String(p.gender || '').toUpperCase() === g);
+  }
+  return list;
+}
+
 app.get('/api/v1/discovery', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
@@ -364,12 +375,18 @@ app.get('/api/v1/discovery', (req, res) => {
       message: 'Verify your Fayda National ID to unlock full discovery.',
     });
   }
-  const profiles = Array.from(state.profiles.values());
+  const profiles = filterProfilesByGender(
+    Array.from(state.profiles.values()),
+    req.query?.preferredGender
+  );
   res.json({ profiles });
 });
 
 app.get('/api/v1/discovery/preview', (req, res) => {
-  const profiles = Array.from(state.profiles.values()).map((p) => ({
+  const profiles = filterProfilesByGender(
+    Array.from(state.profiles.values()),
+    req.query?.preferredGender
+  ).map((p) => ({
     ...p,
     photos: (p.photos || []).map((ph) => ({ ...ph, url: ph.url })),
   }));
@@ -763,6 +780,112 @@ app.post('/api/v1/posts/:id/like', (req, res) => {
   post.isLiked = !post.isLiked;
   post.likesCount += post.isLiked ? 1 : -1;
   res.json({ success: true, isLiked: post.isLiked, likesCount: post.likesCount });
+});
+
+// Safety: Blocks & Reports
+app.get('/api/v1/blocks', (req, res) => {
+  res.json({ blocks: Array.from(state.blocks.values()) });
+});
+
+app.post('/api/v1/blocks/:userId', (req, res) => {
+  const targetId = req.params.userId;
+  const prof = state.profiles.get(targetId);
+  state.blocks.set(targetId, {
+    blockedUserId: targetId,
+    firstName: prof?.firstName || targetId,
+    createdAt: new Date().toISOString(),
+  });
+  res.json({ success: true });
+});
+
+app.delete('/api/v1/blocks/:userId', (req, res) => {
+  state.blocks.delete(req.params.userId);
+  res.json({ success: true });
+});
+
+app.post('/api/v1/reports', (req, res) => {
+  const report = {
+    id: `rep-${Date.now()}`,
+    reportedUserId: req.body?.reportedUserId || 'unknown',
+    reason: req.body?.reason || 'OTHER',
+    description: req.body?.description || '',
+    conversationId: req.body?.conversationId || null,
+    status: 'PENDING',
+    createdAt: new Date().toISOString(),
+  };
+  state.reports.unshift(report);
+  res.status(201).json({ success: true, report });
+});
+
+// Admin Command Desk APIs
+app.post('/api/v1/admin/login', (req, res) => {
+  const pin = String(req.body?.pin || req.body?.password || '').trim();
+  const expectedPin = process.env.ADMIN_PIN || 'admin123';
+  if (pin !== expectedPin) {
+    return res.status(401).json({ success: false, error: 'INVALID_ADMIN_CREDENTIALS', message: 'Invalid Admin PIN/password.' });
+  }
+  res.json({
+    success: true,
+    accessToken: 'admin-token-standalone',
+    admin: { id: 'admin-1', role: 'ADMIN', email: req.body?.email || 'admin@sovereigndate.et' },
+  });
+});
+
+app.get('/api/v1/admin/metrics', (req, res) => {
+  const usersList = Array.from(state.users.values());
+  const convs = Array.from(state.conversations.values());
+  const paymentsList = Array.from(state.payments.values());
+  const totalRevenueEtb = paymentsList.reduce((acc, p) => acc + Number(p.amount || 0), 0);
+  res.json({
+    success: true,
+    metrics: {
+      totalUsers: usersList.length,
+      verifiedUsers: usersList.filter((u) => u.isVerified).length,
+      pendingVerification: usersList.filter((u) => !u.isVerified).length,
+      discoveryProfiles: state.profiles.size,
+      activeConversations: convs.filter((c) => c.isUnlocked).length,
+      lockedConversations: convs.filter((c) => !c.isUnlocked).length,
+      totalPayments: paymentsList.length,
+      totalRevenueEtb,
+      pendingReports: state.reports.filter((r) => r.status === 'PENDING').length,
+      totalPosts: posts.length,
+    },
+  });
+});
+
+app.get('/api/v1/admin/users', (req, res) => {
+  res.json({ success: true, users: Array.from(state.users.values()) });
+});
+
+app.get('/api/v1/admin/verification', (req, res) => {
+  const queue = Array.from(state.users.values()).filter((u) => !u.isVerified);
+  res.json({ success: true, queue });
+});
+
+app.post('/api/v1/admin/verification/:userId/approve', (req, res) => {
+  const u = state.users.get(req.params.userId);
+  if (!u) return res.status(404).json({ success: false, message: 'User not found' });
+  u.verificationStatus = 'VERIFIED';
+  u.isVerified = true;
+  u.faydaVerified = true;
+  u.faydaIdNumber = u.faydaIdNumber || 'FAN-ADMIN-APPROVED';
+  res.json({ success: true, user: u });
+});
+
+app.get('/api/v1/admin/reports', (req, res) => {
+  res.json({ success: true, reports: state.reports });
+});
+
+app.patch('/api/v1/admin/reports/:id', (req, res) => {
+  const rep = state.reports.find((r) => r.id === req.params.id);
+  if (!rep) return res.status(404).json({ success: false, message: 'Report not found' });
+  rep.status = String(req.body?.status || 'RESOLVED').toUpperCase();
+  rep.resolutionNotes = req.body?.resolutionNotes || '';
+  res.json({ success: true, report: rep });
+});
+
+app.get('/api/v1/admin/payments', (req, res) => {
+  res.json({ success: true, payments: Array.from(state.payments.values()) });
 });
 
 // Start Server

@@ -98,6 +98,14 @@ async def show_current_profile(
     )
 
 
+def _preferred_gender_for_portal(portal: str) -> str | None:
+    if portal == "MEN":
+        return "FEMALE"
+    if portal == "WOMEN":
+        return "MALE"
+    return None
+
+
 async def load_and_show_feed(
     target: Message,
     session: UserSession,
@@ -107,7 +115,16 @@ async def load_and_show_feed(
     edit_in_place: bool = False,
 ) -> None:
     is_preview = not (session.is_authenticated and session.is_verified)
-    profiles = await api.get_discovery(session, preview_only=is_preview)
+    pref_gender = _preferred_gender_for_portal(session.portal)
+    profiles = await api.get_discovery(
+        session, preview_only=is_preview, preferred_gender=pref_gender
+    )
+    if pref_gender:
+        profiles = [
+            p
+            for p in profiles
+            if not p.get("gender") or str(p.get("gender")).upper() == pref_gender
+        ]
     session.discovery_profiles = profiles
     session.discovery_index = 0
     session.discovery_photo_index = 0
@@ -153,7 +170,16 @@ async def cb_preview_feed(
         return
     session = await store.get(callback.from_user.id)
     try:
-        profiles = await api.get_discovery(session, preview_only=True)
+        pref_gender = _preferred_gender_for_portal(session.portal)
+        profiles = await api.get_discovery(
+            session, preview_only=True, preferred_gender=pref_gender
+        )
+        if pref_gender:
+            profiles = [
+                p
+                for p in profiles
+                if not p.get("gender") or str(p.get("gender")).upper() == pref_gender
+            ]
         session.discovery_profiles = profiles
         session.discovery_index = 0
         session.discovery_photo_index = 0
