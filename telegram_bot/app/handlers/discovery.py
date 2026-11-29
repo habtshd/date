@@ -1,4 +1,4 @@
-"""Discovery swipe mode, multi-photo carousel, Telegraph articles, and match celebrations."""
+"""Discovery swipe mode: open blurred preview for guests, full clear swipe & articles for verified members."""
 
 from __future__ import annotations
 
@@ -31,7 +31,12 @@ from ..keyboards import (
 )
 from ..storage import SessionStore, UserSession
 from ..telegraph import TelegraphService
-from .helpers import ensure_user_ready, handle_api_error, rich_answer, send_or_swipe_card
+from .helpers import (
+    handle_api_error,
+    require_fayda_verified,
+    rich_answer,
+    send_or_swipe_card,
+)
 
 router = Router(name="discovery")
 
@@ -81,6 +86,7 @@ async def show_current_profile(
         is_preview=is_preview,
         photo_index=photo_idx,
         photo_total=photo_total,
+        is_authenticated=session.is_authenticated,
     )
     await send_or_swipe_card(
         target,
@@ -100,7 +106,7 @@ async def load_and_show_feed(
     *,
     edit_in_place: bool = False,
 ) -> None:
-    is_preview = not session.is_verified
+    is_preview = not (session.is_authenticated and session.is_verified)
     profiles = await api.get_discovery(session, preview_only=is_preview)
     session.discovery_profiles = profiles
     session.discovery_index = 0
@@ -123,11 +129,15 @@ async def cmd_discover(
     api: BackendApiClient,
 ) -> None:
     await state.clear()
-    session = await ensure_user_ready(message, store, api)
-    if not session:
+    if message.from_user is None:
         return
+    session = await store.get(message.from_user.id)
+    if session.is_authenticated:
+        try:
+            await api.get_me(session)
+        except ApiError:
+            pass
     try:
-        await api.get_me(session)
         await load_and_show_feed(message, session, store, api, edit_in_place=False)
     except ApiError as exc:
         await handle_api_error(message, exc, store, state)
@@ -139,9 +149,9 @@ async def cb_preview_feed(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
-    session = await ensure_user_ready(callback, store, api)
-    if not session:
+    if callback.from_user is None:
         return
+    session = await store.get(callback.from_user.id)
     try:
         profiles = await api.get_discovery(session, preview_only=True)
         session.discovery_profiles = profiles
@@ -164,9 +174,9 @@ async def cb_refresh_feed(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
-    session = await ensure_user_ready(callback, store, api)
-    if not session:
+    if callback.from_user is None:
         return
+    session = await store.get(callback.from_user.id)
     try:
         if callback.message:
             await load_and_show_feed(
@@ -184,15 +194,15 @@ async def cb_next_profile(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
-    session = await ensure_user_ready(callback, store, api)
-    if not session:
+    if callback.from_user is None:
         return
+    session = await store.get(callback.from_user.id)
     if callback.message:
         await show_current_profile(
             callback.message,
             session,
             store,
-            is_preview=not session.is_verified,
+            is_preview=not (session.is_authenticated and session.is_verified),
             edit_in_place=False,
         )
     await callback.answer()
@@ -204,7 +214,9 @@ async def cb_swipe_photo(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
-    session = await ensure_user_ready(callback, store, api)
+    session = await require_fayda_verified(
+        callback, store, api, action_label="explore full profile photos"
+    )
     if not session:
         return
     profiles = session.discovery_profiles
@@ -227,7 +239,7 @@ async def cb_swipe_photo(
             callback.message,
             session,
             store,
-            is_preview=not session.is_verified,
+            is_preview=False,
             edit_in_place=True,
         )
     await callback.answer(f"Photo {new_idx + 1}/{len(urls)}")
@@ -240,8 +252,10 @@ async def cb_profile_article_pack(
     api: BackendApiClient,
     telegraph: TelegraphService,
 ) -> None:
-    """Send full swipeable Telegram photo album + Instant View Telegraph article."""
-    session = await ensure_user_ready(callback, store, api)
+    """Send full swipeable Telegram photo album + Instant View Telegraph article (Fayda verified)."""
+    session = await require_fayda_verified(
+        callback, store, api, action_label="explore full profile images"
+    )
     if not session or not callback.message:
         return
     target_user_id = callback.data.split(":", 2)[2]
@@ -266,7 +280,7 @@ async def cb_profile_article_pack(
                 InputMediaPhoto(
                     media=u,
                     caption=f"{name} • Photo {i + 1}/{len(urls)}" if i == 0 else None,
-                    has_spoiler=not session.is_verified,
+                    has_spoiler=False,
                 )
                 for i, u in enumerate(urls[:10])
             ]
@@ -305,7 +319,9 @@ async def cb_like_profile(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
-    session = await ensure_user_ready(callback, store, api)
+    session = await require_fayda_verified(
+        callback, store, api, action_label="like profiles and start chatting"
+    )
     if not session:
         return
 
@@ -345,7 +361,7 @@ async def cb_like_profile(
             callback.message,
             session,
             store,
-            is_preview=not session.is_verified,
+            is_preview=False,
             edit_in_place=True,
         )
     await callback.answer("Liked ❤️")
@@ -357,12 +373,12 @@ async def cb_pass_profile(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
-    session = await ensure_user_ready(callback, store, api)
-    if not session:
+    if callback.from_user is None:
         return
+    session = await store.get(callback.from_user.id)
 
     target_user_id = callback.data.split(":", 2)[2]
-    if session.is_verified:
+    if session.is_authenticated and session.is_verified:
         try:
             await api.pass_user(session, target_user_id)
         except ApiError:
@@ -377,7 +393,7 @@ async def cb_pass_profile(
             callback.message,
             session,
             store,
-            is_preview=not session.is_verified,
+            is_preview=not (session.is_authenticated and session.is_verified),
             edit_in_place=True,
         )
-    await callback.answer("Passed")
+    await callback.answer("Next")

@@ -1,4 +1,4 @@
-"""Community Posts / Date Ideas feed with in-place swipe mode and post creation."""
+"""Community Posts / Date Ideas feed: open browsing for guests, Fayda-gated likes & posting."""
 
 from __future__ import annotations
 
@@ -20,7 +20,13 @@ from ..keyboards import (
 )
 from ..states import PostStates
 from ..storage import SessionStore, UserSession
-from .helpers import ensure_user_ready, handle_api_error, rich_answer, send_or_swipe_card
+from .helpers import (
+    ensure_user_ready,
+    handle_api_error,
+    require_fayda_verified,
+    rich_answer,
+    send_or_swipe_card,
+)
 
 router = Router(name="posts")
 
@@ -76,9 +82,9 @@ async def cmd_posts(
     api: BackendApiClient,
 ) -> None:
     await state.clear()
-    session = await ensure_user_ready(message, store, api)
-    if not session:
+    if message.from_user is None:
         return
+    session = await store.get(message.from_user.id)
     try:
         session.posts_cache = await api.get_posts(session)
         session.posts_index = 0
@@ -94,11 +100,10 @@ async def cmd_posts(
 async def cb_post_nav(
     callback: CallbackQuery,
     store: SessionStore,
-    api: BackendApiClient,
 ) -> None:
-    session = await ensure_user_ready(callback, store, api)
-    if not session:
+    if callback.from_user is None:
         return
+    session = await store.get(callback.from_user.id)
     session.posts_index = int(callback.data.split(":", 2)[2])
     await store.save(session)
     if callback.message:
@@ -110,11 +115,10 @@ async def cb_post_nav(
 async def cb_post_category(
     callback: CallbackQuery,
     store: SessionStore,
-    api: BackendApiClient,
 ) -> None:
-    session = await ensure_user_ready(callback, store, api)
-    if not session:
+    if callback.from_user is None:
         return
+    session = await store.get(callback.from_user.id)
     session.posts_category = callback.data.split(":", 2)[2]
     session.posts_index = 0
     await store.save(session)
@@ -129,7 +133,9 @@ async def cb_like_post(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
-    session = await ensure_user_ready(callback, store, api)
+    session = await require_fayda_verified(
+        callback, store, api, action_label="like community posts"
+    )
     if not session:
         return
     _, _, post_id, idx_str = callback.data.split(":", 3)
@@ -161,7 +167,9 @@ async def cb_create_post_start(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
-    session = await ensure_user_ready(callback, store, api)
+    session = await require_fayda_verified(
+        callback, store, api, action_label="publish a community post"
+    )
     if not session:
         return
     await state.set_state(PostStates.choosing_category)
@@ -277,7 +285,7 @@ async def _publish_post(
     await rich_answer(
         message,
         f"{pe('🔥')} <b>Post published!</b>",
-        reply_markup=main_menu_inline_keyboard(session.is_verified),
+        reply_markup=main_menu_inline_keyboard(session.is_verified, session.is_authenticated),
         message_effect_id=EFFECT_FIRE,
     )
     await show_post(message, session, edit_in_place=False)

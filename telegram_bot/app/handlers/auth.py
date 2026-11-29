@@ -1,4 +1,4 @@
-"""Authentication handlers: /start, Phone OTP login, and Logout (inline-first)."""
+"""Authentication handlers: open /start hub, Phone OTP login, and Logout."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from ..config import Settings
 from ..constants import EFFECT_CONFETTI, EFFECT_HEART
 from ..formatters import format_hub_message, normalize_ethiopian_phone, pe
 from ..keyboards import (
-    auth_welcome_keyboard,
     main_menu_inline_keyboard,
     otp_helper_keyboard,
     share_phone_keyboard,
@@ -25,17 +24,6 @@ from ..ws_listener import WebSocketManager
 from .helpers import handle_api_error, rich_answer
 
 router = Router(name="auth")
-
-
-def _welcome_text() -> str:
-    return (
-        f"{pe('🇪🇹')} <b>Sovereign Date — Ethiopia</b>\n\n"
-        "<i>Meaningful Dating, Built on Trust.</i>\n\n"
-        f"• {pe('🪪')} <b>Fayda ID Verified:—</b> Zero catfish, verified humans only\n"
-        f"• {pe('💎')} <b>Private &amp; Protected:—</b> Your data stays secure\n"
-        f"• {pe('💖')} <b>Intentional Matching:—</b> Serious Ethiopian connections\n\n"
-        f"{pe('✨')} <i>Tap below to begin:-</i>"
-    )
 
 
 @router.message(CommandStart())
@@ -56,33 +44,43 @@ async def cmd_start(
         pass
 
     session = await store.get(message.from_user.id)
-    if not session.is_authenticated:
-        await rich_answer(message, _welcome_text(), reply_markup=auth_welcome_keyboard())
-        return
-
-    try:
-        await api.get_me(session)
-    except ApiError as exc:
-        if exc.is_unauthorized:
-            await store.delete(message.from_user.id)
-            await rich_answer(message, _welcome_text(), reply_markup=auth_welcome_keyboard())
-            return
+    if session.is_authenticated:
+        try:
+            await api.get_me(session)
+        except ApiError as exc:
+            if exc.is_unauthorized:
+                await store.delete(message.from_user.id)
+                session = await store.get(message.from_user.id)
 
     await rich_answer(
         message,
-        format_hub_message(session.phone_number, session.is_verified),
-        reply_markup=main_menu_inline_keyboard(is_verified=session.is_verified),
+        format_hub_message(
+            phone=session.phone_number,
+            is_verified=session.is_verified,
+            is_authenticated=session.is_authenticated,
+        ),
+        reply_markup=main_menu_inline_keyboard(
+            is_verified=session.is_verified,
+            is_authenticated=session.is_authenticated,
+        ),
         message_effect_id=EFFECT_HEART,
     )
 
 
-@router.callback_query(F.data == "auth:start")
+@router.callback_query(F.data.in_({"auth:start", "verify:gate_start"}))
 async def cb_start_auth(callback: CallbackQuery, state: FSMContext) -> None:
+    is_fayda_gate = callback.data == "verify:gate_start"
+    await state.update_data(after_otp_verify_fayda=is_fayda_gate)
     await state.set_state(AuthStates.waiting_for_phone)
     if callback.message:
+        title = (
+            f"{pe('🪪')} <b>Step 1 of 2: Link Your Phone for Fayda Verification</b>"
+            if is_fayda_gate
+            else f"{pe('📱')} <b>Enter Your Ethiopian Phone Number</b>"
+        )
         await rich_answer(
             callback.message,
-            f"{pe('📱')} <b>Enter Your Ethiopian Phone Number</b>\n\n"
+            f"{title}\n\n"
             "Tap <b>Share My Phone Number</b> below or type it directly "
             "(e.g. <code>+251911223344</code> or <code>0911223344</code>).",
             reply_markup=share_phone_keyboard(),
@@ -102,15 +100,21 @@ async def cancel_phone_input(
         await clr.delete()
     except Exception:
         pass
-    session = await store.get(message.from_user.id) if message.from_user else None
-    if session and session.is_authenticated:
-        await rich_answer(
-            message,
-            format_hub_message(session.phone_number, session.is_verified),
-            reply_markup=main_menu_inline_keyboard(session.is_verified),
-        )
-    else:
-        await rich_answer(message, _welcome_text(), reply_markup=auth_welcome_keyboard())
+    if message.from_user is None:
+        return
+    session = await store.get(message.from_user.id)
+    await rich_answer(
+        message,
+        format_hub_message(
+            phone=session.phone_number,
+            is_verified=session.is_verified,
+            is_authenticated=session.is_authenticated,
+        ),
+        reply_markup=main_menu_inline_keyboard(
+            is_verified=session.is_verified,
+            is_authenticated=session.is_authenticated,
+        ),
+    )
 
 
 @router.message(AuthStates.waiting_for_phone, F.contact)
@@ -174,6 +178,7 @@ async def process_otp(
 
     data = await state.get_data()
     phone = str(data.get("phone_number") or "")
+    after_otp_fayda = bool(data.get("after_otp_verify_fayda"))
     session = await store.get(message.from_user.id)
 
     try:
@@ -183,6 +188,13 @@ async def process_otp(
         return
 
     await ws_manager.ensure_connected(session)
+
+    # If they came from a Fayda Gate ("Unblur / Start Chat"), take them straight to Step 2: Fayda ID!
+    if after_otp_fayda and not session.is_verified:
+        from .verification import prompt_fayda_id_entry
+
+        await prompt_fayda_id_entry(message, state)
+        return
 
     profile = None
     try:
@@ -204,8 +216,15 @@ async def process_otp(
     await state.clear()
     await rich_answer(
         message,
-        format_hub_message(session.phone_number, session.is_verified),
-        reply_markup=main_menu_inline_keyboard(is_verified=session.is_verified),
+        format_hub_message(
+            phone=session.phone_number,
+            is_verified=session.is_verified,
+            is_authenticated=session.is_authenticated,
+        ),
+        reply_markup=main_menu_inline_keyboard(
+            is_verified=session.is_verified,
+            is_authenticated=session.is_authenticated,
+        ),
         message_effect_id=EFFECT_CONFETTI,
     )
 
@@ -227,8 +246,8 @@ async def cb_logout(
     if callback.message:
         await rich_answer(
             callback.message,
-            f"{pe('👋')} <b>Logged Out</b>\n\nTap below anytime to sign back in.",
-            reply_markup=auth_welcome_keyboard(),
+            f"{pe('👋')} <b>Logged Out</b>\n\nYou are back in Guest Explorer mode.",
+            reply_markup=main_menu_inline_keyboard(is_verified=False, is_authenticated=False),
         )
     await callback.answer("Logged out")
 
@@ -249,6 +268,6 @@ async def cmd_logout(
     await state.clear()
     await rich_answer(
         message,
-        f"{pe('👋')} <b>Logged Out</b>\n\nTap below anytime to sign back in.",
-        reply_markup=auth_welcome_keyboard(),
+        f"{pe('👋')} <b>Logged Out</b>\n\nYou are back in Guest Explorer mode.",
+        reply_markup=main_menu_inline_keyboard(is_verified=False, is_authenticated=False),
     )

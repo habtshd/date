@@ -19,7 +19,7 @@ from ..keyboards import (
 )
 from ..states import ChatStates
 from ..storage import SessionStore, UserSession
-from .helpers import ensure_user_ready, handle_api_error, rich_answer
+from .helpers import handle_api_error, require_fayda_verified, rich_answer
 
 router = Router(name="chat")
 
@@ -97,7 +97,9 @@ async def cmd_chats(
     api: BackendApiClient,
 ) -> None:
     await state.clear()
-    session = await ensure_user_ready(message, store, api)
+    session = await require_fayda_verified(
+        message, store, api, action_label="start chatting with matches"
+    )
     if not session:
         return
     try:
@@ -114,7 +116,9 @@ async def cb_chat_list(
     api: BackendApiClient,
 ) -> None:
     await state.clear()
-    session = await ensure_user_ready(callback, store, api)
+    session = await require_fayda_verified(
+        callback, store, api, action_label="start chatting with matches"
+    )
     if not session:
         return
     try:
@@ -133,7 +137,9 @@ async def cb_open_chat(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
-    session = await ensure_user_ready(callback, store, api)
+    session = await require_fayda_verified(
+        callback, store, api, action_label="open and unlock chats"
+    )
     if not session:
         return
     conversation_id = callback.data.split(":", 2)[2]
@@ -182,7 +188,9 @@ async def handle_outgoing_chat_message(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
-    session = await ensure_user_ready(message, store, api)
+    session = await require_fayda_verified(
+        message, store, api, action_label="send chat messages"
+    )
     if not session:
         return
     text = (message.text or "").strip()

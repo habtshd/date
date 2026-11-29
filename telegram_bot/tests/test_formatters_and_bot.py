@@ -68,8 +68,12 @@ def test_rich_formatters_and_multi_photo_extraction() -> None:
     assert "📸 2/2" in card
     assert "Swipe 1 of 5" in card
 
-    hub = format_hub_message("+251911223344", True)
-    assert "Member Desk" in hub
+    guest_hub = format_hub_message("", is_verified=False, is_authenticated=False)
+    assert "Guest Explorer" in guest_hub
+    assert "Fayda" in guest_hub
+
+    hub = format_hub_message("+251911223344", is_verified=True, is_authenticated=True)
+    assert "Fayda Verified" in hub
     assert "Choose an action below" in hub
 
     matches_text = format_match_list(
@@ -102,7 +106,11 @@ def test_rich_formatters_and_multi_photo_extraction() -> None:
 
 
 def test_inline_keyboards_swipe_and_copy_text() -> None:
-    menu = main_menu_inline_keyboard(is_verified=True)
+    guest_menu = main_menu_inline_keyboard(is_verified=False, is_authenticated=False)
+    assert guest_menu.inline_keyboard[0][0].callback_data == "nav:discover"
+    assert guest_menu.inline_keyboard[2][0].callback_data == "verify:gate_start"
+
+    menu = main_menu_inline_keyboard(is_verified=True, is_authenticated=True)
     first_btn = menu.inline_keyboard[0][0]
     assert first_btn.callback_data == "nav:discover"
     assert first_btn.style == "primary"

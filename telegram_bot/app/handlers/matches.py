@@ -11,7 +11,7 @@ from ..api_client import ApiError, BackendApiClient
 from ..formatters import format_match_list
 from ..keyboards import matches_list_keyboard
 from ..storage import SessionStore
-from .helpers import ensure_user_ready, handle_api_error, rich_answer
+from .helpers import handle_api_error, require_fayda_verified, rich_answer
 
 router = Router(name="matches")
 
@@ -24,7 +24,9 @@ async def cmd_matches(
     api: BackendApiClient,
 ) -> None:
     await state.clear()
-    session = await ensure_user_ready(message, store, api)
+    session = await require_fayda_verified(
+        message, store, api, action_label="view your matches"
+    )
     if not session:
         return
     try:
@@ -41,7 +43,9 @@ async def cb_refresh_matches(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
-    session = await ensure_user_ready(callback, store, api)
+    session = await require_fayda_verified(
+        callback, store, api, action_label="view your matches"
+    )
     if not session:
         return
     try:
@@ -64,7 +68,9 @@ async def cb_unmatch(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
-    session = await ensure_user_ready(callback, store, api)
+    session = await require_fayda_verified(
+        callback, store, api, action_label="view your matches"
+    )
     if not session:
         return
     match_id = callback.data.split(":", 2)[2]
