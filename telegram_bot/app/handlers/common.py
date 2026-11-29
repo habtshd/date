@@ -35,6 +35,7 @@ async def send_portal_selector(
     target: Message,
     *,
     user_id: int | None = None,
+    username: str | None = None,
     settings: Settings | None = None,
     remove_reply_kb: bool = False,
     with_effect: bool = False,
@@ -46,7 +47,8 @@ async def send_portal_selector(
         except Exception:
             pass
     uid = user_id if user_id is not None else (target.from_user.id if target.from_user else None)
-    show_admin = settings.is_admin_user(uid) if settings else False
+    uname = username if username is not None else (target.from_user.username if target.from_user else None)
+    show_admin = settings.is_admin_user(uid, uname) if settings else False
     await rich_answer(
         target,
         format_portal_selector(show_admin=show_admin),
@@ -60,6 +62,7 @@ async def send_main_hub(
     store: SessionStore,
     user_id: int,
     *,
+    username: str | None = None,
     settings: Settings | None = None,
     remove_reply_kb: bool = False,
     with_effect: bool = False,
@@ -69,6 +72,7 @@ async def send_main_hub(
         await send_portal_selector(
             target,
             user_id=user_id,
+            username=username,
             settings=settings,
             remove_reply_kb=remove_reply_kb,
             with_effect=with_effect,
@@ -103,11 +107,13 @@ async def cmd_myid(message: Message, settings: Settings) -> None:
     if message.from_user is None:
         return
     uid = message.from_user.id
-    role = "Admin ✅" if settings.is_admin_user(uid) else "Member"
+    uname = message.from_user.username
+    role = "Admin ✅" if settings.is_admin_user(uid, uname) else "Member"
     await rich_answer(
         message,
         f"{pe('🪪')} <b>Your Telegram ID</b>\n\n"
         f"• <b>ID:—</b> <code>{uid}</code>\n"
+        f"• <b>Username:—</b> @{uname or 'none'}\n"
         f"• <b>Portal Role:—</b> {role}",
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[[ibtn("Copy My ID", copy_text=str(uid), emoji="🪪", style="primary")]]
@@ -121,6 +127,7 @@ async def cmd_portal(message: Message, state: FSMContext, settings: Settings) ->
     await send_portal_selector(
         message,
         user_id=message.from_user.id if message.from_user else None,
+        username=message.from_user.username if message.from_user else None,
         settings=settings,
         remove_reply_kb=True,
     )
@@ -133,6 +140,7 @@ async def cb_portals(callback: CallbackQuery, state: FSMContext, settings: Setti
         await send_portal_selector(
             callback.message,
             user_id=callback.from_user.id if callback.from_user else None,
+            username=callback.from_user.username if callback.from_user else None,
             settings=settings,
         )
     await callback.answer()
@@ -152,12 +160,20 @@ async def cb_select_portal(
     session = await store.get(callback.from_user.id)
 
     if portal == "ADMIN":
-        if not settings.is_admin_user(callback.from_user.id):
+        if not settings.is_admin_user(callback.from_user.id, callback.from_user.username):
             await callback.answer("Admin access is restricted.", show_alert=True)
             return
         from .admin import open_admin_portal_prompt
 
-        await open_admin_portal_prompt(callback.message, state, store, api, session, settings)
+        await open_admin_portal_prompt(
+            callback.message,
+            state,
+            store,
+            api,
+            session,
+            settings,
+            username=callback.from_user.username,
+        )
         await callback.answer("Admin Portal")
         return
 
@@ -226,19 +242,31 @@ async def cmd_menu(
         return
     session = await store.get(message.from_user.id)
     if session.portal == "ADMIN":
-        if not settings.is_admin_user(message.from_user.id):
+        if not settings.is_admin_user(message.from_user.id, message.from_user.username):
             session.portal = ""
             await store.save(session)
             await send_portal_selector(
-                message, user_id=message.from_user.id, settings=settings, remove_reply_kb=True
+                message,
+                user_id=message.from_user.id,
+                username=message.from_user.username,
+                settings=settings,
+                remove_reply_kb=True,
             )
             return
         from .admin import open_admin_portal_prompt
 
-        await open_admin_portal_prompt(message, state, store, api, session, settings)
+        await open_admin_portal_prompt(
+            message, state, store, api, session, settings, username=message.from_user.username
+        )
         return
     await send_main_hub(
-        message, store, message.from_user.id, settings=settings, remove_reply_kb=True, with_effect=True
+        message,
+        store,
+        message.from_user.id,
+        username=message.from_user.username,
+        settings=settings,
+        remove_reply_kb=True,
+        with_effect=True,
     )
 
 
@@ -253,16 +281,30 @@ async def cb_menu(
     await state.clear()
     if callback.from_user and callback.message:
         session = await store.get(callback.from_user.id)
-        if session.portal == "ADMIN" and settings.is_admin_user(callback.from_user.id):
+        if session.portal == "ADMIN" and settings.is_admin_user(
+            callback.from_user.id, callback.from_user.username
+        ):
             from .admin import open_admin_portal_prompt
 
-            await open_admin_portal_prompt(callback.message, state, store, api, session, settings)
+            await open_admin_portal_prompt(
+                callback.message,
+                state,
+                store,
+                api,
+                session,
+                settings,
+                username=callback.from_user.username,
+            )
         else:
             if session.portal == "ADMIN":
                 session.portal = ""
                 await store.save(session)
             await send_main_hub(
-                callback.message, store, callback.from_user.id, settings=settings
+                callback.message,
+                store,
+                callback.from_user.id,
+                username=callback.from_user.username,
+                settings=settings,
             )
     await callback.answer()
 

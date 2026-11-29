@@ -129,9 +129,15 @@ def test_inline_keyboards_swipe_and_copy_text() -> None:
     assert portals_kb.inline_keyboard[2][0].callback_data == "portal:select:ADMIN"
     assert "Admin Portal" in format_portal_selector(show_admin=True)
 
-    admin_settings = Settings(bot_token="123:TEST", admin_telegram_ids="1122213593, 999")
+    admin_settings = Settings(
+        bot_token="123:TEST",
+        admin_telegram_ids="1122213593, 999",
+        admin_usernames="habtemariamD, @surafeldelelew",
+    )
     assert admin_settings.is_admin_user(1122213593) is True
-    assert admin_settings.is_admin_user(8509901536) is False
+    assert admin_settings.is_admin_user(12345, "habtemariamD") is True
+    assert admin_settings.is_admin_user(12345, "SURAFELDELELEW") is True
+    assert admin_settings.is_admin_user(8509901536, "someone_else") is False
     assert "Platform Overview" in format_admin_metrics({"totalUsers": 3, "verifiedUsers": 2})
 
     admin_kb = admin_dashboard_keyboard()

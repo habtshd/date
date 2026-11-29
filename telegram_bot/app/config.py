@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     default_country_code: str = "+251"
     admin_pin: str = "admin123"
     admin_telegram_ids: str = ""
+    admin_usernames: str = ""
     log_level: str = "INFO"
 
     @property
@@ -24,8 +25,25 @@ class Settings(BaseSettings):
                 ids.add(int(raw))
         return ids
 
-    def is_admin_user(self, telegram_user_id: int | None) -> bool:
-        return telegram_user_id is not None and telegram_user_id in self.admin_id_set
+    @property
+    def admin_username_set(self) -> set[str]:
+        names: set[str] = set()
+        for part in self.admin_usernames.split(","):
+            raw = part.strip().lstrip("@").lower()
+            if raw:
+                names.add(raw)
+        return names
+
+    def is_admin_user(
+        self,
+        telegram_user_id: int | None = None,
+        username: str | None = None,
+    ) -> bool:
+        if telegram_user_id is not None and telegram_user_id in self.admin_id_set:
+            return True
+        if username and username.strip().lstrip("@").lower() in self.admin_username_set:
+            return True
+        return False
 
     model_config = SettingsConfigDict(
         env_file=str(Path(__file__).resolve().parent.parent / ".env"),

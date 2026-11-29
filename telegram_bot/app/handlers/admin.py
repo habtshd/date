@@ -28,12 +28,14 @@ async def open_admin_portal_prompt(
     api: BackendApiClient,
     session: UserSession,
     settings: Settings,
+    *,
+    username: str | None = None,
 ) -> None:
-    if not settings.is_admin_user(session.telegram_id):
+    if not settings.is_admin_user(session.telegram_id, username):
         await rich_answer(
             target,
             f"{pe('🔒')} <b>Admin Access Restricted</b>\n\n"
-            "<blockquote>Your Telegram ID is not authorized for the Admin Command Portal.</blockquote>",
+            "<blockquote>Your account is not authorized for the Admin Command Portal.</blockquote>",
             reply_markup=portal_selector_keyboard(show_admin=False),
         )
         return
@@ -82,7 +84,9 @@ async def cmd_admin(
     if message.from_user is None:
         return
     session = await store.get(message.from_user.id)
-    await open_admin_portal_prompt(message, state, store, api, session, settings)
+    await open_admin_portal_prompt(
+        message, state, store, api, session, settings, username=message.from_user.username
+    )
 
 
 @router.message(AdminStates.waiting_for_pin, F.text)
@@ -95,9 +99,9 @@ async def process_admin_pin(
 ) -> None:
     if message.from_user is None:
         return
-    if not settings.is_admin_user(message.from_user.id):
+    if not settings.is_admin_user(message.from_user.id, message.from_user.username):
         await state.clear()
-        await message.answer("🔒 Admin access is restricted to authorized Telegram IDs.")
+        await message.answer("🔒 Admin access is restricted to authorized Telegram accounts.")
         return
     pin = (message.text or "").strip()
     session = await store.get(message.from_user.id)
@@ -416,7 +420,7 @@ async def cb_admin_logout(
     session.portal = ""
     await store.save(session)
     await state.clear()
-    show_admin = settings.is_admin_user(callback.from_user.id)
+    show_admin = settings.is_admin_user(callback.from_user.id, callback.from_user.username)
     await rich_answer(
         callback.message,
         format_portal_selector(show_admin=show_admin),

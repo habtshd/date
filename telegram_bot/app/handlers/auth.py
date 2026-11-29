@@ -59,16 +59,16 @@ async def cmd_start(
                 await store.delete(message.from_user.id)
                 session = await store.get(message.from_user.id)
 
-    show_admin = settings.is_admin_user(message.from_user.id)
+    show_admin = settings.is_admin_user(message.from_user.id, message.from_user.username)
 
-    # Clear unauthorized admin portal state if user is not an admin ID
+    # Clear unauthorized admin portal state if user is not an admin ID/username
     if session.portal == "ADMIN" and not show_admin:
         session.portal = ""
         session.is_admin = False
         session.admin_token = ""
         await store.save(session)
 
-    # Present portal selector when no portal selected yet (Admin button shown ONLY to admin IDs)
+    # Present portal selector when no portal selected yet (Admin button shown ONLY to admins)
     if not session.portal:
         await rich_answer(
             message,
@@ -81,7 +81,15 @@ async def cmd_start(
     if session.portal == "ADMIN":
         from .admin import open_admin_portal_prompt
 
-        await open_admin_portal_prompt(message, state, store, api, session, settings)
+        await open_admin_portal_prompt(
+            message,
+            state,
+            store,
+            api,
+            session,
+            settings,
+            username=message.from_user.username,
+        )
         return
 
     await rich_answer(
@@ -138,7 +146,7 @@ async def cancel_phone_input(
     if message.from_user is None:
         return
     session = await store.get(message.from_user.id)
-    show_admin = settings.is_admin_user(message.from_user.id)
+    show_admin = settings.is_admin_user(message.from_user.id, message.from_user.username)
     if not session.portal:
         await rich_answer(
             message,
@@ -290,7 +298,7 @@ async def cb_logout(
     await ws_manager.disconnect(callback.from_user.id)
     await api.logout(session)
     await state.clear()
-    show_admin = settings.is_admin_user(callback.from_user.id)
+    show_admin = settings.is_admin_user(callback.from_user.id, callback.from_user.username)
     if callback.message:
         await rich_answer(
             callback.message,
@@ -315,7 +323,7 @@ async def cmd_logout(
     await ws_manager.disconnect(message.from_user.id)
     await api.logout(session)
     await state.clear()
-    show_admin = settings.is_admin_user(message.from_user.id)
+    show_admin = settings.is_admin_user(message.from_user.id, message.from_user.username)
     await rich_answer(
         message,
         f"{pe('👋')} <b>Logged Out</b>\n\nChoose a portal below:",
