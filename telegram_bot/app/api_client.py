@@ -299,10 +299,13 @@ class BackendApiClient:
         session: UserSession,
         provider: str = "FAYDA",
         fayda_id_number: Optional[str] = None,
+        extracted_data: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {"provider": provider}
         if fayda_id_number:
             body["faydaIdNumber"] = fayda_id_number
+        if extracted_data:
+            body["extractedData"] = extracted_data
         data = await self._request(
             "POST",
             "/verification/start",

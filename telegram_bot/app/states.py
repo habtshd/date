@@ -9,7 +9,7 @@ class AuthStates(StatesGroup):
 
 
 class VerificationStates(StatesGroup):
-    waiting_for_fayda_id = State()
+    waiting_for_fayda_qr = State()
 
 
 class OnboardingStates(StatesGroup):

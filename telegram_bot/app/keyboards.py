@@ -220,12 +220,10 @@ def share_phone_keyboard() -> ReplyKeyboardMarkup:
     )
 
 
-def otp_helper_keyboard(demo_code: str | None = None) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    if demo_code:
-        rows.append([ibtn(f"Copy Test Code ({demo_code})", copy_text=demo_code, emoji="💡", style="primary")])
-    rows.append([ibtn("Cancel", "nav:cancel", emoji="❌", style="danger")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+def otp_helper_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[ibtn("Cancel", "nav:cancel", emoji="❌", style="danger")]]
+    )
 
 
 def gender_keyboard(prefix: str = "ob_gender", include_any: bool = False) -> InlineKeyboardMarkup:

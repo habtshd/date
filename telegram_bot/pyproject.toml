@@ -7,14 +7,17 @@ dependencies = [
     "aiogram>=3.15,<4",
     "aiosqlite>=0.20",
     "httpx>=0.28",
+    "pillow>=11.0",
     "pydantic-settings>=2.7",
     "websockets>=14.0",
+    "zxing-cpp>=2.2",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
+    "qrcode>=8.0",
 ]
 
 [tool.pytest.ini_options]

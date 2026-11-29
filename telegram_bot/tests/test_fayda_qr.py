@@ -1,0 +1,91 @@
+"""Tests for real Fayda back-card QR image scanning and payload decoding."""
+
+import io
+import json
+import zlib
+
+import pytest
+import qrcode
+from PIL import Image
+
+from app.fayda_qr import FaydaQrError, decode_fayda_payload, decode_fayda_qr_from_image
+
+
+def _make_qr_png(payload: str | bytes, *, rotate: int = 0) -> bytes:
+    img = qrcode.make(payload).convert("RGB")
+    if rotate:
+        img = img.rotate(rotate, expand=True)
+    # Place QR inside the bottom-right corner of a larger card image (like back of Fayda ID)
+    card = Image.new("RGB", (1000, 630), color=(240, 240, 240))
+    qr_resized = img.resize((320, 320))
+    card.paste(qr_resized, (640, 270))
+    buf = io.BytesIO()
+    card.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_decode_real_fayda_json_qr_image() -> None:
+    payload = json.dumps(
+        {
+            "fan": "8492-1920-4412",
+            "fullName": "Abebe Kebede",
+            "dateOfBirth": "1996-05-14",
+            "gender": "M",
+            "region": "Addis Ababa",
+        }
+    )
+    png_bytes = _make_qr_png(payload)
+    data = decode_fayda_qr_from_image(png_bytes)
+
+    assert data.fayda_id == "8492-1920-4412"
+    assert data.full_name == "Abebe Kebede"
+    assert data.first_name == "Abebe"
+    assert data.date_of_birth == "1996-05-14"
+    assert data.gender == "MALE"
+    assert data.city == "Addis Ababa"
+    assert data.raw_format == "JSON"
+
+
+def test_decode_mosip_bigint_zlib_qr_image() -> None:
+    inner = json.dumps(
+        {
+            "fcn": "9911-2233-4455-6677",
+            "name": "Bethlehem Tadesse",
+            "dob": "1999-08-22",
+            "sex": "Female",
+            "subcity": "Bole",
+        }
+    ).encode("utf-8")
+    compressed = zlib.compress(inner)
+    bigint_str = str(int.from_bytes(compressed, "big"))
+    png_bytes = _make_qr_png(bigint_str, rotate=90)
+
+    data = decode_fayda_qr_from_image(png_bytes)
+    assert data.fayda_id == "9911-2233-4455-6677"
+    assert data.first_name == "Bethlehem"
+    assert data.gender == "FEMALE"
+    assert data.date_of_birth == "1999-08-22"
+    assert data.city == "Bole"
+    assert data.raw_format == "MOSIP_BIGINT_JSON"
+
+
+def test_decode_key_value_fayda_qr() -> None:
+    raw = "FAN: 4455-6677-8899\nFull Name: Dawit Lemma\nDOB: 14/05/1995\nSex: M\nCity: Hawassa"
+    data = decode_fayda_payload(raw)
+    assert data.fayda_id == "4455-6677-8899"
+    assert data.first_name == "Dawit"
+    assert data.date_of_birth == "1995-05-14"
+    assert data.gender == "MALE"
+    assert data.city == "Hawassa"
+
+
+def test_rejects_underage_and_blank_images() -> None:
+    underage = json.dumps({"fan": "1111-2222-3333", "name": "Young", "dob": "2015-01-01", "gender": "M"})
+    with pytest.raises(FaydaQrError, match="18"):
+        decode_fayda_payload(underage)
+
+    blank = Image.new("RGB", (400, 300), color=(255, 255, 255))
+    buf = io.BytesIO()
+    blank.save(buf, format="PNG")
+    with pytest.raises(FaydaQrError, match="No readable QR code"):
+        decode_fayda_qr_from_image(buf.getvalue())

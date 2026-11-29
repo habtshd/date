@@ -191,14 +191,11 @@ async def process_phone(
     await state.update_data(phone_number=phone)
     await state.set_state(AuthStates.waiting_for_otp)
 
-    demo_code = str(resp.get("demoCode")) if resp.get("demoCode") else None
-    demo_hint = f"\n\n{pe('💡')} <i>Dev test code:</i> <code>{escape(demo_code)}</code>" if demo_code else ""
-
     await rich_answer(
         message,
         f"📩 <b>Verification Code Sent</b>\n\n"
-        f"Enter the 6-digit OTP code sent to <code>{escape(phone)}</code>.{demo_hint}",
-        reply_markup=otp_helper_keyboard(demo_code),
+        f"Enter the 6-digit OTP code sent to <code>{escape(phone)}</code>.",
+        reply_markup=otp_helper_keyboard(),
     )
 
 

@@ -115,27 +115,37 @@ app.get('/health', (req, res) => {
 // Auth: Send OTP
 app.post('/api/v1/auth/send-otp', (req, res) => {
   const { phoneNumber } = req.body || {};
-  console.log(`[AUTH] SMS OTP requested for: ${phoneNumber}`);
-  state.otps.set(phoneNumber, '123456');
+  const otpCode = process.env.OTP_DEFAULT_CODE || String(Math.floor(100000 + Math.random() * 900000));
+  console.log(`[AUTH] SMS OTP for ${phoneNumber}: ${otpCode}`);
+  state.otps.set(phoneNumber, otpCode);
   res.json({
     success: true,
-    message: 'Verification code sent successfully. Use code 123456 for testing.',
-    demoCode: '123456',
+    message: 'Verification code sent successfully.',
   });
 });
 
 // Auth: Register (alias)
 app.post('/api/v1/auth/register', (req, res) => {
   const { phoneNumber } = req.body || {};
-  console.log(`[AUTH] Registration for: ${phoneNumber}`);
-  state.otps.set(phoneNumber, '123456');
+  const otpCode = process.env.OTP_DEFAULT_CODE || String(Math.floor(100000 + Math.random() * 900000));
+  console.log(`[AUTH] Registration OTP for ${phoneNumber}: ${otpCode}`);
+  state.otps.set(phoneNumber, otpCode);
   res.json({ success: true, message: 'Verification code sent.' });
 });
 
 // Auth: Verify OTP
 app.post('/api/v1/auth/verify-otp', (req, res) => {
   const { phoneNumber, code } = req.body || {};
-  console.log(`[AUTH] Verifying code '${code}' for ${phoneNumber}`);
+  const expected = state.otps.get(phoneNumber);
+  if (!expected || String(code || '').trim() !== String(expected)) {
+    return res.status(401).json({
+      success: false,
+      error: 'INVALID_OTP',
+      message: 'Invalid or expired verification code.',
+    });
+  }
+  state.otps.delete(phoneNumber);
+  console.log(`[AUTH] Verified OTP for ${phoneNumber}`);
 
   let user = Array.from(state.users.values()).find((u) => u.phoneNumber === phoneNumber);
   if (!user) {
@@ -297,13 +307,23 @@ app.post('/api/v1/verification/start', (req, res) => {
   const token = authHeader.replace('Bearer ', '');
   const userId = token ? token.replace('token-', '') : 'usr-default';
   const submittedFan = req.body?.faydaIdNumber ? String(req.body.faydaIdNumber).trim() : '';
-  const faydaIdNumber = submittedFan || 'FAN-8492-ET';
+  if (!submittedFan) {
+    return res.status(400).json({
+      success: false,
+      error: 'FAYDA_QR_REQUIRED',
+      message: 'Please scan and submit the QR code from the back of your Fayda National ID card.',
+    });
+  }
+  const faydaIdNumber = submittedFan;
+  const extracted = req.body?.extractedData && typeof req.body.extractedData === 'object'
+    ? req.body.extractedData
+    : {};
 
   let u = state.users.get(userId);
   if (!u) {
     u = {
       id: userId,
-      phoneNumber: '+251911223344',
+      phoneNumber: extracted.phoneNumber || '+251911223344',
       isPhoneVerified: true,
       hasProfile: false,
       role: 'USER',
@@ -314,14 +334,38 @@ app.post('/api/v1/verification/start', (req, res) => {
   u.isVerified = true;
   u.faydaVerified = true;
   u.faydaIdNumber = faydaIdNumber;
+  u.faydaProfile = extracted;
 
   let p = state.profiles.get(userId);
   if (p) {
     p.isVerified = true;
     p.faydaVerified = true;
+    p.faydaIdNumber = faydaIdNumber;
+    if (extracted.firstName) p.firstName = extracted.firstName;
+    if (extracted.dateOfBirth) p.dateOfBirth = extracted.dateOfBirth;
+    if (extracted.gender) p.gender = extracted.gender;
+    if (extracted.city) p.city = extracted.city;
+  } else if (extracted.firstName || extracted.gender || extracted.dateOfBirth) {
+    p = {
+      userId,
+      firstName: extracted.firstName || 'Member',
+      fullName: extracted.fullName || extracted.firstName || 'Member',
+      dateOfBirth: extracted.dateOfBirth || '1998-01-01',
+      gender: extracted.gender || 'MALE',
+      city: extracted.city || 'Addis Ababa',
+      bio: 'Fayda National ID Verified Member 🇪🇹',
+      relationshipGoal: 'MARRIAGE',
+      interests: ['Coffee Ceremony', 'Music', 'Travel'],
+      isVerified: true,
+      faydaVerified: true,
+      faydaIdNumber,
+      photos: [],
+    };
+    state.profiles.set(userId, p);
+    u.hasProfile = true;
   }
 
-  console.log(`[VERIFICATION] Fayda verification completed for user: ${userId} (${faydaIdNumber})`);
+  console.log(`[VERIFICATION] Fayda QR verified for user ${userId}: ${faydaIdNumber}`);
 
   res.json({
     verificationId: `ver-${Date.now()}`,
@@ -330,7 +374,7 @@ app.post('/api/v1/verification/start', (req, res) => {
     faydaVerified: true,
     provider: 'FAYDA',
     faydaIdNumber,
-    redirectUrl: 'https://fayda.et/mock-verify',
+    extractedData: extracted,
   });
 });
 
