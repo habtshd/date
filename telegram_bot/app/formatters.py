@@ -215,7 +215,7 @@ def format_my_profile(profile: dict[str, Any], user: dict[str, Any], prefs: dict
         or bool(user.get("isVerified"))
         or bool(profile.get("isVerified"))
     )
-    badge = f"{pe('✅')} Fayda ID Verified {pe('🇪🇹')}" if is_verified else f"{pe('🪪')} Unverified"
+    badge = f"{pe('✅')} Fayda Verified (Locked 🔒) {pe('🇪🇹')}" if is_verified else f"{pe('🪪')} Unverified"
 
     interests_raw = profile.get("interests") or []
     interests_str = ", ".join(
@@ -225,8 +225,10 @@ def format_my_profile(profile: dict[str, Any], user: dict[str, Any], prefs: dict
     min_age = prefs.get("minAge", 18)
     max_age = prefs.get("maxAge", 35)
     pref_city = escape(str(prefs.get("preferredCity") or city))
-    pref_gender_raw = str(prefs.get("preferredGender") or "ANY").upper()
-    pref_gender = {"FEMALE": "Women", "MALE": "Men"}.get(pref_gender_raw, "Everyone")
+    pref_gender_raw = str(prefs.get("preferredGender") or "").upper()
+    if is_verified and gender_raw.upper() in ("MALE", "FEMALE"):
+        pref_gender_raw = "FEMALE" if gender_raw.upper() == "MALE" else "MALE"
+    pref_gender = {"FEMALE": "Women", "MALE": "Men"}.get(pref_gender_raw or "ANY", "Everyone")
 
     return (
         f"{pe('👤')} <b>{name}{f', {age}' if age else ''}</b>\n\n"

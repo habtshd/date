@@ -98,12 +98,33 @@ async def show_current_profile(
     )
 
 
-def _preferred_gender_for_portal(portal: str) -> str | None:
+def _preferred_gender_for_portal(portal: str, fayda_gender: str = "") -> str | None:
+    fg = fayda_gender.upper()
+    if fg == "MALE":
+        return "FEMALE"
+    if fg == "FEMALE":
+        return "MALE"
     if portal == "MEN":
         return "FEMALE"
     if portal == "WOMEN":
         return "MALE"
     return None
+
+
+def _strict_filter_profiles(
+    profiles: list[dict],
+    pref_gender: str | None,
+    own_user_id: str = "",
+) -> list[dict]:
+    filtered: list[dict] = []
+    for p in profiles:
+        pid = str(p.get("userId") or p.get("id") or "")
+        if own_user_id and pid == own_user_id:
+            continue
+        if pref_gender and str(p.get("gender") or "").upper() != pref_gender:
+            continue
+        filtered.append(p)
+    return filtered
 
 
 async def load_and_show_feed(
@@ -115,16 +136,11 @@ async def load_and_show_feed(
     edit_in_place: bool = False,
 ) -> None:
     is_preview = not (session.is_authenticated and session.is_verified)
-    pref_gender = _preferred_gender_for_portal(session.portal)
+    pref_gender = _preferred_gender_for_portal(session.portal, session.fayda_gender)
     profiles = await api.get_discovery(
         session, preview_only=is_preview, preferred_gender=pref_gender
     )
-    if pref_gender:
-        profiles = [
-            p
-            for p in profiles
-            if not p.get("gender") or str(p.get("gender")).upper() == pref_gender
-        ]
+    profiles = _strict_filter_profiles(profiles, pref_gender, session.user_id)
     session.discovery_profiles = profiles
     session.discovery_index = 0
     session.discovery_photo_index = 0
@@ -169,17 +185,17 @@ async def cb_preview_feed(
     if callback.from_user is None:
         return
     session = await store.get(callback.from_user.id)
+    if session.is_authenticated:
+        try:
+            await api.get_me(session)
+        except ApiError:
+            pass
     try:
-        pref_gender = _preferred_gender_for_portal(session.portal)
+        pref_gender = _preferred_gender_for_portal(session.portal, session.fayda_gender)
         profiles = await api.get_discovery(
             session, preview_only=True, preferred_gender=pref_gender
         )
-        if pref_gender:
-            profiles = [
-                p
-                for p in profiles
-                if not p.get("gender") or str(p.get("gender")).upper() == pref_gender
-            ]
+        profiles = _strict_filter_profiles(profiles, pref_gender, session.user_id)
         session.discovery_profiles = profiles
         session.discovery_index = 0
         session.discovery_photo_index = 0

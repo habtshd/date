@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from ..api_client import ApiError, BackendApiClient
 from ..constants import EFFECT_CONFETTI
 from ..fayda_qr import FaydaQrData, FaydaQrError, decode_fayda_qr_from_image
-from ..formatters import pe
+from ..formatters import calculate_age, pe
 from ..keyboards import back_to_menu_row, ibtn, main_menu_inline_keyboard
 from ..states import VerificationStates
 from ..storage import SessionStore, UserSession
@@ -26,11 +26,11 @@ async def prompt_fayda_id_entry(target: Message, state: FSMContext) -> None:
     await state.set_state(VerificationStates.waiting_for_fayda_qr)
     await rich_answer(
         target,
-        f"{pe('🪪')} <b>Fayda National ID Verification</b>\n\n"
-        "Upload a clear photo of the <b>BACK of your Fayda ID card</b> showing the <b>QR code</b>.\n\n"
-        f"• {pe('📷')} <b>How:—</b> Send as a Photo or uncompressed Image File\n"
-        f"• {pe('🔒')} <b>Privacy:—</b> Your card photo is scanned in memory for the QR code and never saved\n"
-        f"• {pe('✅')} <b>Extracted:—</b> Fayda FAN, Name, Gender, Date of Birth &amp; Region",
+        f"{pe('🪪')} <b>Fayda Identity Check</b>\n\n"
+        "Please send a clear photo of the <b>back of your Fayda card</b>.\n\n"
+        f"• {pe('📷')} <b>Photo:—</b> Make sure the back of the card is clear and well-lit\n"
+        f"• {pe('🔒')} <b>Privacy:—</b> Checked instantly and never saved\n"
+        f"• {pe('✨')} <b>Profile:—</b> Your profile will be set up automatically from your card",
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[[ibtn("Cancel", "nav:cancel", emoji="❌", style="danger")]]
         ),
@@ -56,64 +56,104 @@ async def _complete_fayda_qr_verification(
         await handle_api_error(target, exc, store, state)
         return
 
-    # Lock portal & preferences from real Fayda gender if present in QR
-    if qr.gender == "MALE":
-        session.portal = "MEN"
+    resolved_gender = qr.gender
+    if not resolved_gender and session.portal in ("MEN", "WOMEN"):
+        resolved_gender = "MALE" if session.portal == "MEN" else "FEMALE"
+
+    # Lock Fayda gender, portal, and opposite-gender discovery preference
+    if resolved_gender == "MALE":
+        session.fayda_gender = "MALE"
+        if session.portal != "ADMIN":
+            session.portal = "MEN"
         try:
             await api.save_preferences(session, {"preferredGender": "FEMALE"})
         except ApiError:
             pass
-    elif qr.gender == "FEMALE":
-        session.portal = "WOMEN"
+    elif resolved_gender == "FEMALE":
+        session.fayda_gender = "FEMALE"
+        if session.portal != "ADMIN":
+            session.portal = "WOMEN"
         try:
             await api.save_preferences(session, {"preferredGender": "MALE"})
         except ApiError:
             pass
 
-    # Auto-populate profile fields extracted from the Fayda QR code
-    if qr.first_name and qr.date_of_birth and qr.gender:
-        profile_payload = {
-            "firstName": qr.first_name,
-            "dateOfBirth": qr.date_of_birth,
-            "gender": qr.gender,
-            "city": qr.city or "Addis Ababa",
-            "relationshipGoal": "MARRIAGE",
-        }
-        try:
-            existing = await api.get_profile(session)
-            await api.save_profile(session, profile_payload, is_update=existing is not None)
-        except ApiError:
-            pass
+    session.discovery_profiles = []
+    session.discovery_index = 0
+    session.discovery_photo_index = 0
+
+    # Build profile automatically from Fayda details (keeping any existing bio/goal)
+    existing = None
+    try:
+        existing = await api.get_profile(session)
+    except ApiError:
+        existing = None
+
+    profile_payload: dict[str, object] = {
+        "firstName": qr.first_name or qr.full_name or (existing or {}).get("firstName") or "Member",
+        "city": qr.city or (existing or {}).get("city") or "Addis Ababa",
+        "relationshipGoal": (existing or {}).get("relationshipGoal") or "MARRIAGE",
+        "faydaLocked": True,
+    }
+    if qr.full_name:
+        profile_payload["fullName"] = qr.full_name
+    if qr.date_of_birth:
+        profile_payload["dateOfBirth"] = qr.date_of_birth
+        computed_age = calculate_age(qr.date_of_birth)
+        if computed_age is not None:
+            profile_payload["age"] = computed_age
+    if resolved_gender:
+        profile_payload["gender"] = resolved_gender
+    if existing and existing.get("bio"):
+        profile_payload["bio"] = existing["bio"]
+
+    try:
+        await api.save_profile(session, profile_payload, is_update=existing is not None)
+    except ApiError:
+        pass
 
     await store.save(session)
     await state.clear()
 
-    details = [f"• <b>Fayda ID:—</b> <code>{escape(qr.fayda_id)}</code>"]
-    if qr.full_name or qr.first_name:
-        details.append(f"• <b>Name:—</b> {escape(qr.full_name or qr.first_name)}")
-    if qr.gender:
-        details.append(f"• <b>Gender:—</b> {escape(qr.gender.title())}")
-    if qr.date_of_birth:
-        details.append(f"• <b>Date of Birth:—</b> <code>{escape(qr.date_of_birth)}</code>")
-    if qr.city:
-        details.append(f"• <b>City / Region:—</b> {escape(qr.city)}")
-    if session.portal in ("MEN", "WOMEN"):
-        portal_name = "Men's Portal (Women Feed)" if session.portal == "MEN" else "Women's Portal (Men Feed)"
-        details.append(f"• <b>Locked Portal:—</b> {portal_name}")
+    display_name = qr.full_name or qr.first_name or str(profile_payload.get("firstName") or "")
+    age = calculate_age(qr.date_of_birth) if qr.date_of_birth else None
+    city = qr.city or str(profile_payload.get("city") or "")
+
+    details: list[str] = []
+    if display_name:
+        details.append(f"• <b>Name:—</b> {escape(display_name)}")
+    if age is not None:
+        details.append(f"• <b>Age:—</b> {age}")
+    if resolved_gender:
+        gender_label = "Man" if resolved_gender == "MALE" else "Woman"
+        details.append(f"• <b>Gender:—</b> {gender_label}")
+    if city:
+        details.append(f"• <b>City:—</b> {escape(city)}")
+    if session.portal == "MEN":
+        details.append("• <b>Discovering:—</b> Verified Women")
+    elif session.portal == "WOMEN":
+        details.append("• <b>Discovering:—</b> Verified Men")
+
+    summary_block = ("\n".join(details) + "\n\n") if details else ""
 
     await rich_answer(
         target,
-        f"{pe('🎉')} <b>Fayda QR Verified! {pe('🇪🇹')}</b>\n\n"
-        + "\n".join(details)
-        + "\n\n<blockquote>Your real identity is verified. Clear photos, likes, matches &amp; private chat are now unlocked!</blockquote>",
+        f"{pe('🎉')} <b>Welcome! Your Identity is Verified {pe('🇪🇹')}</b>\n\n"
+        f"{summary_block}"
+        "<blockquote>Your profile has been created from your Fayda card. Verified details are locked so everyone here stays real and safe.</blockquote>",
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[
                 [
-                    ibtn("Swipe Clear Profiles", "nav:discover", emoji="🔍", style="success"),
-                    ibtn("Open Chats", "nav:chats", emoji="💬", style="primary"),
+                    ibtn(
+                        "Explore Women" if session.portal == "MEN" else "Explore Men" if session.portal == "WOMEN" else "Start Exploring",
+                        "nav:discover",
+                        emoji="🔍",
+                        style="success",
+                    ),
+                    ibtn("My Profile", "nav:profile", emoji="👤", style="primary"),
                 ],
                 [
-                    ibtn("My Matches", "nav:matches", emoji="💖"),
+                    ibtn("Upload Photo", "ob:edit_photo", emoji="📸"),
                     ibtn("Home Hub", "nav:menu", emoji="🏠"),
                 ],
             ]
@@ -136,11 +176,11 @@ async def cmd_verify(
     if not session.is_authenticated:
         await rich_answer(
             message,
-            f"{pe('🪪')} <b>Verify with Fayda National ID</b>\n\n"
-            "<blockquote>To unlock clear photos, liking, and chatting, verify your phone and scan the QR code on the back of your Fayda ID card.</blockquote>",
+            f"{pe('🪪')} <b>Verify with Fayda</b>\n\n"
+            "<blockquote>Confirm your phone number and share a photo of the back of your Fayda card to unlock clear photos, matches, and private chat.</blockquote>",
             reply_markup=InlineKeyboardMarkup(
                 inline_keyboard=[
-                    [ibtn("Start Fayda Verification", "verify:gate_start", emoji="🪪", style="success")],
+                    [ibtn("Start Verification", "verify:gate_start", emoji="🪪", style="success")],
                     back_to_menu_row(),
                 ]
             ),
@@ -148,20 +188,17 @@ async def cmd_verify(
         return
 
     try:
-        status_data = await api.get_verification_status(session)
+        await api.get_verification_status(session)
+        await api.get_me(session)
     except ApiError as exc:
         await handle_api_error(message, exc, store)
         return
 
     if session.is_verified:
-        fayda_id = escape(str(status_data.get("faydaIdNumber") or "Verified"))
         await rich_answer(
             message,
-            f"{pe('✅')} <b>Identity Verified! {pe('🇪🇹')}</b>\n\n"
-            f"• <b>Provider:—</b> FAYDA QR\n"
-            f"• <b>Reference:—</b> <code>{fayda_id}</code>\n"
-            f"• <b>Status:—</b> <b>VERIFIED</b>\n\n"
-            "You have full access to Discovery, Likes, Matches, and Chat.",
+            f"{pe('✅')} <b>You're Verified! {pe('🇪🇹')}</b>\n\n"
+            "<blockquote>Your Fayda identity is confirmed and your profile is active across Sovereign Date.</blockquote>",
             reply_markup=main_menu_inline_keyboard(
                 is_verified=True, is_authenticated=True, portal=session.portal
             ),
@@ -208,7 +245,7 @@ async def handle_fayda_qr_photo(
     except FaydaQrError as exc:
         await rich_answer(
             message,
-            f"❌ <b>Could Not Verify Fayda QR</b>\n\n<blockquote>{exc}</blockquote>",
+            f"❌ <b>Could Not Read Your Fayda Card</b>\n\n<blockquote>{exc}</blockquote>",
             reply_markup=InlineKeyboardMarkup(
                 inline_keyboard=[[ibtn("Cancel", "nav:cancel", emoji="❌", style="danger")]]
             ),
@@ -233,7 +270,7 @@ async def handle_fayda_qr_document(
         return
     mime = (message.document.mime_type or "").lower()
     if not mime.startswith("image/"):
-        await message.answer("⚠️ Please upload an image file (JPG or PNG) of the back of your Fayda ID card.")
+        await message.answer("⚠️ Please send a photo (JPG or PNG) of the back of your Fayda card.")
         return
 
     file = await bot.get_file(message.document.file_id)
@@ -245,7 +282,7 @@ async def handle_fayda_qr_document(
     except FaydaQrError as exc:
         await rich_answer(
             message,
-            f"❌ <b>Could Not Verify Fayda QR</b>\n\n<blockquote>{exc}</blockquote>",
+            f"❌ <b>Could Not Read Your Fayda Card</b>\n\n<blockquote>{exc}</blockquote>",
             reply_markup=InlineKeyboardMarkup(
                 inline_keyboard=[[ibtn("Cancel", "nav:cancel", emoji="❌", style="danger")]]
             ),
@@ -262,7 +299,7 @@ async def handle_fayda_qr_non_image(message: Message) -> None:
     await rich_answer(
         message,
         f"{pe('📷')} <b>Photo Required</b>\n\n"
-        "<blockquote>Please send a photo (or image file) of the <b>BACK of your Fayda National ID card</b> showing the QR code.</blockquote>",
+        "<blockquote>Please send a clear photo of the <b>back of your Fayda card</b>.</blockquote>",
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[[ibtn("Cancel", "nav:cancel", emoji="❌", style="danger")]]
         ),
@@ -282,6 +319,7 @@ async def cb_check_verification_status(
 
     try:
         res = await api.get_verification_status(session)
+        await api.get_me(session)
     except ApiError as exc:
         await handle_api_error(callback, exc, store)
         return
@@ -289,12 +327,10 @@ async def cb_check_verification_status(
     status = str(res.get("status") or session.verification_status).upper()
     if callback.message:
         if status == "VERIFIED" or session.is_verified:
-            fayda_id = escape(str(res.get("faydaIdNumber") or "Verified"))
             await rich_answer(
                 callback.message,
-                f"{pe('✅')} <b>Fayda ID Verified {pe('🇪🇹')}</b>\n\n"
-                f"• <b>Fayda ID:—</b> <code>{fayda_id}</code>\n"
-                "<blockquote>Your account is verified and trusted across Sovereign Date.</blockquote>",
+                f"{pe('✅')} <b>Fayda Identity Verified {pe('🇪🇹')}</b>\n\n"
+                "<blockquote>Your profile is verified with Fayda and protected from edits.</blockquote>",
                 reply_markup=main_menu_inline_keyboard(
                     is_verified=True, is_authenticated=True, portal=session.portal
                 ),

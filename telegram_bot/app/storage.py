@@ -19,6 +19,7 @@ class UserSession:
     phone_number: str = ""
     verification_status: str = "UNVERIFIED"
     has_profile: bool = False
+    fayda_gender: str = ""  # "", "MALE", "FEMALE"
     portal: str = ""  # "", "MEN", "WOMEN", "ADMIN"
     admin_token: str = ""
     is_admin: bool = False

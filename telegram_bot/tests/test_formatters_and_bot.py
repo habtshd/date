@@ -11,11 +11,13 @@ from app.formatters import (
     format_discovery_card,
     format_hub_message,
     format_match_list,
+    format_my_profile,
     format_portal_selector,
     format_post_card,
     normalize_ethiopian_phone,
     pe,
 )
+from app.handlers.discovery import _preferred_gender_for_portal, _strict_filter_profiles
 from app.handlers.helpers import strip_button_custom_emojis, strip_custom_emojis_html
 from app.keyboards import (
     admin_dashboard_keyboard,
@@ -23,6 +25,7 @@ from app.keyboards import (
     main_menu_inline_keyboard,
     manual_accounts_keyboard,
     portal_selector_keyboard,
+    profile_actions_keyboard,
 )
 from app.storage import SessionStore
 from app.ws_listener import WebSocketManager
@@ -179,3 +182,30 @@ def test_dispatcher_wires_all_routers() -> None:
     ws = WebSocketManager("ws://localhost:3000/api/v1/ws", store, enabled=False)
     dp = create_dispatcher(settings, store, api, ws)
     assert len(dp.sub_routers) >= 10
+
+
+def test_fayda_gender_enforces_opposite_discovery_and_locked_profile() -> None:
+    # Even if portal was previously WOMEN, Fayda MALE overrides to FEMALE feed
+    assert _preferred_gender_for_portal("WOMEN", fayda_gender="MALE") == "FEMALE"
+    assert _preferred_gender_for_portal("MEN", fayda_gender="FEMALE") == "MALE"
+
+    mixed = [
+        {"userId": "usr-me", "gender": "FEMALE"},
+        {"userId": "usr-man", "gender": "MALE"},
+        {"userId": "usr-nogender"},
+        {"userId": "usr-woman", "gender": "FEMALE"},
+    ]
+    filtered = _strict_filter_profiles(mixed, "FEMALE", own_user_id="usr-me")
+    assert [p["userId"] for p in filtered] == ["usr-woman"]
+
+    verified_kb = profile_actions_keyboard(is_verified=True)
+    assert verified_kb.inline_keyboard[0][0].text == "Edit Bio & Goal"
+
+    my_prof = format_my_profile(
+        {"firstName": "Abebe", "dateOfBirth": "1998-01-01", "gender": "MALE", "city": "Addis Ababa", "isVerified": True},
+        {"isVerified": True},
+        {},
+    )
+    assert "Locked" in my_prof
+    assert "Looking For:</b> Women" in my_prof
+    assert "Everyone" not in my_prof

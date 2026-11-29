@@ -166,6 +166,16 @@ class BackendApiClient:
             or ("VERIFIED" if user_data.get("isVerified") else "UNVERIFIED")
         )
         session.has_profile = bool(user_data.get("hasProfile", False))
+        fayda_gender = str(
+            user_data.get("faydaGender")
+            or user_data.get("gender")
+            or (user_data.get("faydaProfile") or {}).get("gender")
+            or ""
+        ).upper()
+        if fayda_gender in ("MALE", "FEMALE"):
+            session.fayda_gender = fayda_gender
+            if session.portal != "ADMIN":
+                session.portal = "MEN" if fayda_gender == "MALE" else "WOMEN"
         await self.session_store.save(session)
         return session
 
@@ -181,6 +191,16 @@ class BackendApiClient:
             )
             if "hasProfile" in user:
                 session.has_profile = bool(user["hasProfile"])
+            fayda_gender = str(
+                user.get("faydaGender")
+                or user.get("gender")
+                or (user.get("faydaProfile") or {}).get("gender")
+                or ""
+            ).upper()
+            if fayda_gender in ("MALE", "FEMALE"):
+                session.fayda_gender = fayda_gender
+                if session.portal != "ADMIN":
+                    session.portal = "MEN" if fayda_gender == "MALE" else "WOMEN"
             await self.session_store.save(session)
         return user
 
@@ -200,6 +220,17 @@ class BackendApiClient:
             profile = data.get("profile") if isinstance(data.get("profile"), dict) else data
             if not profile or not profile.get("firstName"):
                 return None
+            prof_gender = str(profile.get("gender") or "").upper()
+            if session.is_verified and prof_gender in ("MALE", "FEMALE"):
+                changed = session.fayda_gender != prof_gender
+                session.fayda_gender = prof_gender
+                if session.portal != "ADMIN":
+                    new_portal = "MEN" if prof_gender == "MALE" else "WOMEN"
+                    if session.portal != new_portal:
+                        session.portal = new_portal
+                        changed = True
+                if changed:
+                    await self.session_store.save(session)
             return profile
         except ApiError as exc:
             if exc.status_code == 404:
@@ -314,6 +345,16 @@ class BackendApiClient:
         )
         status = str(data.get("status") or ("VERIFIED" if data.get("isVerified") else "PENDING"))
         session.verification_status = status
+        fayda_gender = str(
+            data.get("faydaGender")
+            or (extracted_data or {}).get("gender")
+            or (data.get("extractedData") or {}).get("gender")
+            or ""
+        ).upper()
+        if fayda_gender in ("MALE", "FEMALE"):
+            session.fayda_gender = fayda_gender
+            if session.portal != "ADMIN":
+                session.portal = "MEN" if fayda_gender == "MALE" else "WOMEN"
         await self.session_store.save(session)
         return data
 

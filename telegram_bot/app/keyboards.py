@@ -558,11 +558,12 @@ def post_photo_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def profile_actions_keyboard() -> InlineKeyboardMarkup:
+def profile_actions_keyboard(is_verified: bool = False) -> InlineKeyboardMarkup:
+    edit_label = "Edit Bio & Goal" if is_verified else "Edit Profile"
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                ibtn("Edit Profile", "ob:edit_profile", emoji="✏️", style="primary"),
+                ibtn(edit_label, "ob:edit_profile", emoji="✏️", style="primary"),
                 ibtn("Preferences", "ob:edit_prefs", emoji="🎯", style="primary"),
             ],
             [

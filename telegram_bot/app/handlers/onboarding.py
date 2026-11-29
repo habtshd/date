@@ -43,6 +43,23 @@ async def render_my_profile(
         return
 
     if not profile:
+        if session.is_verified:
+            fayda = user.get("faydaProfile") if isinstance(user.get("faydaProfile"), dict) else {}
+            await state.update_data(
+                firstName=fayda.get("firstName") or "Member",
+                dateOfBirth=fayda.get("dateOfBirth") or "1998-01-01",
+                gender=fayda.get("gender") or ("MALE" if session.portal == "MEN" else "FEMALE"),
+                city=fayda.get("city") or "Addis Ababa",
+                fayda_locked=True,
+            )
+            await state.set_state(OnboardingStates.waiting_for_bio)
+            await rich_answer(
+                target,
+                f"{pe('🔒')} <b>Finish Your Fayda Profile</b>\n\n"
+                "Your name, age, gender &amp; city are filled from Fayda and locked.\n"
+                "Write a short <b>Bio</b> about yourself (or send <code>-</code> to skip):",
+            )
+            return
         await state.set_state(OnboardingStates.waiting_for_first_name)
         await rich_answer(
             target,
@@ -51,7 +68,7 @@ async def render_my_profile(
         return
 
     text = format_my_profile(profile, user, prefs)
-    await rich_answer(target, text, reply_markup=profile_actions_keyboard())
+    await rich_answer(target, text, reply_markup=profile_actions_keyboard(is_verified=session.is_verified))
 
 
 @router.message(Command("profile"))
@@ -78,6 +95,32 @@ async def cb_edit_profile(
     session = await ensure_user_ready(callback, store, api)
     if not session:
         return
+    if session.is_verified:
+        profile = None
+        try:
+            profile = await api.get_profile(session)
+        except ApiError:
+            pass
+        prof = profile or {}
+        await state.update_data(
+            edit_only="profile",
+            fayda_locked=True,
+            firstName=prof.get("firstName") or "Member",
+            dateOfBirth=prof.get("dateOfBirth"),
+            gender=prof.get("gender") or session.fayda_gender,
+            city=prof.get("city") or "Addis Ababa",
+        )
+        await state.set_state(OnboardingStates.waiting_for_bio)
+        if callback.message:
+            await rich_answer(
+                callback.message,
+                f"{pe('🔒')} <b>Fayda Details Locked</b>\n\n"
+                "Name, age, gender, and city come from your Fayda card and cannot be edited.\n\n"
+                f"{pe('✏️')} Send your updated <b>Bio</b> (or send <code>-</code> to keep it empty):",
+            )
+        await callback.answer("Fayda identity locked")
+        return
+
     await state.update_data(edit_only="profile")
     await state.set_state(OnboardingStates.waiting_for_first_name)
     if callback.message:
@@ -156,7 +199,20 @@ async def cb_edit_photo(
 # Step 1: Basic Profile
 # ------------------------------------------------------------------
 @router.message(OnboardingStates.waiting_for_first_name, F.text)
-async def step_first_name(message: Message, state: FSMContext) -> None:
+async def step_first_name(
+    message: Message, state: FSMContext, store: SessionStore
+) -> None:
+    if message.from_user:
+        session = await store.get(message.from_user.id)
+        if session.is_verified:
+            await state.update_data(fayda_locked=True)
+            await state.set_state(OnboardingStates.waiting_for_bio)
+            await rich_answer(
+                message,
+                f"{pe('🔒')} Your Name, Age, Gender &amp; City are locked from Fayda.\n"
+                "Send your <b>Bio</b> (or send <code>-</code> to skip):",
+            )
+            return
     name = (message.text or "").strip()
     if len(name) < 2 or len(name) > 50:
         await message.answer("⚠️ Please enter a valid first name (2–50 characters).")
@@ -249,15 +305,20 @@ async def step_goal(
         return
     goal = callback.data.split(":", 1)[1]
     data = await state.get_data()
-    payload = {
-        "firstName": data["firstName"],
-        "dateOfBirth": data["dateOfBirth"],
-        "gender": data["gender"],
-        "city": data["city"],
-        "relationshipGoal": goal,
-    }
-    if data.get("bio"):
-        payload["bio"] = data["bio"]
+    if session.is_verified or data.get("fayda_locked"):
+        payload: dict[str, object] = {"relationshipGoal": goal}
+        if data.get("bio") is not None:
+            payload["bio"] = data["bio"]
+    else:
+        payload = {
+            "firstName": data["firstName"],
+            "dateOfBirth": data["dateOfBirth"],
+            "gender": data["gender"],
+            "city": data["city"],
+            "relationshipGoal": goal,
+        }
+        if data.get("bio"):
+            payload["bio"] = data["bio"]
 
     try:
         existing = await api.get_profile(session)
@@ -272,7 +333,9 @@ async def step_goal(
             await rich_answer(
                 callback.message,
                 f"{pe('✅')} <b>Profile updated!</b>",
-                reply_markup=main_menu_inline_keyboard(session.is_verified),
+                reply_markup=main_menu_inline_keyboard(
+                    session.is_verified, is_authenticated=True, portal=session.portal
+                ),
             )
         await callback.answer("Saved")
         return
@@ -307,7 +370,9 @@ async def step_pref_min_age(message: Message, state: FSMContext) -> None:
 
 
 @router.message(OnboardingStates.waiting_for_pref_max_age, F.text)
-async def step_pref_max_age(message: Message, state: FSMContext) -> None:
+async def step_pref_max_age(
+    message: Message, state: FSMContext, store: SessionStore
+) -> None:
     data = await state.get_data()
     min_age = int(data.get("pref_min_age", 18))
     try:
@@ -319,11 +384,29 @@ async def step_pref_max_age(message: Message, state: FSMContext) -> None:
         await message.answer(f"⚠️ Maximum age must be between {min_age} and 100.")
         return
     await state.update_data(pref_max_age=max_age)
+
+    if message.from_user:
+        session = await store.get(message.from_user.id)
+        if session.fayda_gender in ("MALE", "FEMALE") or session.portal in ("MEN", "WOMEN"):
+            locked_pref = (
+                "FEMALE"
+                if (session.fayda_gender == "MALE" or session.portal == "MEN")
+                else "MALE"
+            )
+            await state.update_data(pref_gender=locked_pref)
+            await state.set_state(OnboardingStates.waiting_for_pref_city)
+            await rich_answer(
+                message,
+                "📍 Select your <b>preferred city</b>:",
+                reply_markup=city_keyboard("ob_pref_city"),
+            )
+            return
+
     await state.set_state(OnboardingStates.waiting_for_pref_gender)
     await rich_answer(
         message,
         f"{pe('💘')} Who are you <b>interested in</b>?",
-        reply_markup=gender_keyboard("ob_pref_gender", include_any=True),
+        reply_markup=gender_keyboard("ob_pref_gender", include_any=False),
     )
 
 
@@ -379,7 +462,13 @@ async def step_pref_goal(
         "preferredCity": data.get("pref_city", "Addis Ababa"),
         "relationshipGoal": pref_goal,
     }
-    if data.get("pref_gender"):
+    if session.fayda_gender in ("MALE", "FEMALE") or session.portal in ("MEN", "WOMEN"):
+        payload["preferredGender"] = (
+            "FEMALE"
+            if (session.fayda_gender == "MALE" or session.portal == "MEN")
+            else "MALE"
+        )
+    elif data.get("pref_gender"):
         payload["preferredGender"] = data["pref_gender"]
 
     try:
@@ -394,7 +483,9 @@ async def step_pref_goal(
             await rich_answer(
                 callback.message,
                 f"{pe('✅')} <b>Preferences updated!</b>",
-                reply_markup=main_menu_inline_keyboard(session.is_verified),
+                reply_markup=main_menu_inline_keyboard(
+                    session.is_verified, is_authenticated=True, portal=session.portal
+                ),
             )
         await callback.answer("Saved")
         return
@@ -466,7 +557,9 @@ async def save_interests(
             await rich_answer(
                 callback.message,
                 f"{pe('✅')} <b>Interests updated!</b>",
-                reply_markup=main_menu_inline_keyboard(session.is_verified),
+                reply_markup=main_menu_inline_keyboard(
+                    session.is_verified, is_authenticated=True, portal=session.portal
+                ),
             )
         await callback.answer("Saved")
         return
@@ -540,7 +633,9 @@ async def _finish_onboarding(
         await rich_answer(
             message,
             f"{pe('✅')} <b>Photo uploaded!</b>",
-            reply_markup=main_menu_inline_keyboard(session.is_verified),
+            reply_markup=main_menu_inline_keyboard(
+                session.is_verified, is_authenticated=True, portal=session.portal
+            ),
             message_effect_id=EFFECT_CONFETTI,
         )
         return
@@ -554,14 +649,18 @@ async def _finish_onboarding(
         await rich_answer(
             message,
             f"{pe('🎉')} <b>Profile Setup Complete! (Step 5 of 5)</b>\n\n{summary}",
-            reply_markup=main_menu_inline_keyboard(session.is_verified),
+            reply_markup=main_menu_inline_keyboard(
+                session.is_verified, is_authenticated=True, portal=session.portal
+            ),
             message_effect_id=EFFECT_CONFETTI,
         )
     else:
         await rich_answer(
             message,
             f"{pe('🎉')} <b>Onboarding Complete!</b>",
-            reply_markup=main_menu_inline_keyboard(session.is_verified),
+            reply_markup=main_menu_inline_keyboard(
+                session.is_verified, is_authenticated=True, portal=session.portal
+            ),
             message_effect_id=EFFECT_CONFETTI,
         )
 

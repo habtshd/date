@@ -70,6 +70,12 @@ async def cmd_start(
 
     # Once Fayda-verified in Men/Women portal (non-admin), portal & gender are locked:
     # go straight to their verified portal without offering a portal switch.
+    if session.fayda_gender in ("MALE", "FEMALE") and not show_admin:
+        expected_portal = "MEN" if session.fayda_gender == "MALE" else "WOMEN"
+        if session.portal != expected_portal:
+            session.portal = expected_portal
+            await store.save(session)
+
     if session.is_verified and session.portal in ("MEN", "WOMEN") and not show_admin:
         await rich_answer(
             message,

@@ -29,6 +29,7 @@ app.use((req, res, next) => {
 const state = {
   users: new Map(),
   profiles: new Map(),
+  preferences: new Map(),
   otps: new Map(),
   likes: new Set(),
   matches: new Map(),
@@ -40,6 +41,33 @@ const state = {
   reports: [],
   blocks: new Map(),
 };
+
+function calculateAgeFromDob(dobStr) {
+  if (!dobStr) return null;
+  const parsed = new Date(String(dobStr).slice(0, 10) + 'T00:00:00Z');
+  if (Number.isNaN(parsed.getTime())) return null;
+  const now = new Date();
+  let age = now.getUTCFullYear() - parsed.getUTCFullYear();
+  const mDiff = now.getUTCMonth() - parsed.getUTCMonth();
+  if (mDiff < 0 || (mDiff === 0 && now.getUTCDate() < parsed.getUTCDate())) {
+    age -= 1;
+  }
+  return age >= 18 && age <= 120 ? age : null;
+}
+
+function oppositeGender(gender) {
+  const g = String(gender || '').toUpperCase();
+  if (g === 'MALE') return 'FEMALE';
+  if (g === 'FEMALE') return 'MALE';
+  return null;
+}
+
+function getLockedFaydaGender(userId) {
+  const u = userId ? state.users.get(userId) : null;
+  const p = userId ? state.profiles.get(userId) : null;
+  const g = String(u?.faydaProfile?.gender || p?.gender || '').toUpperCase();
+  return g === 'MALE' || g === 'FEMALE' ? g : null;
+}
 
 // Seed 100 verified discovery profiles for immediate rich UX
 const { sampleProfiles } = require('./data/mock-feed');
@@ -194,8 +222,12 @@ app.get(['/api/v1/users/me', '/api/v1/auth/me'], (req, res) => {
     };
     state.users.set(user.id, user);
   }
+  const lockedGender = getLockedFaydaGender(user.id);
+  const responseUser = lockedGender
+    ? { ...user, faydaGender: lockedGender, gender: lockedGender }
+    : user;
 
-  res.json(user);
+  res.json(responseUser);
 });
 
 // Profile endpoints
@@ -219,6 +251,7 @@ app.get('/api/v1/profile', (req, res) => {
       interests: [],
       isVerified: Boolean(user?.isVerified),
       faydaVerified: Boolean(user?.faydaVerified),
+      faydaLocked: Boolean(user?.isVerified),
       faydaIdNumber: user?.faydaIdNumber || null,
       photos: [],
     };
@@ -226,6 +259,7 @@ app.get('/api/v1/profile', (req, res) => {
   } else if (user) {
     profile.isVerified = Boolean(user.isVerified);
     profile.faydaVerified = Boolean(user.faydaVerified);
+    profile.faydaLocked = Boolean(user.isVerified || profile.faydaLocked);
     profile.faydaIdNumber = user.faydaIdNumber || profile.faydaIdNumber || null;
   }
   res.json({ profile });
@@ -236,16 +270,37 @@ app.post('/api/v1/profile', (req, res) => {
   const token = authHeader.replace('Bearer ', '');
   const userId = token.replace('token-', '');
 
+  const user = state.users.get(userId);
+  const existing = state.profiles.get(userId);
+  const isLocked = Boolean(user?.isVerified || existing?.faydaLocked);
+  const fayda = user?.faydaProfile || {};
+
+  const body = { ...(req.body || {}) };
+  if (isLocked) {
+    // Prevent editing Fayda-verified identity fields
+    body.firstName = fayda.firstName || existing?.firstName || body.firstName;
+    body.fullName = fayda.fullName || existing?.fullName || body.fullName;
+    body.dateOfBirth = fayda.dateOfBirth || existing?.dateOfBirth || body.dateOfBirth;
+    body.gender = fayda.gender || existing?.gender || body.gender;
+    body.city = fayda.city || existing?.city || body.city;
+  }
+
+  const dob = body.dateOfBirth || existing?.dateOfBirth || null;
+  const computedAge = calculateAgeFromDob(dob) ?? existing?.age ?? null;
+
   const profile = {
+    ...(existing || {}),
     userId,
-    ...req.body,
-    age: 26,
-    isVerified: true,
-    photos: req.body.photos || [],
+    ...body,
+    age: computedAge,
+    isVerified: Boolean(user?.isVerified),
+    faydaVerified: Boolean(user?.faydaVerified),
+    faydaLocked: isLocked,
+    faydaIdNumber: user?.faydaIdNumber || existing?.faydaIdNumber || null,
+    photos: body.photos || existing?.photos || [],
   };
 
   state.profiles.set(userId, profile);
-  const user = state.users.get(userId);
   if (user) user.hasProfile = true;
 
   console.log(`[PROFILE] Created profile for user ${userId}:`, profile.firstName);
@@ -257,14 +312,74 @@ app.patch('/api/v1/profile', (req, res) => {
   const token = authHeader.replace('Bearer ', '');
   const userId = token.replace('token-', '');
 
+  const user = state.users.get(userId);
   const existing = state.profiles.get(userId) || {};
-  const updated = { ...existing, ...req.body };
-  state.profiles.set(userId, updated);
-  res.json({ profile: updated });
+  const isLocked = Boolean(user?.isVerified || existing?.faydaLocked);
+  const fayda = user?.faydaProfile || {};
+
+  const incoming = { ...(req.body || {}) };
+  if (isLocked) {
+    // Strip attempts to modify Fayda-verified identity fields
+    delete incoming.firstName;
+    delete incoming.fullName;
+    delete incoming.dateOfBirth;
+    delete incoming.age;
+    delete incoming.gender;
+    if (fayda.city || existing.city) {
+      delete incoming.city;
+    }
+    delete incoming.faydaIdNumber;
+    delete incoming.isVerified;
+    delete incoming.faydaVerified;
+  }
+
+  const merged = { ...existing, ...incoming };
+  if (isLocked) {
+    if (fayda.firstName || existing.firstName) merged.firstName = fayda.firstName || existing.firstName;
+    if (fayda.fullName || existing.fullName) merged.fullName = fayda.fullName || existing.fullName;
+    if (fayda.dateOfBirth || existing.dateOfBirth) merged.dateOfBirth = fayda.dateOfBirth || existing.dateOfBirth;
+    if (fayda.gender || existing.gender) merged.gender = fayda.gender || existing.gender;
+    if (fayda.city || existing.city) merged.city = fayda.city || existing.city;
+    merged.faydaLocked = true;
+    merged.isVerified = true;
+    merged.faydaVerified = true;
+  }
+  const computedAge = calculateAgeFromDob(merged.dateOfBirth);
+  if (computedAge !== null) merged.age = computedAge;
+
+  state.profiles.set(userId, merged);
+  if (user) user.hasProfile = true;
+  res.json({ profile: merged });
+});
+
+app.get('/api/v1/profile/preferences', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : '';
+  const lockedGender = getLockedFaydaGender(userId);
+  const forcedPref = oppositeGender(lockedGender);
+  const saved = state.preferences.get(userId) || {
+    minAge: 18,
+    maxAge: 35,
+    preferredCity: state.profiles.get(userId)?.city || 'Addis Ababa',
+  };
+  const prefs = forcedPref ? { ...saved, preferredGender: forcedPref } : saved;
+  res.json({ success: true, preferences: prefs });
 });
 
 app.put('/api/v1/profile/preferences', (req, res) => {
-  res.json({ success: true, preferences: req.body });
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : '';
+  const lockedGender = getLockedFaydaGender(userId);
+  const forcedPref = oppositeGender(lockedGender);
+  const prev = state.preferences.get(userId) || {};
+  const next = { ...prev, ...(req.body || {}) };
+  if (forcedPref) {
+    next.preferredGender = forcedPref;
+  }
+  if (userId) state.preferences.set(userId, next);
+  res.json({ success: true, preferences: next });
 });
 
 app.post('/api/v1/profile/interests', (req, res) => {
@@ -332,33 +447,53 @@ app.post('/api/v1/verification/start', (req, res) => {
   u.faydaIdNumber = faydaIdNumber;
   u.faydaProfile = extracted;
 
+  const extractedDob = extracted.dateOfBirth || null;
+  const extractedAge = calculateAgeFromDob(extractedDob);
+  const resolvedGender = oppositeGender(oppositeGender(extracted.gender)); // normalizes MALE/FEMALE or null
+
   let p = state.profiles.get(userId);
   if (p) {
     p.isVerified = true;
     p.faydaVerified = true;
+    p.faydaLocked = true;
     p.faydaIdNumber = faydaIdNumber;
     if (extracted.firstName) p.firstName = extracted.firstName;
-    if (extracted.dateOfBirth) p.dateOfBirth = extracted.dateOfBirth;
-    if (extracted.gender) p.gender = extracted.gender;
+    if (extracted.fullName) p.fullName = extracted.fullName;
+    if (extractedDob) p.dateOfBirth = extractedDob;
+    if (extractedAge !== null) p.age = extractedAge;
+    if (resolvedGender) p.gender = resolvedGender;
     if (extracted.city) p.city = extracted.city;
-  } else if (extracted.firstName || extracted.gender || extracted.dateOfBirth) {
+  } else {
     p = {
       userId,
-      firstName: extracted.firstName || 'Member',
+      firstName: extracted.firstName || extracted.fullName || 'Member',
       fullName: extracted.fullName || extracted.firstName || 'Member',
-      dateOfBirth: extracted.dateOfBirth || '1998-01-01',
-      gender: extracted.gender || 'MALE',
+      dateOfBirth: extractedDob,
+      age: extractedAge,
+      gender: resolvedGender,
       city: extracted.city || 'Addis Ababa',
-      bio: 'Fayda National ID Verified Member 🇪🇹',
+      bio: '',
       relationshipGoal: 'MARRIAGE',
-      interests: ['Coffee Ceremony', 'Music', 'Travel'],
+      interests: [],
       isVerified: true,
       faydaVerified: true,
+      faydaLocked: true,
       faydaIdNumber,
       photos: [],
     };
     state.profiles.set(userId, p);
-    u.hasProfile = true;
+  }
+  u.hasProfile = true;
+
+  const finalGender = resolvedGender || (p?.gender ? String(p.gender).toUpperCase() : null);
+  const forcedPrefGender = oppositeGender(finalGender);
+  if (forcedPrefGender) {
+    const prevPrefs = state.preferences.get(userId) || {
+      minAge: 18,
+      maxAge: 35,
+      preferredCity: p.city || 'Addis Ababa',
+    };
+    state.preferences.set(userId, { ...prevPrefs, preferredGender: forcedPrefGender });
   }
 
   console.log(`[VERIFICATION] Fayda QR verified for user ${userId}: ${faydaIdNumber}`);
@@ -370,6 +505,7 @@ app.post('/api/v1/verification/start', (req, res) => {
     faydaVerified: true,
     provider: 'FAYDA',
     faydaIdNumber,
+    faydaGender: finalGender,
     extractedData: extracted,
   });
 });
@@ -393,14 +529,16 @@ app.get('/api/v1/verification/status', (req, res) => {
   });
 });
 
-// Discovery feed (supports ?preferredGender=FEMALE|MALE portal filter)
-function filterProfilesByGender(list, preferredGender) {
-  if (!preferredGender) return list;
-  const g = String(preferredGender).toUpperCase();
-  if (g === 'MALE' || g === 'FEMALE') {
-    return list.filter((p) => String(p.gender || '').toUpperCase() === g);
-  }
-  return list;
+// Discovery feed (enforces Fayda-verified opposite-gender filtering; falls back to ?preferredGender=FEMALE|MALE for guests)
+function filterProfilesByGender(list, preferredGender, excludeUserId = '') {
+  const g = preferredGender ? String(preferredGender).toUpperCase() : '';
+  return list.filter((p) => {
+    if (excludeUserId && p.userId === excludeUserId) return false;
+    if (g === 'MALE' || g === 'FEMALE') {
+      return String(p.gender || '').toUpperCase() === g;
+    }
+    return true;
+  });
 }
 
 app.get('/api/v1/discovery', (req, res) => {
@@ -415,17 +553,26 @@ app.get('/api/v1/discovery', (req, res) => {
       message: 'Verify your Fayda National ID to unlock full discovery.',
     });
   }
+  const lockedGender = getLockedFaydaGender(userId);
+  const enforcedPreferredGender = oppositeGender(lockedGender) || req.query?.preferredGender;
   const profiles = filterProfilesByGender(
     Array.from(state.profiles.values()),
-    req.query?.preferredGender
+    enforcedPreferredGender,
+    userId
   );
   res.json({ profiles });
 });
 
 app.get('/api/v1/discovery/preview', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : '';
+  const lockedGender = userId ? getLockedFaydaGender(userId) : null;
+  const enforcedPreferredGender = oppositeGender(lockedGender) || req.query?.preferredGender;
   const profiles = filterProfilesByGender(
     Array.from(state.profiles.values()),
-    req.query?.preferredGender
+    enforcedPreferredGender,
+    userId
   ).map((p) => ({
     ...p,
     photos: (p.photos || []).map((ph) => ({ ...ph, url: ph.url })),

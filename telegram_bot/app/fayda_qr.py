@@ -279,7 +279,7 @@ def decode_fayda_payload(raw_text: str, raw_bytes: bytes = b"") -> FaydaQrData:
         digest = hashlib.sha256(data_bytes).hexdigest()[:10].upper()
         fayda_id = f"FAN-QR-{digest}"
 
-    extracted: dict[str, Any] = {"faydaIdNumber": fayda_id, "qrFormat": fmt}
+    extracted: dict[str, Any] = {"faydaIdNumber": fayda_id}
     if full_name:
         extracted["fullName"] = full_name
     if first_name:
