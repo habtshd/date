@@ -51,29 +51,54 @@ def ibtn(
     return InlineKeyboardButton(**kwargs)
 
 
-def main_menu_inline_keyboard(is_verified: bool = True) -> InlineKeyboardMarkup:
-    """Styled 2-column premium inline hub matching modern Telegram Bot UI."""
+def main_menu_inline_keyboard(
+    is_verified: bool = True,
+    is_authenticated: bool = True,
+) -> InlineKeyboardMarkup:
+    """Styled 2-column premium inline hub tailored to Guest, Unverified, and Verified states."""
+    if not is_authenticated:
+        return InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    ibtn("Explore Profiles (Preview)", "nav:discover", emoji="🔍", style="primary"),
+                    ibtn("Community Posts", "nav:posts", emoji="💡", style="primary"),
+                ],
+                [
+                    ibtn("How It Works", "nav:features", emoji="🌟"),
+                    ibtn("Start Chatting", "nav:chats", emoji="💬"),
+                ],
+                [
+                    ibtn("Verify with Fayda ID", "verify:gate_start", emoji="🪪", style="success"),
+                ],
+            ]
+        )
+
     rows: list[list[InlineKeyboardButton]] = [
         [
-            ibtn("Discover Swipe", "nav:discover", emoji="🔍", style="primary"),
+            ibtn(
+                "Discover Swipe" if is_verified else "Preview Profiles",
+                "nav:discover",
+                emoji="🔍",
+                style="primary",
+            ),
             ibtn("Posts & Ideas", "nav:posts", emoji="💡", style="primary"),
         ],
         [
-            ibtn("New Post", "post:create", emoji="➕", style="success"),
+            ibtn("New Post", "post:create", emoji="➕", style="success" if is_verified else None),
             ibtn("Matches", "nav:matches", emoji="💖"),
         ],
         [
-            ibtn("Open Chats", "nav:chats", emoji="💬", style="success"),
+            ibtn("Open Chats", "nav:chats", emoji="💬", style="success" if is_verified else None),
             ibtn("My Profile", "nav:profile", emoji="👤"),
         ],
         [
             ibtn("Notifications", "nav:notifications", emoji="🔔", style="primary"),
-            ibtn("Edit Photos", "ob:edit_photo", emoji="📸"),
+            ibtn("How It Works", "nav:features", emoji="🌟"),
         ],
         [
             ibtn("Settings & Safety", "nav:settings", emoji="✨"),
             ibtn(
-                "Fayda Verified" if is_verified else "Verify Fayda",
+                "Fayda Verified" if is_verified else "Verify Fayda Now",
                 "verify:status" if is_verified else "verify:start",
                 emoji="🪪",
                 style="success" if is_verified else "danger",
@@ -81,6 +106,21 @@ def main_menu_inline_keyboard(is_verified: bool = True) -> InlineKeyboardMarkup:
         ],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def fayda_gate_keyboard(is_authenticated: bool) -> InlineKeyboardMarkup:
+    """Keyboard shown when an unverified user attempts an action requiring Fayda verification."""
+    verify_cb = "verify:start" if is_authenticated else "verify:gate_start"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [ibtn("Verify with Fayda ID", verify_cb, emoji="🪪", style="success")],
+            [
+                ibtn("Preview Profiles", "nav:discover", emoji="🔍", style="primary"),
+                ibtn("Read Posts", "nav:posts", emoji="💡"),
+            ],
+            [ibtn("Home Hub", "nav:menu", emoji="🌟")],
+        ]
+    )
 
 
 def back_to_menu_row() -> list[InlineKeyboardButton]:
@@ -201,8 +241,31 @@ def discovery_card_keyboard(
     is_preview: bool = False,
     photo_index: int = 0,
     photo_total: int = 1,
+    is_authenticated: bool = True,
 ) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
+    if is_preview:
+        verify_cb = "verify:start" if is_authenticated else "verify:gate_start"
+        rows.append(
+            [
+                ibtn("◀ Prev", f"disc:pass:{target_user_id}", emoji="👎"),
+                ibtn("Next ▶", f"disc:pass:{target_user_id}", emoji="🔍", style="primary"),
+            ]
+        )
+        rows.append(
+            [
+                ibtn("Unblur Photos & Chat (Verify Fayda)", verify_cb, emoji="🪪", style="success"),
+            ]
+        )
+        rows.append(
+            [
+                ibtn("Like & Match", f"disc:like:{target_user_id}", emoji="❤️", style="primary"),
+                ibtn("Photo Pack", f"disc:pack:{target_user_id}", emoji="🌟"),
+            ]
+        )
+        rows.append(back_to_menu_row())
+        return InlineKeyboardMarkup(inline_keyboard=rows)
+
     if photo_total > 1:
         rows.append(
             [
@@ -227,12 +290,6 @@ def discovery_card_keyboard(
                 )
             ]
         )
-
-    if is_preview:
-        rows.append([ibtn("Verify with Fayda to Unlock", "verify:start", emoji="🪪", style="success")])
-        rows.append([ibtn("Next Preview ▶", f"disc:pass:{target_user_id}", emoji="🔍", style="primary")])
-        rows.append(back_to_menu_row())
-        return InlineKeyboardMarkup(inline_keyboard=rows)
 
     rows.extend(
         [

@@ -81,16 +81,30 @@ def extract_photo_url(profile: dict[str, Any], photo_index: int = 0) -> str | No
     return urls[photo_index % len(urls)]
 
 
-def format_hub_message(phone: str, is_verified: bool) -> str:
-    """Format the main premium control desk hub matching clean Telegram Premium layout."""
-    badge = f"{pe('✅')} Fayda Verified {pe('🇪🇹')}" if is_verified else f"{pe('🪪')} Unverified"
+def format_hub_message(
+    phone: str = "",
+    is_verified: bool = False,
+    is_authenticated: bool = False,
+) -> str:
+    """Format the main premium control desk hub for guests, unverified, and verified members."""
+    if is_verified:
+        status_line = f"{pe('✅')} Fayda Verified {pe('🇪🇹')} (<code>{escape(phone or 'Active')}</code>)"
+        cta = "Your account is verified — swipe clear photos, match, and chat."
+    elif is_authenticated:
+        status_line = f"{pe('🪪')} Phone Linked (<code>{escape(phone)}</code>) • <b>Fayda Pending</b>"
+        cta = "Explore preview profiles &amp; posts, or verify with Fayda ID to unlock full photos &amp; chat."
+    else:
+        status_line = f"{pe('🌟')} <b>Guest Explorer</b>"
+        cta = "Explore features, preview profiles &amp; read community posts — verify with Fayda anytime to chat!"
+
     return (
-        f"{pe('👑')} <b>Sovereign Date — Member Desk</b>\n\n"
-        f"Authentic Ethiopian dating backed by Fayda National ID &amp; "
-        f"intentional 150 ETB match unlocks.\n\n"
-        f"• <b>Account:—</b> <code>{escape(phone or 'Active')}</code> ({badge})\n"
-        f"• <b>Discovery &amp; Posts:—</b> Swipe verified photo cards or browse date ideas.\n"
-        f"• <b>Matches &amp; Chat:—</b> Unlock conversations via Chapa, Telebirr, or Bank.\n\n"
+        f"{pe('👑')} <b>Sovereign Date — Ethiopia</b>\n"
+        f"<i>Meaningful Dating, Built on Trust.</i>\n\n"
+        f"• <b>Status:—</b> {status_line}\n"
+        f"• <b>Explore Profiles:—</b> Browse verified members in swipe mode.\n"
+        f"• <b>Community Posts:—</b> Discover Ethiopian date ideas &amp; stories.\n"
+        f"• <b>Fayda Protection:—</b> Only Fayda-verified members can unblur photos, match &amp; chat.\n\n"
+        f"<blockquote>{cta}</blockquote>\n"
         f"{pe('✨')} <i>Choose an action below:-</i>"
     )
 

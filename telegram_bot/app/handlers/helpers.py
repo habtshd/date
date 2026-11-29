@@ -18,7 +18,7 @@ from aiogram.types import (
 )
 
 from ..api_client import ApiError, BackendApiClient
-from ..keyboards import auth_welcome_keyboard
+from ..keyboards import auth_welcome_keyboard, fayda_gate_keyboard
 from ..storage import SessionStore, UserSession
 
 logger = logging.getLogger(__name__)
@@ -259,3 +259,48 @@ async def ensure_user_ready(
         except ApiError:
             pass
     return session
+
+
+async def require_fayda_verified(
+    event: Message | CallbackQuery,
+    store: SessionStore,
+    api: BackendApiClient,
+    action_label: str = "unlock full profiles and chat",
+) -> Optional[UserSession]:
+    """Gate dating actions behind Fayda verification, inspiring the user to verify first."""
+    user = event.from_user
+    if user is None:
+        return None
+    session = await store.get(user.id)
+    if session.is_authenticated:
+        try:
+            await api.get_me(session)
+        except ApiError:
+            pass
+    if session.is_authenticated and session.is_verified:
+        return session
+
+    if not session.is_authenticated:
+        text = (
+            "🪪 <b>Fayda Verification Required</b>\n\n"
+            f"To <b>{action_label}</b>, verify your identity with <b>Fayda National ID</b>:\n\n"
+            "• <b>Step 1:—</b> Confirm your Ethiopian phone number\n"
+            "• <b>Step 2:—</b> Verify your Fayda FAN / ID\n"
+            "• <b>Unlocked:—</b> Clear photos, likes, matches &amp; private chat!\n\n"
+            "<blockquote>This keeps every member safe and 100% real.</blockquote>"
+        )
+    else:
+        text = (
+            "🪪 <b>Complete Fayda ID Verification</b>\n\n"
+            f"Your phone is connected, and you're one step away from being able to <b>{action_label}</b>!\n\n"
+            "<blockquote>Tap <b>Verify with Fayda ID</b> below to unlock clear photos, liking, and chatting.</blockquote>"
+        )
+
+    kb = fayda_gate_keyboard(is_authenticated=session.is_authenticated)
+    if isinstance(event, CallbackQuery):
+        if event.message:
+            await rich_answer(event.message, text, reply_markup=kb)
+        await event.answer("Fayda verification required 🪪", show_alert=False)
+    else:
+        await rich_answer(event, text, reply_markup=kb)
+    return None

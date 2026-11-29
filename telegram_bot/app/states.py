@@ -8,6 +8,10 @@ class AuthStates(StatesGroup):
     waiting_for_otp = State()
 
 
+class VerificationStates(StatesGroup):
+    waiting_for_fayda_id = State()
+
+
 class OnboardingStates(StatesGroup):
     waiting_for_first_name = State()
     waiting_for_dob = State()

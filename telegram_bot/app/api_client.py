@@ -295,13 +295,19 @@ class BackendApiClient:
     # Identity Verification (Fayda)
     # ------------------------------------------------------------------
     async def start_verification(
-        self, session: UserSession, provider: str = "FAYDA"
+        self,
+        session: UserSession,
+        provider: str = "FAYDA",
+        fayda_id_number: Optional[str] = None,
     ) -> dict[str, Any]:
+        body: dict[str, Any] = {"provider": provider}
+        if fayda_id_number:
+            body["faydaIdNumber"] = fayda_id_number
         data = await self._request(
             "POST",
             "/verification/start",
             session=session,
-            json_body={"provider": provider},
+            json_body=body,
         )
         status = str(data.get("status") or ("VERIFIED" if data.get("isVerified") else "PENDING"))
         session.verification_status = status

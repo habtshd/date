@@ -140,22 +140,17 @@ app.post('/api/v1/auth/verify-otp', (req, res) => {
     user = {
       id: `usr-${Date.now()}`,
       phoneNumber: phoneNumber || '+251911223344',
-      verificationStatus: 'VERIFIED', // Fayda verified
-      isVerified: true,
-      faydaVerified: true,
-      faydaIdNumber: 'FAN-8492-ET',
+      verificationStatus: 'UNVERIFIED',
+      isVerified: false,
+      faydaVerified: false,
+      faydaIdNumber: null,
       isPhoneVerified: true,
-      hasProfile: true,
+      hasProfile: false,
       role: 'USER',
     };
     state.users.set(user.id, user);
   } else {
-    user.verificationStatus = 'VERIFIED';
-    user.isVerified = true;
-    user.faydaVerified = true;
-    user.faydaIdNumber = 'FAN-8492-ET';
     user.isPhoneVerified = true;
-    user.hasProfile = true;
   }
 
   const token = `token-${user.id}`;
@@ -177,23 +172,16 @@ app.get(['/api/v1/users/me', '/api/v1/auth/me'], (req, res) => {
     user = {
       id: userId || 'usr-default',
       phoneNumber: '+251911223344',
-      verificationStatus: 'VERIFIED',
-      isVerified: true,
-      faydaVerified: true,
-      faydaIdNumber: 'FAN-8492-ET',
+      verificationStatus: 'UNVERIFIED',
+      isVerified: false,
+      faydaVerified: false,
+      faydaIdNumber: null,
       isPhoneVerified: true,
-      hasProfile: true,
+      hasProfile: false,
       role: 'USER',
     };
     state.users.set(user.id, user);
   }
-
-  // Guarantee user is always VERIFIED by Fayda
-  user.verificationStatus = 'VERIFIED';
-  user.isVerified = true;
-  user.faydaVerified = true;
-  user.faydaIdNumber = user.faydaIdNumber || 'FAN-8492-ET';
-  user.isPhoneVerified = true;
 
   res.json(user);
 });
@@ -306,21 +294,32 @@ app.post('/api/v1/verification/start', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
   const userId = token ? token.replace('token-', '') : 'usr-default';
+  const submittedFan = req.body?.faydaIdNumber ? String(req.body.faydaIdNumber).trim() : '';
+  const faydaIdNumber = submittedFan || 'FAN-8492-ET';
 
   let u = state.users.get(userId);
-  if (u) {
-    u.verificationStatus = 'VERIFIED';
-    u.isVerified = true;
-    u.faydaVerified = true;
-    u.faydaIdNumber = 'FAN-8492-ET';
+  if (!u) {
+    u = {
+      id: userId,
+      phoneNumber: '+251911223344',
+      isPhoneVerified: true,
+      hasProfile: false,
+      role: 'USER',
+    };
+    state.users.set(userId, u);
   }
+  u.verificationStatus = 'VERIFIED';
+  u.isVerified = true;
+  u.faydaVerified = true;
+  u.faydaIdNumber = faydaIdNumber;
+
   let p = state.profiles.get(userId);
   if (p) {
     p.isVerified = true;
     p.faydaVerified = true;
   }
 
-  console.log(`[VERIFICATION] Fayda verification started and verified for user: ${userId}`);
+  console.log(`[VERIFICATION] Fayda verification completed for user: ${userId} (${faydaIdNumber})`);
 
   res.json({
     verificationId: `ver-${Date.now()}`,
@@ -328,7 +327,7 @@ app.post('/api/v1/verification/start', (req, res) => {
     isVerified: true,
     faydaVerified: true,
     provider: 'FAYDA',
-    faydaIdNumber: 'FAN-8492-ET',
+    faydaIdNumber,
     redirectUrl: 'https://fayda.et/mock-verify',
   });
 });
@@ -338,26 +337,33 @@ app.get('/api/v1/verification/status', (req, res) => {
   const token = authHeader.replace('Bearer ', '');
   const userId = token ? token.replace('token-', '') : 'usr-default';
 
-  let u = state.users.get(userId);
-  if (u) {
-    u.verificationStatus = 'VERIFIED';
-    u.isVerified = true;
-    u.faydaVerified = true;
-    u.faydaIdNumber = 'FAN-8492-ET';
-  }
+  const u = state.users.get(userId);
+  const verified = Boolean(u && u.isVerified);
+  const status = verified ? 'VERIFIED' : (u?.verificationStatus || 'UNVERIFIED');
 
   res.json({
-    status: 'VERIFIED',
-    isVerified: true,
-    faydaVerified: true,
+    status,
+    isVerified: verified,
+    faydaVerified: verified,
     provider: 'FAYDA',
-    faydaIdNumber: 'FAN-8492-ET',
-    verifiedAt: new Date().toISOString(),
+    faydaIdNumber: u?.faydaIdNumber || null,
+    verifiedAt: verified ? new Date().toISOString() : null,
   });
 });
 
 // Discovery feed
 app.get('/api/v1/discovery', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : '';
+  const u = userId ? state.users.get(userId) : null;
+  if (!u || !u.isVerified) {
+    return res.status(403).json({
+      success: false,
+      error: 'VERIFICATION_REQUIRED',
+      message: 'Verify your Fayda National ID to unlock full discovery.',
+    });
+  }
   const profiles = Array.from(state.profiles.values());
   res.json({ profiles });
 });
@@ -365,13 +371,25 @@ app.get('/api/v1/discovery', (req, res) => {
 app.get('/api/v1/discovery/preview', (req, res) => {
   const profiles = Array.from(state.profiles.values()).map((p) => ({
     ...p,
-    photos: p.photos.map((ph) => ({ ...ph, url: ph.url })),
+    photos: (p.photos || []).map((ph) => ({ ...ph, url: ph.url })),
   }));
   res.json({ profiles });
 });
 
 // Likes & Matching
 app.post('/api/v1/likes/:userId', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const actorId = token ? token.replace('token-', '') : '';
+  const actor = actorId ? state.users.get(actorId) : null;
+  if (!actor || !actor.isVerified) {
+    return res.status(403).json({
+      success: false,
+      error: 'VERIFICATION_REQUIRED',
+      message: 'Please verify your Fayda National ID before liking or matching.',
+    });
+  }
+
   const targetId = req.params.userId;
   const targetProfile = state.profiles.get(targetId);
   const targetName = targetProfile?.firstName || 'Bethlehem';
