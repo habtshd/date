@@ -171,7 +171,9 @@ async def step_first_name(message: Message, state: FSMContext) -> None:
 
 
 @router.message(OnboardingStates.waiting_for_dob, F.text)
-async def step_dob(message: Message, state: FSMContext) -> None:
+async def step_dob(
+    message: Message, state: FSMContext, store: SessionStore
+) -> None:
     dob = (message.text or "").strip()
     age = calculate_age(dob)
     if age is None:
@@ -182,6 +184,19 @@ async def step_dob(message: Message, state: FSMContext) -> None:
         return
 
     await state.update_data(dateOfBirth=dob)
+    if message.from_user:
+        session = await store.get(message.from_user.id)
+        if session.portal in ("MEN", "WOMEN"):
+            locked_gender = "MALE" if session.portal == "MEN" else "FEMALE"
+            await state.update_data(gender=locked_gender)
+            await state.set_state(OnboardingStates.waiting_for_city)
+            await rich_answer(
+                message,
+                "📍 Select your <b>Ethiopian City</b>:",
+                reply_markup=city_keyboard("ob_city"),
+            )
+            return
+
     await state.set_state(OnboardingStates.waiting_for_gender)
     await rich_answer(message, "⚧ Select your <b>Gender</b>:", reply_markup=gender_keyboard("ob_gender"))
 

@@ -122,25 +122,50 @@ async def cmd_myid(message: Message, settings: Settings) -> None:
 
 
 @router.message(Command("portal"))
-async def cmd_portal(message: Message, state: FSMContext, settings: Settings) -> None:
+async def cmd_portal(
+    message: Message, state: FSMContext, store: SessionStore, settings: Settings
+) -> None:
     await state.clear()
+    if message.from_user is None:
+        return
+    session = await store.get(message.from_user.id)
+    is_admin = settings.is_admin_user(message.from_user.id, message.from_user.username)
+    if session.is_verified and session.portal in ("MEN", "WOMEN") and not is_admin:
+        await rich_answer(
+            message,
+            f"{pe('🔒')} <b>Portal Locked by Fayda ID</b>\n\n"
+            "<blockquote>Your profile and portal are verified by Fayda National ID and cannot be changed.</blockquote>",
+            reply_markup=main_menu_inline_keyboard(
+                is_verified=True, is_authenticated=True, portal=session.portal
+            ),
+        )
+        return
     await send_portal_selector(
         message,
-        user_id=message.from_user.id if message.from_user else None,
-        username=message.from_user.username if message.from_user else None,
+        user_id=message.from_user.id,
+        username=message.from_user.username,
         settings=settings,
         remove_reply_kb=True,
     )
 
 
 @router.callback_query(F.data == "nav:portals")
-async def cb_portals(callback: CallbackQuery, state: FSMContext, settings: Settings) -> None:
+async def cb_portals(
+    callback: CallbackQuery, state: FSMContext, store: SessionStore, settings: Settings
+) -> None:
     await state.clear()
-    if callback.message:
+    if callback.from_user and callback.message:
+        session = await store.get(callback.from_user.id)
+        is_admin = settings.is_admin_user(callback.from_user.id, callback.from_user.username)
+        if session.is_verified and session.portal in ("MEN", "WOMEN") and not is_admin:
+            await callback.answer(
+                "Portal & gender are locked by Fayda verification.", show_alert=True
+            )
+            return
         await send_portal_selector(
             callback.message,
-            user_id=callback.from_user.id if callback.from_user else None,
-            username=callback.from_user.username if callback.from_user else None,
+            user_id=callback.from_user.id,
+            username=callback.from_user.username,
             settings=settings,
         )
     await callback.answer()
@@ -158,6 +183,13 @@ async def cb_select_portal(
         return
     portal = callback.data.split(":", 2)[2]
     session = await store.get(callback.from_user.id)
+    is_admin = settings.is_admin_user(callback.from_user.id, callback.from_user.username)
+
+    if session.is_verified and session.portal in ("MEN", "WOMEN") and portal != session.portal and not is_admin:
+        await callback.answer(
+            "Portal & gender are locked by Fayda verification.", show_alert=True
+        )
+        return
 
     if portal == "ADMIN":
         if not settings.is_admin_user(callback.from_user.id, callback.from_user.username):

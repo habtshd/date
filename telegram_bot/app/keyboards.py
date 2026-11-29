@@ -170,10 +170,9 @@ def main_menu_inline_keyboard(
                 style="success" if is_verified else "danger",
             ),
         ],
-        [
-            ibtn("Switch Portal", "nav:portals", emoji="🌐"),
-        ],
     ]
+    if not is_verified:
+        rows.append([ibtn("Switch Portal", "nav:portals", emoji="🌐")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

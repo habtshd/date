@@ -117,6 +117,12 @@ def test_inline_keyboards_swipe_and_copy_text() -> None:
 
     women_menu = main_menu_inline_keyboard(is_verified=True, is_authenticated=True, portal="WOMEN")
     assert "Swipe Men" in women_menu.inline_keyboard[0][0].text
+    all_callbacks = [b.callback_data for row in women_menu.inline_keyboard for b in row]
+    assert "nav:portals" not in all_callbacks
+
+    unverified_menu = main_menu_inline_keyboard(is_verified=False, is_authenticated=True, portal="MEN")
+    unverified_callbacks = [b.callback_data for row in unverified_menu.inline_keyboard for b in row]
+    assert "nav:portals" in unverified_callbacks
 
     non_admin_kb = portal_selector_keyboard(show_admin=False)
     assert len(non_admin_kb.inline_keyboard) == 2

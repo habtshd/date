@@ -68,43 +68,31 @@ async def cmd_start(
         session.admin_token = ""
         await store.save(session)
 
-    # Present portal selector when no portal selected yet (Admin button shown ONLY to admins)
-    if not session.portal:
+    # Once Fayda-verified in Men/Women portal (non-admin), portal & gender are locked:
+    # go straight to their verified portal without offering a portal switch.
+    if session.is_verified and session.portal in ("MEN", "WOMEN") and not show_admin:
         await rich_answer(
             message,
-            format_portal_selector(show_admin=show_admin),
-            reply_markup=portal_selector_keyboard(show_admin=show_admin),
+            format_hub_message(
+                phone=session.phone_number,
+                is_verified=session.is_verified,
+                is_authenticated=session.is_authenticated,
+                portal=session.portal,
+            ),
+            reply_markup=main_menu_inline_keyboard(
+                is_verified=session.is_verified,
+                is_authenticated=session.is_authenticated,
+                portal=session.portal,
+            ),
             message_effect_id=EFFECT_HEART,
         )
         return
 
-    if session.portal == "ADMIN":
-        from .admin import open_admin_portal_prompt
-
-        await open_admin_portal_prompt(
-            message,
-            state,
-            store,
-            api,
-            session,
-            settings,
-            username=message.from_user.username,
-        )
-        return
-
+    # Otherwise (unverified user or admin), detect ID/username and show Portal Selector
     await rich_answer(
         message,
-        format_hub_message(
-            phone=session.phone_number,
-            is_verified=session.is_verified,
-            is_authenticated=session.is_authenticated,
-            portal=session.portal,
-        ),
-        reply_markup=main_menu_inline_keyboard(
-            is_verified=session.is_verified,
-            is_authenticated=session.is_authenticated,
-            portal=session.portal,
-        ),
+        format_portal_selector(show_admin=show_admin),
+        reply_markup=portal_selector_keyboard(show_admin=show_admin),
         message_effect_id=EFFECT_HEART,
     )
 
