@@ -255,6 +255,7 @@ async def handle_fayda_qr_photo(
     try:
         qr_data = decode_fayda_qr_from_image(image_bytes)
     except FaydaQrError as exc:
+        logger.warning("Fayda QR photo scan failed: %s", exc)
         await rich_answer(
             message,
             f"❌ <b>Could Not Read Your Fayda Card</b>\n\n<blockquote>{exc}</blockquote>",
@@ -292,6 +293,7 @@ async def handle_fayda_qr_document(
     try:
         qr_data = decode_fayda_qr_from_image(image_bytes)
     except FaydaQrError as exc:
+        logger.warning("Fayda QR photo scan failed: %s", exc)
         await rich_answer(
             message,
             f"❌ <b>Could Not Read Your Fayda Card</b>\n\n<blockquote>{exc}</blockquote>",

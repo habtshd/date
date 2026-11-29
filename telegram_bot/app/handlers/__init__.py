@@ -15,6 +15,13 @@ from .posts import router as posts_router
 from .safety import router as safety_router
 from .settings import router as settings_router
 from .verification import router as verification_router
+from .helpers import (
+    AutoDeleteMenuMiddleware,
+    PRESERVE_CALLBACK_KEYWORDS,
+    _delete_message_best_effort,
+    _handle_callback_query,
+    should_preserve_callback_message,
+)
 
 
 def register_routers(dp: Dispatcher) -> None:

@@ -4,6 +4,8 @@ import io
 import json
 import zlib
 
+import base45
+import cbor2
 import pytest
 import qrcode
 from PIL import Image
@@ -113,3 +115,32 @@ def test_rejects_underage_and_blank_images() -> None:
     blank.save(buf, format="PNG")
     with pytest.raises(FaydaQrError, match="No readable QR code"):
         decode_fayda_qr_from_image(buf.getvalue())
+
+
+def test_decode_claim169_base45_zlib_cose_cbor_qr_image() -> None:
+    """Real MOSIP/Fayda Claim 169 QR format: Base45(zlib(COSE_Sign1(CWT({169: ...}))))."""
+    identity_169 = {
+        1: "5182903412894512",
+        3: "eng",
+        4: "Hanna Tesfaye Alemu",
+        8: 19980514,  # Claim 169 YYYYMMDD integer
+        9: 2,         # 2 = Female
+        10: "Woreda 05, Kirkos, Addis Ababa",
+        50: b"\x00\x01\x02biometric-bytes",
+    }
+    cwt_bytes = cbor2.dumps({1: "https://fayda.et", 169: identity_169})
+    cose_sign1 = cbor2.CBORTag(18, [b"\xa1\x01\x27", {}, cwt_bytes, b"sig"])
+    compressed = zlib.compress(cbor2.dumps(cose_sign1))
+    b45_str = "NCF:" + base45.b45encode(compressed).decode("ascii")
+
+    png_bytes = _make_qr_png(b45_str)
+    data = decode_fayda_qr_from_image(png_bytes)
+
+    assert data.raw_format == "BASE45_CBOR_CLAIM169"
+    assert data.fayda_id == "5182903412894512"
+    assert data.full_name == "Hanna Tesfaye Alemu"
+    assert data.first_name == "Hanna"
+    assert data.date_of_birth == "1998-05-14"
+    assert data.age is not None and data.age >= 27
+    assert data.gender == "FEMALE"
+    assert data.address == "Woreda 05, Kirkos, Addis Ababa"

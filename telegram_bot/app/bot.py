@@ -14,6 +14,7 @@ from aiogram.types import BotCommand
 from .api_client import BackendApiClient
 from .config import Settings, get_settings
 from .handlers import register_routers
+from .handlers.helpers import _delete_message_best_effort, _handle_callback_query
 from .storage import SessionStore
 from .telegraph import TelegraphService
 from .ws_listener import WebSocketManager
@@ -54,6 +55,7 @@ def create_dispatcher(
     dp["api"] = api
     dp["ws_manager"] = ws_manager
     dp["telegraph"] = telegraph or TelegraphService()
+    dp.callback_query.middleware(_handle_callback_query)
     register_routers(dp)
     return dp
 

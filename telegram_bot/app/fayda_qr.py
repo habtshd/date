@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Mapping
 import gzip
 import hashlib
 import io
@@ -148,22 +149,22 @@ def _check_adult(dob_iso: Optional[str]) -> Optional[int]:
     return age
 
 
-def _flatten_dict(d: dict[Any, Any], out: dict[str, Any] | None = None) -> dict[str, Any]:
+def _flatten_dict(d: Mapping[Any, Any], out: dict[str, Any] | None = None) -> dict[str, Any]:
     if out is None:
         out = {}
     for k, v in d.items():
         if isinstance(v, (bytes, bytearray)):
             continue
         k_str = str(k).lower()
-        if isinstance(v, dict):
+        if isinstance(v, Mapping):
             _flatten_dict(v, out)
-        elif isinstance(v, list) and v and isinstance(v[0], dict):
+        elif isinstance(v, (list, tuple)) and v and isinstance(v[0], Mapping):
             # W3C VC / MOSIP multilingual array e.g. [{"language": "amh", ...}, {"language": "eng", "value": "Abebe"}]
             chosen = next(
                 (
                     item
                     for item in v
-                    if isinstance(item, dict)
+                    if isinstance(item, Mapping)
                     and str(item.get("language") or item.get("lang") or "").lower().startswith("en")
                     and (item.get("value") or item.get("text"))
                 ),
@@ -246,7 +247,7 @@ def _try_parse_jwt(text: str) -> Optional[dict[str, Any]]:
         return None
 
 
-def _map_claim169_dict(raw_map: dict[Any, Any]) -> dict[str, Any]:
+def _map_claim169_dict(raw_map: Mapping[Any, Any]) -> dict[str, Any]:
     mapped: dict[str, Any] = {}
     for k, v in raw_map.items():
         if isinstance(k, int):
@@ -277,7 +278,7 @@ def _unwrap_cbor_obj(obj: Any, depth: int = 0) -> Optional[dict[str, Any]]:
             except Exception:
                 return None
         return _unwrap_cbor_obj(obj.value, depth + 1)
-    if isinstance(obj, list):
+    if isinstance(obj, (list, tuple)):
         # COSE_Sign1 is [protected_bstr, unprotected_map, payload_bstr, signature_bstr]
         if len(obj) == 4 and isinstance(obj[2], (bytes, bytearray)):
             payload_bytes = _try_decompress(bytes(obj[2])) or bytes(obj[2])
@@ -291,12 +292,12 @@ def _unwrap_cbor_obj(obj: Any, depth: int = 0) -> Optional[dict[str, Any]]:
                 if res_json:
                     return res_json
         for item in obj:
-            if isinstance(item, (dict, cbor2.CBORTag)):
+            if isinstance(item, (Mapping, cbor2.CBORTag, list, tuple)):
                 res = _unwrap_cbor_obj(item, depth + 1)
                 if res:
                     return res
         return None
-    if isinstance(obj, dict):
+    if isinstance(obj, Mapping):
         # Look for CWT claim 169 ("identity-data")
         for key169 in (169, "169", "identity-data", "identity_data"):
             if key169 in obj:
@@ -307,7 +308,7 @@ def _unwrap_cbor_obj(obj: Any, depth: int = 0) -> Optional[dict[str, Any]]:
                         inner_169 = cbor2.loads(dec_169)
                     except Exception:
                         inner_169 = _try_parse_json_bytes(dec_169)
-                if isinstance(inner_169, dict):
+                if isinstance(inner_169, Mapping):
                     mapped = _map_claim169_dict(inner_169)
                     # Preserve CWT issuer/sub if ID missing
                     if "faydaId" not in mapped and 2 in obj:
@@ -378,22 +379,23 @@ def decode_fayda_payload(raw_text: str, raw_bytes: bytes = b"") -> FaydaQrData:
     parsed_dict: Optional[dict[str, Any]] = None
 
     # 0. Base45 -> Zlib/Deflate -> CBOR Claim 169 / COSE_Sign1 / JSON (MOSIP & Fayda standard)
-    b45_raw = _try_decode_base45_candidates(text)
-    if b45_raw:
-        dec = _try_decompress(b45_raw) or b45_raw
-        parsed_dict = _try_parse_cbor_claim169(dec)
-        if parsed_dict:
-            fmt = "BASE45_CBOR_CLAIM169"
-        else:
-            parsed_dict = _try_parse_json_bytes(dec)
+    if not text.isdigit():
+        b45_raw = _try_decode_base45_candidates(text)
+        if b45_raw:
+            dec = _try_decompress(b45_raw) or b45_raw
+            parsed_dict = _try_parse_cbor_claim169(dec)
             if parsed_dict:
-                fmt = "BASE45_JSON"
+                fmt = "BASE45_CBOR_CLAIM169"
             else:
-                decoded_txt = dec.decode("utf-8", errors="ignore").strip()
-                if any(c.isalnum() for c in decoded_txt):
-                    text = decoded_txt
-                    data_bytes = dec
-                    fmt = "BASE45_TEXT"
+                parsed_dict = _try_parse_json_bytes(dec)
+                if parsed_dict:
+                    fmt = "BASE45_JSON"
+                else:
+                    decoded_txt = dec.decode("utf-8", errors="ignore").strip()
+                    kv_b45 = _parse_key_value_text(decoded_txt)
+                    if kv_b45:
+                        parsed_dict = kv_b45
+                        fmt = "BASE45_KEY_VALUE"
 
     # 1. Direct JSON
     if not parsed_dict:

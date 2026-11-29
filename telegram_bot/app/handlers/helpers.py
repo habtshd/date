@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Optional
+from typing import Any, Awaitable, Callable, Optional
 
-from aiogram.exceptions import TelegramBadRequest
+from aiogram import BaseMiddleware, Bot
+from aiogram.exceptions import (
+    TelegramAPIError,
+    TelegramBadRequest,
+    TelegramForbiddenError,
+)
 from aiogram.fsm.context import FSMContext
 from aiogram.types import (
     CallbackQuery,
@@ -15,6 +20,7 @@ from aiogram.types import (
     InputMediaPhoto,
     LinkPreviewOptions,
     Message,
+    TelegramObject,
 )
 
 from ..api_client import ApiError, BackendApiClient
@@ -117,6 +123,8 @@ async def send_or_swipe_card(
     send_markup = reply_markup if _PREMIUM_EMOJI_SUPPORTED else strip_button_custom_emojis(reply_markup)
 
     # Try smooth in-place swipe on existing photo message
+    if edit_in_place:
+        setattr(target, "_edited_in_place", True)
     if edit_in_place and target.photo and _is_valid_remote_photo(photo_url):
         media = InputMediaPhoto(
             media=str(photo_url),
@@ -304,3 +312,253 @@ async def require_fayda_verified(
     else:
         await rich_answer(event, text, reply_markup=kb)
     return None
+
+
+# Keywords and markers for callbacks whose messages should NOT be deleted
+PRESERVE_CALLBACK_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "stage",
+        "next",
+        "code",
+        "resend",
+        "cancel",
+        "ordqty",
+    }
+)
+
+UNAUTHORIZED_ALERT_KEYWORDS: tuple[str, ...] = (
+    "required",
+    "unauthorized",
+    "admin",
+    "denied",
+    "forbidden",
+    "permission",
+    "not allowed",
+)
+
+
+def should_preserve_callback_message(
+    callback_data: Optional[str],
+    *,
+    is_unauthorized: bool = False,
+    is_failed: bool = False,
+    was_edited_in_place: bool = False,
+) -> bool:
+    """Return True if message should NOT be auto-deleted.
+
+    Preserves messages that update in-place or shouldn't be removed
+    (stage, next, code, resend, cancel, ordqty, and failed/unauthorized actions).
+    """
+    if is_unauthorized or is_failed or was_edited_in_place:
+        return True
+    if not callback_data:
+        return False
+    data_lower = callback_data.lower()
+    tokens = set(re.split(r"[:_\-\s]+", data_lower))
+    if any(k in tokens or k in data_lower for k in PRESERVE_CALLBACK_KEYWORDS):
+        return True
+    return False
+
+
+async def _delete_message_best_effort(
+    message_or_bot: Any,
+    chat_id: Optional[int | str] = None,
+    message_id: Optional[int] = None,
+) -> bool:
+    """Safely delete a Telegram message via deleteMessage, ignoring non-fatal deletion errors.
+
+    Safely ignores non-fatal errors such as messages older than 48 hours, already deleted messages,
+    or insufficient bot permissions.
+    """
+    bot: Optional[Bot] = None
+    target_chat_id = chat_id
+    target_msg_id = message_id
+
+    if isinstance(message_or_bot, Message):
+        bot = message_or_bot.bot
+        target_chat_id = message_or_bot.chat.id if message_or_bot.chat else None
+        target_msg_id = message_or_bot.message_id
+    elif hasattr(message_or_bot, "delete_message"):  # Bot instance
+        bot = message_or_bot
+    elif hasattr(message_or_bot, "message") and isinstance(message_or_bot.message, Message):  # CallbackQuery
+        bot = getattr(message_or_bot, "bot", None) or message_or_bot.message.bot
+        target_chat_id = message_or_bot.message.chat.id if message_or_bot.message.chat else None
+        target_msg_id = message_or_bot.message.message_id
+
+    if not bot or target_chat_id is None or target_msg_id is None:
+        return False
+
+    try:
+        await bot.delete_message(chat_id=target_chat_id, message_id=target_msg_id)
+        return True
+    except TelegramBadRequest as exc:
+        err = str(exc).lower()
+        # Non-fatal errors:
+        # - messages older than 48 hours ("message can't be deleted", "message is too old")
+        # - already deleted / not found ("message to delete not found")
+        # - cannot delete for everyone / invalid id
+        if any(
+            phrase in err
+            for phrase in (
+                "message to delete not found",
+                "message can't be deleted",
+                "message is too old",
+                "can't be deleted for everyone",
+                "chat not found",
+                "message_id_invalid",
+            )
+        ):
+            logger.debug("Non-fatal TelegramBadRequest deleting message %s: %s", target_msg_id, exc)
+            return False
+        logger.warning("TelegramBadRequest while deleting message %s: %s", target_msg_id, exc)
+        return False
+    except (TelegramForbiddenError, TelegramAPIError) as exc:
+        logger.debug("Non-fatal Telegram error deleting message %s: %s", target_msg_id, exc)
+        return False
+    except Exception as exc:
+        logger.debug("Non-fatal unexpected error in _delete_message_best_effort: %s", exc)
+        return False
+
+
+async def _handle_callback_query(
+    handler_or_event: Any,
+    event_or_data: Any = None,
+    data: Optional[dict[str, Any]] = None,
+) -> Any:
+    """Dispatches the callback query, sends the next reply, and deletes the previous message best-effort.
+
+    Preserves messages that update in-place or shouldn't be removed (stage, next, code, resend,
+    cancel, ordqty, and failed/unauthorized actions), and safely ignores non-fatal Telegram deletion errors
+    (such as messages older than 48 hours).
+    """
+    if callable(handler_or_event) and isinstance(event_or_data, CallbackQuery):
+        handler = handler_or_event
+        event: CallbackQuery = event_or_data
+        call_data: dict[str, Any] = data or {}
+    elif isinstance(handler_or_event, CallbackQuery):
+        event = handler_or_event
+        handler = event_or_data if callable(event_or_data) else None
+        call_data = data or {}
+    else:
+        if callable(handler_or_event):
+            return await handler_or_event(event_or_data, data or {})
+        return None
+
+    cb_data = event.data or ""
+    message = event.message if isinstance(event.message, Message) else None
+
+    was_edited_in_place = False
+    action_unauthorized = False
+    action_failed = False
+
+    orig_answer = event.answer
+    orig_edit_text = message.edit_text if message else None
+    orig_edit_media = message.edit_media if message else None
+    orig_edit_caption = message.edit_caption if message else None
+    orig_edit_reply_markup = message.edit_reply_markup if message else None
+
+    async def wrapped_answer(*args: Any, **kwargs: Any) -> Any:
+        nonlocal action_unauthorized, action_failed
+        text = str(args[0]) if args else str(kwargs.get("text") or "")
+        show_alert = bool(kwargs.get("show_alert", False))
+        text_lower = text.lower()
+        if any(w in text_lower for w in UNAUTHORIZED_ALERT_KEYWORDS) or (
+            show_alert and any(w in text_lower for w in ("login", "admin", "verify", "error", "fail", "denied"))
+        ):
+            action_unauthorized = True
+        return await orig_answer(*args, **kwargs)
+
+    async def wrapped_edit_text(*args: Any, **kwargs: Any) -> Any:
+        nonlocal was_edited_in_place
+        was_edited_in_place = True
+        if message:
+            setattr(message, "_edited_in_place", True)
+        assert orig_edit_text is not None
+        return await orig_edit_text(*args, **kwargs)
+
+    async def wrapped_edit_media(*args: Any, **kwargs: Any) -> Any:
+        nonlocal was_edited_in_place
+        was_edited_in_place = True
+        if message:
+            setattr(message, "_edited_in_place", True)
+        assert orig_edit_media is not None
+        return await orig_edit_media(*args, **kwargs)
+
+    async def wrapped_edit_caption(*args: Any, **kwargs: Any) -> Any:
+        nonlocal was_edited_in_place
+        was_edited_in_place = True
+        if message:
+            setattr(message, "_edited_in_place", True)
+        assert orig_edit_caption is not None
+        return await orig_edit_caption(*args, **kwargs)
+
+    async def wrapped_edit_reply_markup(*args: Any, **kwargs: Any) -> Any:
+        nonlocal was_edited_in_place
+        was_edited_in_place = True
+        if message:
+            setattr(message, "_edited_in_place", True)
+        assert orig_edit_reply_markup is not None
+        return await orig_edit_reply_markup(*args, **kwargs)
+
+    event.answer = wrapped_answer
+    if message:
+        message.edit_text = wrapped_edit_text  # type: ignore[method-assign]
+        message.edit_media = wrapped_edit_media  # type: ignore[method-assign]
+        message.edit_caption = wrapped_edit_caption  # type: ignore[method-assign]
+        message.edit_reply_markup = wrapped_edit_reply_markup  # type: ignore[method-assign]
+
+    try:
+        if handler:
+            result = await handler(event, call_data)
+        else:
+            result = None
+
+        if result is False:
+            action_failed = True
+        if call_data.get("unauthorized") or call_data.get("action_failed"):
+            action_unauthorized = True
+        if getattr(event, "_unauthorized", False):
+            action_unauthorized = True
+        if getattr(event, "_failed", False):
+            action_failed = True
+        if message and getattr(message, "_edited_in_place", False):
+            was_edited_in_place = True
+
+        return result
+    except Exception:
+        action_failed = True
+        raise
+    finally:
+        event.answer = orig_answer
+        if message:
+            if orig_edit_text is not None:
+                message.edit_text = orig_edit_text  # type: ignore[method-assign]
+            if orig_edit_media is not None:
+                message.edit_media = orig_edit_media  # type: ignore[method-assign]
+            if orig_edit_caption is not None:
+                message.edit_caption = orig_edit_caption  # type: ignore[method-assign]
+            if orig_edit_reply_markup is not None:
+                message.edit_reply_markup = orig_edit_reply_markup  # type: ignore[method-assign]
+
+        preserve = should_preserve_callback_message(
+            cb_data,
+            is_unauthorized=action_unauthorized,
+            is_failed=action_failed,
+            was_edited_in_place=was_edited_in_place,
+        )
+
+        if not preserve and message:
+            await _delete_message_best_effort(message)
+
+
+class AutoDeleteMenuMiddleware(BaseMiddleware):
+    """Aiogram middleware to auto-delete previous menu messages after dispatching callback query."""
+
+    async def __call__(
+        self,
+        handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
+        event: TelegramObject,
+        data: dict[str, Any],
+    ) -> Any:
+        return await _handle_callback_query(handler, event, data)
+
