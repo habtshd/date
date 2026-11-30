@@ -34,6 +34,7 @@ from ..keyboards import (
 from ..storage import SessionStore, UserSession
 from ..telegraph import TelegraphService
 from .helpers import (
+    check_or_require_100_percent_profile,
     ensure_user_ready,
     handle_api_error,
     require_fayda_verified,
@@ -136,6 +137,14 @@ async def load_and_show_feed(
     *,
     edit_in_place: bool = False,
 ) -> None:
+    # Ensure profile is 100% fulfilled before entering feed
+    sess, ok = await check_or_require_100_percent_profile(
+        target, store, api, session=session
+    )
+    if not ok or not sess:
+        return
+    session = sess
+
     is_preview = not (session.is_authenticated and session.is_verified)
     pref_gender = _preferred_gender_for_portal(session.portal, session.fayda_gender)
     profiles = await api.get_discovery(
@@ -166,13 +175,13 @@ async def cmd_discover(
     if message.from_user is None:
         return
     session = await store.get(message.from_user.id)
-    if session.is_authenticated:
-        try:
-            await api.get_me(session)
-        except ApiError:
-            pass
+    sess, ok = await check_or_require_100_percent_profile(
+        message, store, api, session=session
+    )
+    if not ok or not sess:
+        return
     try:
-        await load_and_show_feed(message, session, store, api, edit_in_place=False)
+        await load_and_show_feed(message, sess, store, api, edit_in_place=False)
     except ApiError as exc:
         await handle_api_error(message, exc, store, state)
 
@@ -186,24 +195,24 @@ async def cb_preview_feed(
     if callback.from_user is None:
         return
     session = await store.get(callback.from_user.id)
-    if session.is_authenticated:
-        try:
-            await api.get_me(session)
-        except ApiError:
-            pass
+    sess, ok = await check_or_require_100_percent_profile(
+        callback, store, api, session=session
+    )
+    if not ok or not sess:
+        return
     try:
-        pref_gender = _preferred_gender_for_portal(session.portal, session.fayda_gender)
+        pref_gender = _preferred_gender_for_portal(sess.portal, sess.fayda_gender)
         profiles = await api.get_discovery(
-            session, preview_only=True, preferred_gender=pref_gender
+            sess, preview_only=True, preferred_gender=pref_gender
         )
-        profiles = _strict_filter_profiles(profiles, pref_gender, session.user_id)
-        session.discovery_profiles = profiles
-        session.discovery_index = 0
-        session.discovery_photo_index = 0
-        await store.save(session)
+        profiles = _strict_filter_profiles(profiles, pref_gender, sess.user_id)
+        sess.discovery_profiles = profiles
+        sess.discovery_index = 0
+        sess.discovery_photo_index = 0
+        await store.save(sess)
         if callback.message:
             await show_current_profile(
-                callback.message, session, store, is_preview=True, edit_in_place=False
+                callback.message, sess, store, is_preview=True, edit_in_place=False
             )
     except ApiError as exc:
         await handle_api_error(callback, exc, store)
@@ -220,10 +229,15 @@ async def cb_refresh_feed(
     if callback.from_user is None:
         return
     session = await store.get(callback.from_user.id)
+    sess, ok = await check_or_require_100_percent_profile(
+        callback, store, api, session=session
+    )
+    if not ok or not sess:
+        return
     try:
         if callback.message:
             await load_and_show_feed(
-                callback.message, session, store, api, edit_in_place=True
+                callback.message, sess, store, api, edit_in_place=True
             )
     except ApiError as exc:
         await handle_api_error(callback, exc, store)

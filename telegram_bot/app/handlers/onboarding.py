@@ -9,7 +9,13 @@ from aiogram.types import CallbackQuery, Message
 
 from ..api_client import ApiError, BackendApiClient
 from ..constants import EFFECT_CONFETTI
-from ..formatters import calculate_age, format_my_profile, pe
+from ..formatters import (
+    calculate_age,
+    calculate_profile_completeness,
+    format_my_profile,
+    format_profile_incomplete_message,
+    pe,
+)
 from ..keyboards import (
     city_keyboard,
     gender_keyboard,
@@ -17,6 +23,7 @@ from ..keyboards import (
     main_menu_inline_keyboard,
     onboarding_photo_keyboard,
     profile_actions_keyboard,
+    profile_incomplete_keyboard,
     relationship_goal_keyboard,
     verification_prompt_keyboard,
 )
@@ -204,6 +211,50 @@ async def cb_edit_photo(
             callback.message,
             "📸 <b>Upload Profile Photo</b>\n\nSend a clear photo of yourself right here in Telegram.",
             reply_markup=onboarding_photo_keyboard(),
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "ob:edit_bio")
+async def cb_edit_bio(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(callback, store, api)
+    if not session:
+        return
+    await state.update_data(edit_only="bio")
+    await state.set_state(OnboardingStates.waiting_for_bio)
+    if callback.message:
+        await rich_answer(
+            callback.message,
+            f"{pe('✏️')} <b>Write Your Personal Bio</b>\n\n"
+            "Tell potential matches about who you are, what you do, and what you're looking for (at least 5 characters):\n\n"
+            "<i>(Type your bio and send it as a message)</i>",
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "ob:edit_goal")
+async def cb_edit_goal(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(callback, store, api)
+    if not session:
+        return
+    await state.update_data(edit_only="goal")
+    await state.set_state(OnboardingStates.waiting_for_goal)
+    if callback.message:
+        await rich_answer(
+            callback.message,
+            f"{pe('🎯')} <b>Select Your Relationship Goal</b>\n\n"
+            "What kind of connection are you hoping to find?",
+            reply_markup=relationship_goal_keyboard("ob_goal"),
         )
     await callback.answer()
 
