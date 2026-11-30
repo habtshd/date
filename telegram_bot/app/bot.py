@@ -24,20 +24,18 @@ async def register_bot_commands(bot: Bot) -> None:
     """Register slash commands shown in the Telegram client command menu."""
     await bot.set_my_commands(
         [
-            BotCommand(command="start", description="Choose Portal (Men / Women / Admin)"),
-            BotCommand(command="portal", description="Switch Portal"),
-            BotCommand(command="menu", description="Open active portal hub"),
-            BotCommand(command="discover", description="Swipe profiles"),
-            BotCommand(command="posts", description="Community posts & date ideas"),
-            BotCommand(command="matches", description="View your mutual matches"),
-            BotCommand(command="chats", description="Open private conversations"),
-            BotCommand(command="profile", description="View & edit your profile"),
-            BotCommand(command="verify", description="Fayda National ID verification"),
+            BotCommand(command="start", description="Welcome & Main Menu"),
+            BotCommand(command="menu", description="Open Main Menu"),
+            BotCommand(command="discover", description="Explore People"),
+            BotCommand(command="matches", description="Incoming Requests & Connections"),
+            BotCommand(command="chats", description="Open Private Chats"),
+            BotCommand(command="profile", description="My Account & Profile"),
+            BotCommand(command="verify", description="Fayda National ID Verification"),
             BotCommand(command="myid", description="Show your Telegram ID"),
             BotCommand(command="notifications", description="View alerts"),
-            BotCommand(command="settings", description="Account, blocks & logout"),
-            BotCommand(command="cancel", description="Cancel current form or chat"),
-            BotCommand(command="help", description="List all commands"),
+            BotCommand(command="settings", description="Privacy, blocks & settings"),
+            BotCommand(command="cancel", description="Cancel current action"),
+            BotCommand(command="help", description="Help & Information Guides"),
         ]
     )
 

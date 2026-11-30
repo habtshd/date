@@ -70,25 +70,23 @@ async def show_current_profile(
 
     profile = profiles[idx]
     target_user_id = str(profile.get("userId") or profile.get("id") or "")
-    urls = extract_photo_urls(profile)
+    is_private_photo = bool(profile.get("isPrivatePhoto") or str(profile.get("photoVisibility") or "").upper() == "PRIVATE")
+    urls = extract_photo_urls(profile) if not is_private_photo else []
     photo_total = len(urls)
     photo_idx = session.discovery_photo_index % photo_total if photo_total else 0
-    photo_url = extract_photo_url(profile, photo_idx)
+    photo_url = extract_photo_url(profile, photo_idx) if not is_private_photo else None
 
-    text = format_discovery_card(
+    # Format card exactly matching Section 6 of Project Spec
+    text = format_spec_discovery_card(
         profile,
         idx,
         len(profiles),
-        is_preview=is_preview,
-        photo_index=photo_idx,
-        photo_total=max(1, photo_total),
+        is_private_photo=is_private_photo,
     )
-    kb = discovery_card_keyboard(
+    kb = spec_discovery_card_keyboard(
         target_user_id,
-        is_preview=is_preview,
-        photo_index=photo_idx,
-        photo_total=photo_total,
-        is_authenticated=session.is_authenticated,
+        has_private_photos=is_private_photo,
+        has_photo_permission=not is_private_photo,
     )
     await send_or_swipe_card(
         target,
@@ -241,6 +239,9 @@ async def cb_next_profile(
     if callback.from_user is None:
         return
     session = await store.get(callback.from_user.id)
+    session.discovery_index += 1
+    session.discovery_photo_index = 0
+    await store.save(session)
     if callback.message:
         await show_current_profile(
             callback.message,
@@ -249,6 +250,105 @@ async def cb_next_profile(
             is_preview=not (session.is_authenticated and session.is_verified),
             edit_in_place=False,
         )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("conn:req:"))
+async def cb_conn_request(
+    callback: CallbackQuery,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(callback, store, api)
+    if not session or not callback.message:
+        return
+    if not session.is_verified:
+        await require_fayda_verified(callback, store, api, action_label="send interest requests")
+        return
+
+    target_user_id = callback.data.split(":", 2)[2]
+    try:
+        res = await api.create_connection_request(session, target_user_id)
+        req = res.get("request") or {}
+        ref = req.get("reference", "CR-000")
+        target_name = req.get("targetName", "this member")
+        await rich_answer(
+            callback.message,
+            f"{pe('❤️')} <b>Interest Sent to {target_name}!</b>\n\n"
+            f"• <b>Connection Reference:</b> <code>{ref}</code>\n"
+            "• A private connection request has been delivered to their Telegram.\n"
+            "• If they accept, you will receive a notification to complete the connection unlocking.\n\n"
+            "<blockquote>Zero charge for sending interest. Payment (150 ETB) is only requested after the recipient explicitly accepts.</blockquote>",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [ibtn("Next Profile", "disc:next", emoji="➡️", style="primary")],
+                    back_to_menu_row(),
+                ]
+            ),
+        )
+        await callback.answer("Interest sent! ❤️", show_alert=False)
+    except ApiError as exc:
+        await handle_api_error(callback, exc, store)
+
+
+@router.callback_query(F.data.startswith("disc:details:"))
+async def cb_disc_details(
+    callback: CallbackQuery,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(callback, store, api)
+    if not session or not callback.message:
+        return
+
+    target_user_id = callback.data.split(":", 2)[2]
+    profile = next(
+        (p for p in session.discovery_profiles if str(p.get("userId") or p.get("id")) == target_user_id),
+        None,
+    )
+    if not profile:
+        await callback.answer("Profile details not found", show_alert=True)
+        return
+
+    name = escape(str(profile.get("firstName") or profile.get("displayName") or "Member"))
+    age = profile.get("age") or "24"
+    city = escape(str(profile.get("city") or profile.get("location") or "Addis Ababa"))
+    education = escape(str(profile.get("education") or profile.get("educationalBackground") or "University Graduate"))
+    profession = escape(str(profile.get("profession") or profile.get("occupation") or "Professional"))
+    religion = escape(str(profile.get("religion") or profile.get("religiousAffiliation") or "Christian (Orthodox)"))
+    lifestyle = escape(str(profile.get("lifestyle") or "Active & Balanced"))
+    bio = escape(str(profile.get("bio") or "Looking for a genuine, lasting connection."))
+
+    raw_interests = profile.get("interests") or []
+    interests_str = ", ".join(
+        escape(str(i.get("name") if isinstance(i, dict) else i)) for i in raw_interests
+    ) or "Reading, Travelling, Family"
+
+    is_private = bool(profile.get("isPrivatePhoto") or str(profile.get("photoVisibility") or "").upper() == "PRIVATE")
+    photo_line = "🔒 Private Photos (Consent required to view)" if is_private else "🌐 Public Photos"
+
+    details_text = (
+        "━━━━━━━━━━━━━━━━\n"
+        f"{pe('👤')} <b>DETAILED PROFILE: {name}</b>\n"
+        "━━━━━━━━━━━━━━━━\n\n"
+        f"• <b>Age:</b> {age}\n"
+        f"• <b>Location:</b> {city}\n"
+        f"• <b>Education:</b> {education}\n"
+        f"• <b>Profession:</b> {profession}\n"
+        f"• <b>Religion:</b> {religion}\n"
+        f"• <b>Lifestyle:</b> {lifestyle}\n"
+        f"• <b>Interests:</b> {interests_str}\n"
+        f"• <b>Photo Visibility:</b> {photo_line}\n\n"
+        f"<b>About {name}:</b>\n"
+        f"<blockquote>{bio}</blockquote>\n"
+        "━━━━━━━━━━━━━━━━"
+    )
+    kb = spec_discovery_card_keyboard(
+        target_user_id,
+        has_private_photos=is_private,
+        has_photo_permission=not is_private,
+    )
+    await rich_answer(callback.message, details_text, reply_markup=kb)
     await callback.answer()
 
 
