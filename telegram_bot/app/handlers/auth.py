@@ -111,8 +111,8 @@ async def cb_start_auth(callback: CallbackQuery, state: FSMContext) -> None:
         await rich_answer(
             callback.message,
             f"{title}\n\n"
-            "Tap <b>Share My Phone Number</b> below or type it directly "
-            "(e.g. <code>+251911223344</code> or <code>0911223344</code>).",
+            "Tap <b>📲 Share My Phone Number</b> below for <b>instant verification</b> (no SMS OTP required) "
+            "or type your number directly (e.g. <code>+251911223344</code> or <code>0911223344</code>).",
             reply_markup=share_phone_keyboard(),
         )
     await callback.answer()
@@ -158,7 +158,120 @@ async def cancel_phone_input(
     )
 
 
+async def _complete_auth_success(
+    message: Message,
+    state: FSMContext,
+    session: Any,
+    api: BackendApiClient,
+    ws_manager: WebSocketManager,
+    notice_title: str = "Phone Verified!",
+) -> None:
+    await ws_manager.ensure_connected(session)
+
+    data = await state.get_data()
+    after_otp_fayda = bool(data.get("after_otp_verify_fayda"))
+
+    if after_otp_fayda and not session.is_verified:
+        from .verification import prompt_fayda_id_entry
+
+        await prompt_fayda_id_entry(message, state)
+        return
+
+    profile = None
+    try:
+        profile = await api.get_profile(session)
+    except ApiError:
+        pass
+
+    if profile is None or not session.has_profile:
+        await state.set_state(OnboardingStates.waiting_for_first_name)
+        await rich_answer(
+            message,
+            f"{pe('✅')} <b>{notice_title}</b>\n\n"
+            "Let's set up your dating profile (Step 1 of 5).\n"
+            "What is your <b>First Name</b>?",
+            message_effect_id=EFFECT_CONFETTI,
+        )
+        return
+
+    await state.clear()
+    await rich_answer(
+        message,
+        format_hub_message(
+            phone=session.phone_number,
+            is_verified=session.is_verified,
+            is_authenticated=session.is_authenticated,
+            portal=session.portal,
+        ),
+        reply_markup=main_menu_inline_keyboard(
+            is_verified=session.is_verified,
+            is_authenticated=session.is_authenticated,
+            portal=session.portal,
+        ),
+        message_effect_id=EFFECT_CONFETTI,
+    )
+
+
 @router.message(AuthStates.waiting_for_phone, F.contact)
+async def process_contact(
+    message: Message,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+    settings: Settings,
+    ws_manager: WebSocketManager,
+) -> None:
+    if message.from_user is None or message.contact is None:
+        return
+
+    # Verify the shared contact actually belongs to this Telegram user (anti-spoofing)
+    if message.contact.user_id != message.from_user.id:
+        await rich_answer(
+            message,
+            "⚠️ <b>Security Notice:</b> Please share your own contact using the "
+            "<b>📲 Share My Phone Number</b> button below.",
+            reply_markup=share_phone_keyboard(),
+        )
+        return
+
+    raw_phone = message.contact.phone_number or ""
+    phone = normalize_ethiopian_phone(raw_phone, settings.default_country_code)
+    if not phone:
+        await rich_answer(
+            message,
+            "⚠️ Invalid phone number format in contact card. Please provide a valid Ethiopian number.",
+            reply_markup=share_phone_keyboard(),
+        )
+        return
+
+    clr = await message.answer("🔄 Verifying your phone number...", reply_markup=ReplyKeyboardRemove())
+    try:
+        await clr.delete()
+    except Exception:
+        pass
+
+    session = await store.get(message.from_user.id)
+    try:
+        session = await api.verify_telegram_contact(
+            session=session,
+            phone_number=phone,
+            telegram_user_id=message.from_user.id,
+            username=message.from_user.username,
+        )
+    except ApiError as exc:
+        await handle_api_error(message, exc, store, state)
+        return
+
+    await _complete_auth_success(
+        message,
+        state,
+        session,
+        api,
+        ws_manager,
+        notice_title="Phone Verified via Telegram!",
+    )
+
+
 @router.message(AuthStates.waiting_for_phone, F.text)
 async def process_phone(
     message: Message,
@@ -166,7 +279,7 @@ async def process_phone(
     api: BackendApiClient,
     settings: Settings,
 ) -> None:
-    raw_phone = message.contact.phone_number if message.contact else (message.text or "")
+    raw_phone = message.text or ""
     phone = normalize_ethiopian_phone(raw_phone, settings.default_country_code)
     if not phone:
         await rich_answer(
@@ -216,7 +329,6 @@ async def process_otp(
 
     data = await state.get_data()
     phone = str(data.get("phone_number") or "")
-    after_otp_fayda = bool(data.get("after_otp_verify_fayda"))
     session = await store.get(message.from_user.id)
 
     try:
@@ -225,46 +337,13 @@ async def process_otp(
         await handle_api_error(message, exc, store, state)
         return
 
-    await ws_manager.ensure_connected(session)
-
-    if after_otp_fayda and not session.is_verified:
-        from .verification import prompt_fayda_id_entry
-
-        await prompt_fayda_id_entry(message, state)
-        return
-
-    profile = None
-    try:
-        profile = await api.get_profile(session)
-    except ApiError:
-        pass
-
-    if profile is None or not session.has_profile:
-        await state.set_state(OnboardingStates.waiting_for_first_name)
-        await rich_answer(
-            message,
-            f"{pe('✅')} <b>Phone Verified!</b>\n\n"
-            "Let's set up your dating profile (Step 1 of 5).\n"
-            "What is your <b>First Name</b>?",
-            message_effect_id=EFFECT_CONFETTI,
-        )
-        return
-
-    await state.clear()
-    await rich_answer(
+    await _complete_auth_success(
         message,
-        format_hub_message(
-            phone=session.phone_number,
-            is_verified=session.is_verified,
-            is_authenticated=session.is_authenticated,
-            portal=session.portal,
-        ),
-        reply_markup=main_menu_inline_keyboard(
-            is_verified=session.is_verified,
-            is_authenticated=session.is_authenticated,
-            portal=session.portal,
-        ),
-        message_effect_id=EFFECT_CONFETTI,
+        state,
+        session,
+        api,
+        ws_manager,
+        notice_title="Phone Verified!",
     )
 
 

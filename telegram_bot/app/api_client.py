@@ -614,46 +614,6 @@ class BackendApiClient:
         await self.session_store.save(session)
         return session
 
-    async def verify_telegram_contact(
-        self,
-        session: UserSession,
-        phone_number: str,
-        telegram_user_id: int | str,
-        username: Optional[str] = None,
-    ) -> UserSession:
-        data = await self._request(
-            "POST",
-            "/auth/telegram-verify",
-            json_body={
-                "phoneNumber": phone_number,
-                "telegramUserId": str(telegram_user_id),
-                "username": username,
-            },
-            retry_on_401=False,
-        )
-        user_data = data.get("user") if isinstance(data.get("user"), dict) else data
-        session.access_token = str(data.get("accessToken") or "")
-        session.refresh_token = str(data.get("refreshToken") or "")
-        session.user_id = str(user_data.get("id") or session.user_id)
-        session.phone_number = str(user_data.get("phoneNumber") or phone_number)
-        session.verification_status = str(
-            user_data.get("verificationStatus")
-            or ("VERIFIED" if user_data.get("isVerified") else "UNVERIFIED")
-        )
-        session.has_profile = bool(user_data.get("hasProfile", False))
-        fayda_gender = str(
-            user_data.get("faydaGender")
-            or user_data.get("gender")
-            or (user_data.get("faydaProfile") or {}).get("gender")
-            or ""
-        ).upper()
-        if fayda_gender in ("MALE", "FEMALE"):
-            session.fayda_gender = fayda_gender
-            if session.portal != "ADMIN":
-                session.portal = "MEN" if fayda_gender == "MALE" else "WOMEN"
-        await self.session_store.save(session)
-        return session
-
     async def admin_get_metrics(self, session: UserSession) -> dict[str, Any]:
         data = await self._admin_request("GET", "/admin/metrics", session)
         return dict(data.get("metrics") or data)
