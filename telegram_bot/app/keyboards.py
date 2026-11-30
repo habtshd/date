@@ -777,3 +777,26 @@ def my_account_keyboard(is_verified: bool = False, photo_privacy: str = "PUBLIC"
         ]
     )
 
+
+def profile_incomplete_keyboard(completeness: dict[str, Any]) -> InlineKeyboardMarkup:
+    """Buttons allowing the user to complete whichever items are missing to reach 100%."""
+    rows: list[list[InlineKeyboardButton]] = []
+    missing = completeness.get("missing", [])
+
+    action_btns: list[InlineKeyboardButton] = []
+    for it in missing:
+        cb = it.get("action_cb")
+        lbl = it.get("action_label")
+        if cb and lbl:
+            action_btns.append(ibtn(lbl, cb, style="primary"))
+
+    for i in range(0, len(action_btns), 2):
+        rows.append(action_btns[i : i + 2])
+
+    rows.append([
+        ibtn("View My Profile", "nav:profile", emoji="👤"),
+        ibtn("Home Hub", "nav:menu", emoji="🏠"),
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+

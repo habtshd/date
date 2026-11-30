@@ -294,15 +294,52 @@ async def step_city(callback: CallbackQuery, state: FSMContext) -> None:
 
 
 @router.message(OnboardingStates.waiting_for_bio, F.text)
-async def step_bio(message: Message, state: FSMContext) -> None:
+async def step_bio(
+    message: Message,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
     raw = (message.text or "").strip()
-    bio = None if raw in ("-", "skip", "Skip") else raw[:500]
+    bio = None if raw in ("-", "skip", "Skip", "/skip") else raw[:500]
     await state.update_data(bio=bio)
-    await state.set_state(OnboardingStates.waiting_for_goal)
+
+    session = await store.get(message.from_user.id if message.from_user else 0)
+    data = await state.get_data()
+
+    if bio and session:
+        try:
+            await api.save_profile(session, {"bio": bio}, is_update=True)
+        except ApiError:
+            pass
+
+    if data.get("edit_only") == "profile":
+        await state.clear()
+        await rich_answer(
+            message,
+            f"{pe('✅')} <b>Profile updated!</b>",
+            reply_markup=main_menu_inline_keyboard(
+                session.is_verified, is_authenticated=True, portal=session.portal
+            ),
+        )
+        return
+
+    # Move to Step 3: Interests
+    try:
+        available = await api.get_interests(session)
+    except Exception:
+        available = []
+
+    await state.update_data(available_interests=available, selected_interests=[])
+    await state.set_state(OnboardingStates.selecting_interests)
     await rich_answer(
         message,
-        f"{pe('🎯')} What is your <b>Relationship Goal</b>?",
-        reply_markup=relationship_goal_keyboard("ob_goal"),
+        f"{pe('✅')} <b>Bio Saved!</b>\n\n"
+        f"📊 <b>Profile Completion: 70%</b>\n"
+        f"<code>[███████░░░] 70%</code>\n\n"
+        f"{pe('✨')} <b>Step 3 of 4: Select Your Interests & Passions</b>\n"
+        "Tap at least <b>3 interests</b> below so we can find compatible matches, then tap <b>Continue</b>:",
+        reply_markup=interests_keyboard(available, set()),
     )
 
 
@@ -318,20 +355,9 @@ async def step_goal(
         return
     goal = callback.data.split(":", 1)[1]
     data = await state.get_data()
-    if session.is_verified or data.get("fayda_locked"):
-        payload: dict[str, object] = {"relationshipGoal": goal}
-        if data.get("bio") is not None:
-            payload["bio"] = data["bio"]
-    else:
-        payload = {
-            "firstName": data["firstName"],
-            "dateOfBirth": data["dateOfBirth"],
-            "gender": data["gender"],
-            "city": data["city"],
-            "relationshipGoal": goal,
-        }
-        if data.get("bio"):
-            payload["bio"] = data["bio"]
+    payload: dict[str, object] = {"relationshipGoal": goal}
+    if data.get("bio") is not None:
+        payload["bio"] = data["bio"]
 
     try:
         existing = await api.get_profile(session)
@@ -353,13 +379,17 @@ async def step_goal(
         await callback.answer("Saved")
         return
 
-    await state.set_state(OnboardingStates.waiting_for_pref_min_age)
+    # Move to Step 2: Bio
+    await state.set_state(OnboardingStates.waiting_for_bio)
     if callback.message:
         await rich_answer(
             callback.message,
-            f"{pe('✅')} Basic profile saved!\n\n"
-            "<b>Step 2 of 5: Dating Preferences</b>\n"
-            "Enter your <b>minimum preferred age</b> (18–65):",
+            f"{pe('✅')} <b>Relationship Goal Saved!</b>\n\n"
+            f"📊 <b>Profile Completion: 55%</b>\n"
+            f"<code>[█████░░░░░] 55%</code>\n\n"
+            f"{pe('✍️')} <b>Step 2 of 4: Tell matches about yourself (Bio)</b>\n"
+            "Write a few sentences describing your personality, passions, or what you are looking for.\n\n"
+            "<i>(Type your bio below, or send <code>/skip</code> to add it later)</i>",
         )
     await callback.answer()
 
@@ -581,9 +611,12 @@ async def save_interests(
     if callback.message:
         await rich_answer(
             callback.message,
-            f"{pe('✅')} Interests saved!\n\n"
-            "<b>Step 4 of 5: Profile Photo</b>\n"
-            "Send a photo of yourself now (or skip to finish).",
+            f"{pe('✅')} <b>Interests Saved!</b>\n\n"
+            f"📊 <b>Profile Completion: 85%</b>\n"
+            f"<code>[████████░░] 85%</code>\n\n"
+            f"{pe('📸')} <b>Final Step: Upload Your Profile Photo</b>\n"
+            "Send a clear, smiling photo of yourself to reach <b>100% Completion</b> and start matching!\n"
+            "<i>(Or tap Skip to complete later)</i>",
             reply_markup=onboarding_photo_keyboard(),
         )
     await callback.answer()
@@ -661,7 +694,9 @@ async def _finish_onboarding(
         summary = format_my_profile(profile, user, prefs)
         await rich_answer(
             message,
-            f"{pe('🎉')} <b>Profile Setup Complete! (Step 5 of 5)</b>\n\n{summary}",
+            f"{pe('🎉')} <b>Profile 100% Complete!</b>\n"
+            f"<code>[██████████] 100%</code>\n\n"
+            f"{pe('✨')} <b>Your Verified Profile is Live</b>\n\n{summary}",
             reply_markup=main_menu_inline_keyboard(
                 session.is_verified, is_authenticated=True, portal=session.portal
             ),
@@ -670,7 +705,9 @@ async def _finish_onboarding(
     else:
         await rich_answer(
             message,
-            f"{pe('🎉')} <b>Onboarding Complete!</b>",
+            f"{pe('🎉')} <b>Profile 100% Complete!</b>\n"
+            f"<code>[██████████] 100%</code>\n\n"
+            f"{pe('✨')} <b>Your profile is ready to explore matches!</b>",
             reply_markup=main_menu_inline_keyboard(
                 session.is_verified, is_authenticated=True, portal=session.portal
             ),

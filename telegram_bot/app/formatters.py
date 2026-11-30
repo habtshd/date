@@ -200,6 +200,154 @@ def format_discovery_card(
     return "\n".join(lines)
 
 
+def calculate_profile_completeness(
+    profile: dict[str, Any] | None = None,
+    user: dict[str, Any] | None = None,
+    session: Any = None,
+) -> dict[str, Any]:
+    """Calculate profile completeness percentage (0-100%) and breakdown of missing items."""
+    prof = profile or {}
+    usr = user or {}
+
+    # 1. Identity / Fayda Verification (40%)
+    is_verified = (
+        bool(session and getattr(session, "is_verified", False))
+        or bool(usr.get("isVerified"))
+        or str(usr.get("verificationStatus") or "").upper() == "VERIFIED"
+        or bool(usr.get("faydaVerified"))
+        or bool(prof.get("isVerified"))
+        or bool(prof.get("faydaVerified"))
+        or bool(prof.get("faydaLocked"))
+    )
+
+    # 2. Relationship Goal (15%)
+    goal = str(prof.get("relationshipGoal") or "").strip()
+    has_goal = bool(goal) and goal.upper() not in ("", "NONE")
+
+    # 3. Personal Bio (15%)
+    bio = str(prof.get("bio") or "").strip()
+    has_bio = bool(bio) and bio not in ("-", "skip", "Skip", "None") and len(bio) >= 5
+
+    # 4. Passions & Interests (15%)
+    interests = prof.get("interests") or []
+    has_interests = bool(interests) and len(interests) >= 1
+
+    # 5. Dating Photo (15%)
+    photos = prof.get("photos") or []
+    has_photo = bool(
+        photos
+        or prof.get("primaryPhoto")
+        or prof.get("primaryPhotoId")
+        or prof.get("photoUrl")
+        or prof.get("photo")
+    )
+
+    is_authed = bool(session and getattr(session, "is_authenticated", False))
+    verify_cb = "verify:start" if is_authed else "verify:gate_start"
+
+    items = [
+        {
+            "key": "identity",
+            "name": "Fayda National ID",
+            "weight": 40,
+            "fulfilled": is_verified,
+            "action_cb": verify_cb,
+            "action_label": "Verify Fayda ID 🪪",
+            "hint": "Name, age, gender, and city verified & locked by Fayda",
+        },
+        {
+            "key": "goal",
+            "name": "Relationship Goal",
+            "weight": 15,
+            "fulfilled": has_goal,
+            "action_cb": "ob:edit_goal",
+            "action_label": "Set Goal 🎯",
+            "hint": "Marriage, serious relationship, or casual dating",
+        },
+        {
+            "key": "bio",
+            "name": "Personal Bio",
+            "weight": 15,
+            "fulfilled": has_bio,
+            "action_cb": "ob:edit_bio",
+            "action_label": "Write Bio ✏️",
+            "hint": "Short introduction about who you are and what you enjoy",
+        },
+        {
+            "key": "interests",
+            "name": "Passions & Interests",
+            "weight": 15,
+            "fulfilled": has_interests,
+            "action_cb": "ob:edit_interests",
+            "action_label": "Choose Interests ✨",
+            "hint": "At least 3 passions (music, hiking, coffee, etc.)",
+        },
+        {
+            "key": "photo",
+            "name": "Dating Photo",
+            "weight": 15,
+            "fulfilled": has_photo,
+            "action_cb": "ob:edit_photo",
+            "action_label": "Upload Photo 📸",
+            "hint": "Clear, genuine photo of yourself",
+        },
+    ]
+
+    total_score = sum(it["weight"] for it in items if it["fulfilled"])
+    percentage = min(100, max(0, total_score))
+    is_complete = percentage == 100
+
+    completed_items = [it for it in items if it["fulfilled"]]
+    missing_items = [it for it in items if not it["fulfilled"]]
+
+    filled_blocks = min(10, max(0, int(round(percentage / 10))))
+    empty_blocks = 10 - filled_blocks
+    progress_bar = f"[{'█' * filled_blocks}{'░' * empty_blocks}] {percentage}%"
+
+    return {
+        "percentage": percentage,
+        "is_complete": is_complete,
+        "progress_bar": progress_bar,
+        "items": items,
+        "completed": completed_items,
+        "missing": missing_items,
+    }
+
+
+def format_profile_incomplete_message(
+    completeness: dict[str, Any],
+    action_label: str = "explore girls",
+) -> str:
+    """Format rich notice when profile is not 100% fulfilled."""
+    pct = completeness.get("percentage", 0)
+    bar = completeness.get("progress_bar", "[░░░░░░░░░░] 0%")
+    completed = completeness.get("completed", [])
+    missing = completeness.get("missing", [])
+
+    lines = [
+        f"{pe('🚫')} <b>100% Profile Completion Required</b>\n",
+        f"<blockquote>To <b>{escape(action_label)}</b>, your dating profile must be <b>100% fulfilled</b>. "
+        f"This ensures mutual trust, high match quality, and real authenticity across our community.</blockquote>\n",
+        f"📊 <b>Your Profile Completion: {pct}%</b>",
+        f"<code>{bar}</code>\n",
+    ]
+
+    if completed:
+        lines.append("<b>Completed Steps:</b>")
+        for it in completed:
+            lines.append(f"• {pe('✅')} <b>{it['name']}</b> ({it['weight']}%)")
+        lines.append("")
+
+    if missing:
+        lines.append("<b>Required to reach 100%:</b>")
+        for it in missing:
+            lines.append(f"• ❌ <b>{it['name']}</b> (+{it['weight']}%) — <i>{escape(it['hint'])}</i>")
+        lines.append("")
+
+    lines.append(f"{pe('💡')} <i>Tap the buttons below to complete your profile and start exploring!</i>")
+    return "\n".join(lines)
+
+
 def format_my_profile(profile: dict[str, Any], user: dict[str, Any], prefs: dict[str, Any]) -> str:
     """Format the user's own profile with rich Telegram HTML formatting."""
     full_name = escape(str(profile.get("fullName") or profile.get("firstName") or "Member"))
@@ -222,6 +370,11 @@ def format_my_profile(profile: dict[str, Any], user: dict[str, Any], prefs: dict
     )
     badge = f"{pe('✅')} Fayda Verified (Locked 🔒) {pe('🇪🇹')}" if is_verified else f"{pe('🪪')} Unverified"
 
+    completeness = calculate_profile_completeness(profile, user)
+    pct = completeness["percentage"]
+    bar = completeness["progress_bar"]
+    comp_badge = f"{pe('✅')} 100% Fulfilled" if pct == 100 else f"⚠️ {pct}% (100% required to explore)"
+
     interests_raw = profile.get("interests") or []
     interests_str = ", ".join(
         escape(str(i.get("name") if isinstance(i, dict) else i)) for i in interests_raw
@@ -243,6 +396,7 @@ def format_my_profile(profile: dict[str, Any], user: dict[str, Any], prefs: dict
         f"• <b>Gender:—</b> {escape(gender)}",
         f"• <b>Address:—</b> 📍 {address}",
         f"• <b>Status:—</b> {badge}",
+        f"• <b>Completeness:—</b> <code>{bar}</code> {comp_badge}",
     ]
     if bio:
         lines.append(f"\n<blockquote>{bio}</blockquote>")

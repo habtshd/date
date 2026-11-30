@@ -139,30 +139,24 @@ async def _complete_fayda_qr_verification(
         pass
 
     await store.save(session)
-    await state.clear()
+    await state.set_state(OnboardingStates.waiting_for_goal)
+    await state.update_data(fayda_locked=True)
 
     ref = (qr.verification and qr.verification.verification_reference) or "FID-VERIFIED"
     table_block = format_fayda_extraction_table(qr)
 
-    explore_label = "Explore Women" if session.portal == "MEN" else "Explore Men" if session.portal == "WOMEN" else "Start Exploring"
     await rich_answer(
         target,
         f"{pe('🪪')} <b>Fayda National Identity Verified</b> {pe('🇪🇹')}\n"
         f"<i>Verification Ref: <code>{escape(ref)}</code></i>\n\n"
         f"{table_block}\n\n"
-        f"<blockquote>🔒 <b>Official National ID:</b> Verified &amp; locked. Fake profiles and age spoofing are strictly prevented.</blockquote>",
-        reply_markup=InlineKeyboardMarkup(
-            inline_keyboard=[
-                [
-                    ibtn(explore_label, "nav:discover", emoji="🔍", style="success"),
-                    ibtn("My Profile", "nav:profile", emoji="👤", style="primary"),
-                ],
-                [
-                    ibtn("Upload Photo", "acc:manage_photos", emoji="📸"),
-                    ibtn("Home Hub", "nav:menu", emoji="🏠"),
-                ],
-            ]
-        ),
+        f"📊 <b>Profile Completion: 40%</b>\n"
+        f"<code>[████░░░░░░] 40%</code>\n"
+        f"• <b>40% Identity:</b> Name, Age, Gender, City (Locked by Fayda ✅)\n"
+        f"• <b>60% Dating Details:</b> Goal, Bio, Interests & Dating Photo.\n\n"
+        f"{pe('🎯')} <b>Step 1 of 4: What is your Relationship Goal?</b>\n"
+        "Select what you are looking for below to continue building your profile:",
+        reply_markup=relationship_goal_keyboard("ob_goal"),
         message_effect_id=EFFECT_CONFETTI,
     )
 
