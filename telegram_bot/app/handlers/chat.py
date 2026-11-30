@@ -68,7 +68,7 @@ async def _open_conversation_view(
         await rich_answer(
             target,
             f"🔒 <b>Conversation with {other_name} is Locked</b>\n\n"
-            f"<blockquote>To keep Sovereign Date intentional and spam-free, unlocking a new match "
+            f"<blockquote>To keep Agar intentional and spam-free, unlocking a new match "
             f"requires a one-time <b>{fee:.0f} ETB</b> payment.</blockquote>\n\n"
             "Choose a payment method below:",
             reply_markup=locked_conversation_keyboard(conversation_id, amount_etb=fee),

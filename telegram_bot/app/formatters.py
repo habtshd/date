@@ -84,7 +84,7 @@ def extract_photo_url(profile: dict[str, Any], photo_index: int = 0) -> str | No
 def format_portal_selector(show_admin: bool = False) -> str:
     """Format the portal entry screen (Men, Women, and Admin only for authorized IDs)."""
     lines = [
-        f"{pe('👑')} <b>Sovereign Date — Choose Your Portal</b>",
+        f"{pe('👑')} <b>Agar — Choose Your Portal</b>",
         f"<i>Ethiopia's Fayda-Verified Dating Platform {pe('🇪🇹')}</i>\n",
         f"• {pe('👤')} <b>Men's Portal:—</b> Men looking for verified Women",
         f"• {pe('💖')} <b>Women's Portal:—</b> Women looking for verified Men",
@@ -128,7 +128,7 @@ def format_hub_message(
         cta = "Explore features, preview profiles &amp; read posts — verify with Fayda anytime to chat!"
 
     return (
-        f"{portal_icon} <b>Sovereign Date — {portal_title}</b>\n\n"
+        f"{portal_icon} <b>Agar — {portal_title}</b>\n\n"
         f"• <b>Status:—</b> {status_line}\n"
         f"• <b>Discovery:—</b> {explore_desc}\n"
         f"• <b>Community Posts:—</b> Read Ethiopian date ideas &amp; stories.\n"
@@ -363,7 +363,7 @@ def format_notifications(items: list[dict[str, Any]]) -> str:
 def format_spec_welcome_message() -> str:
     """Welcoming message defined in Section 2 of Project Spec."""
     return (
-        f"<b>Welcome to Sovereign Date</b> {pe('❤️')}\n\n"
+        f"<b>Welcome to Agar</b> {pe('❤️')}\n\n"
         "A place where genuine connections begin.\n\n"
         "Discover people, express your interest, and build meaningful relationships in a secure environment.\n\n"
         f"<i>Explore the options below:</i>"
@@ -419,7 +419,7 @@ def format_spec_discovery_card(
 def format_info_how_it_works() -> str:
     """Section 2 / Information: How It Works."""
     return (
-        f"{pe('ℹ️')} <b>How Sovereign Date Works</b>\n\n"
+        f"{pe('ℹ️')} <b>How Agar Works</b>\n\n"
         "<b>1. Explore Available Information</b>\n"
         "Browse our community guidelines, membership tiers, safety principles, and FAQs freely without registration.\n\n"
         "<b>2. Fayda Identity Verification</b>\n"
@@ -436,8 +436,8 @@ def format_info_how_it_works() -> str:
 def format_info_about_us() -> str:
     """Section 2 / Information: About Us."""
     return (
-        f"{pe('📖')} <b>About Sovereign Date</b> {pe('🇪🇹')}\n\n"
-        "Sovereign Date is Ethiopia's premier identity-verified matchmaking platform, built exclusively for adult men and women seeking serious, marriage-oriented, and lasting relationships.\n\n"
+        f"{pe('📖')} <b>About Agar</b> {pe('🇪🇹')}\n\n"
+        "Agar is Ethiopia's premier identity-verified matchmaking platform, built exclusively for adult men and women seeking serious, marriage-oriented, and lasting relationships.\n\n"
         "<b>Our Mission:</b>\n"
         "• Eradicate fake profiles, catfishing, and impersonation through official Fayda National ID verification.\n"
         "• Create a respectful, culturally aligned environment upholding mutual consent and privacy.\n"

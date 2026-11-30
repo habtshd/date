@@ -155,6 +155,44 @@ app.post('/api/v1/auth/send-otp', (req, res) => {
   });
 });
 
+// Auth: Instant Telegram Contact Verification (No SMS required)
+app.post(['/api/v1/auth/telegram-verify', '/api/v1/auth/telegram-contact-verify'], (req, res) => {
+  const { phoneNumber, telegramUserId, username } = req.body || {};
+  if (!phoneNumber) {
+    return res.status(400).json({ success: false, message: 'Phone number required' });
+  }
+
+  let user = Array.from(state.users.values()).find((u) => u.phoneNumber === phoneNumber);
+  if (!user) {
+    user = {
+      id: `usr-${Date.now()}`,
+      phoneNumber: phoneNumber,
+      telegramUserId: telegramUserId ? String(telegramUserId) : null,
+      telegramUsername: username || null,
+      verificationStatus: 'UNVERIFIED',
+      isVerified: false,
+      faydaVerified: false,
+      faydaIdNumber: null,
+      isPhoneVerified: true,
+      hasProfile: false,
+      role: 'USER',
+    };
+    state.users.set(user.id, user);
+  } else {
+    user.isPhoneVerified = true;
+    if (telegramUserId) user.telegramUserId = String(telegramUserId);
+    if (username) user.telegramUsername = username;
+  }
+
+  console.log(`[AUTH] Telegram contact verified instantly for ${phoneNumber} (Telegram ID: ${telegramUserId || 'unknown'})`);
+  const token = `token-${user.id}`;
+  res.json({
+    accessToken: token,
+    refreshToken: `refresh-${user.id}`,
+    user,
+  });
+});
+
 // Auth: Register (alias)
 app.post('/api/v1/auth/register', (req, res) => {
   const { phoneNumber } = req.body || {};

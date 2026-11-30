@@ -240,7 +240,7 @@ async def cb_conn_payment_screen(
         "• <b>Status:</b> Accepted by recipient ✅\n"
         "• <b>Amount:</b> <b>150 ETB</b>\n\n"
         "<b>Payment Methods:</b>\n"
-        "• <b>Telebirr:</b> <code>0911223344</code> (Sovereign Match)\n"
+        "• <b>Telebirr:</b> <code>0911223344</code> (Agar Match)\n"
         "• <b>CBE Birr / CBE:</b> <code>1000123456789</code>\n\n"
         "<blockquote>This payment unlocks authorized mutual contact information exchange. Never charge for declined requests.</blockquote>"
     )

@@ -603,7 +603,10 @@ def settings_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 ibtn("Privacy & Terms", "settings:legal", emoji="📖"),
-                ibtn("Log Out", "auth:logout_confirm", emoji="👋", style="danger"),
+                ibtn("Log Out", "auth:logout_confirm", emoji="👋", style="primary"),
+            ],
+            [
+                ibtn("Unregister Me (Leave App)", "acc:delete_prompt", emoji="🚪", style="danger"),
             ],
             back_to_menu_row(),
         ]
@@ -768,7 +771,7 @@ def my_account_keyboard(is_verified: bool = False, photo_privacy: str = "PUBLIC"
                 ibtn("Blocked Users", "settings:blocks", emoji="🚫"),
             ],
             [
-                ibtn("Delete Account", "acc:delete_prompt", emoji="🗑️", style="danger"),
+                ibtn("Unregister Me (Delete Account)", "acc:delete_prompt", emoji="🚪", style="danger"),
             ],
             back_to_menu_row(),
         ]

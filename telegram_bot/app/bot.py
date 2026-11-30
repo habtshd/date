@@ -1,4 +1,4 @@
-"""Main entrypoint for the Sovereign Date Telegram Bot."""
+"""Main entrypoint for the Agar Telegram Bot."""
 
 from __future__ import annotations
 
@@ -35,6 +35,7 @@ async def register_bot_commands(bot: Bot) -> None:
             BotCommand(command="notifications", description="View alerts"),
             BotCommand(command="settings", description="Privacy, blocks & settings"),
             BotCommand(command="cancel", description="Cancel current action"),
+            BotCommand(command="unregister", description="Leave Agar & Delete Account"),
             BotCommand(command="help", description="Help & Information Guides"),
         ]
     )
@@ -91,7 +92,7 @@ async def main() -> None:
     await register_bot_commands(bot)
     await ws_manager.restore_all()
 
-    logging.getLogger(__name__).info("Sovereign Date Telegram Bot starting polling...")
+    logging.getLogger(__name__).info("Agar Telegram Bot starting polling...")
     try:
         await dp.start_polling(bot)
     finally:

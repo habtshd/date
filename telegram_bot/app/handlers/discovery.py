@@ -34,6 +34,7 @@ from ..keyboards import (
 from ..storage import SessionStore, UserSession
 from ..telegraph import TelegraphService
 from .helpers import (
+    ensure_user_ready,
     handle_api_error,
     require_fayda_verified,
     rich_answer,

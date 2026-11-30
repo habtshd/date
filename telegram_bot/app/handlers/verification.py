@@ -231,7 +231,7 @@ async def cmd_verify(
         await rich_answer(
             message,
             f"{pe('✅')} <b>You're Verified! {pe('🇪🇹')}</b>\n\n"
-            "<blockquote>Your Fayda identity is confirmed and your profile is active across Sovereign Date.</blockquote>",
+            "<blockquote>Your Fayda identity is confirmed and your profile is active across Agar.</blockquote>",
             reply_markup=main_menu_inline_keyboard(
                 is_verified=True, is_authenticated=True, portal=session.portal
             ),

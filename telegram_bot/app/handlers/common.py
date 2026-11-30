@@ -343,7 +343,7 @@ async def cb_features(callback: CallbackQuery, store: SessionStore) -> None:
     verify_cb = "verify:start" if session.is_authenticated else "verify:gate_start"
     await rich_answer(
         callback.message,
-        f"{pe('🌟')} <b>How Sovereign Date Works</b>\n\n"
+        f"{pe('🌟')} <b>How Agar Works</b>\n\n"
         f"• {pe('🌐')} <b>3 Dedicated Portals:—</b> Men looking for Women, Women looking for Men, and Admin Command Desk.\n"
         f"• {pe('🔍')} <b>1. Explore &amp; Get Inspired:—</b> Preview profiles &amp; read Ethiopian community posts right away.\n"
         f"• {pe('🪪')} <b>2. Verify with Fayda ID:—</b> Confirm your Ethiopian National ID to unblur photos, like profiles, and prove you're real.\n"
@@ -534,8 +534,8 @@ async def cb_nav_settings(
 async def cmd_help(message: Message) -> None:
     await rich_answer(
         message,
-        f"{pe('🇪🇹')} <b>Sovereign Date — Commands</b>\n\n"
-        "• /start — Choose Portal (Men, Women, Admin)\n"
+        f"{pe('🇪🇹')} <b>Agar — Commands</b>\n\n"
+        "• /start — Welcome & Main Menu\n"
         "• /portal — Switch between Men, Women &amp; Admin portals\n"
         "• /menu — Open your active portal hub\n"
         "• /discover — Swipe profiles (Men→Women / Women→Men)\n"
@@ -544,6 +544,7 @@ async def cmd_help(message: Message) -> None:
         "• /matches — Mutual matches (Fayda verified)\n"
         "• /chats — Private chats &amp; 150 ETB unlock\n"
         "• /profile — View &amp; edit profile\n"
+        "• /unregister — Leave Agar &amp; delete account\n"
         "• /admin — Open Admin Command Portal\n"
         "• /settings — Account, blocks &amp; logout",
     )
@@ -978,23 +979,45 @@ async def cb_acc_privacy(
     await cb_info_privacy(callback)
 
 
-@router.callback_query(F.data == "acc:delete_prompt")
-async def cb_acc_delete_prompt(callback: CallbackQuery) -> None:
+@router.message(Command("unregister"))
+async def cmd_unregister(message: Message) -> None:
     await rich_answer(
-        callback.message,
-        "⚠️ <b>Delete Account Confirmation</b>\n\n"
-        "Are you sure you want to permanently delete your account?\n\n"
+        message,
+        "🚪 <b>Unregister Me — Leave Agar Dating</b>\n\n"
+        "Are you sure you want to unregister and leave Agar?\n\n"
         "• Your matchmaking profile will be permanently removed.\n"
-        "• Your uploaded photographs will be deleted.\n"
-        "• All active connection requests will be cancelled.\n\n"
+        "• Your uploaded photographs will be erased.\n"
+        "• All incoming and sent requests will be cancelled.\n"
+        "• Your Fayda verification lock on this account will be released.\n\n"
         "<b>This action cannot be undone.</b>",
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[
-                [ibtn("Yes, Delete My Account", "acc:delete_confirm", emoji="🗑️", style="danger")],
+                [ibtn("Yes, Unregister & Leave Agar", "acc:delete_confirm", emoji="🚪", style="danger")],
                 back_to_menu_row(),
             ]
         ),
     )
+
+
+@router.callback_query(F.data.in_({"acc:delete_prompt", "acc:unregister_prompt"}))
+async def cb_acc_delete_prompt(callback: CallbackQuery) -> None:
+    if callback.message:
+        await rich_answer(
+            callback.message,
+            "🚪 <b>Unregister Me — Leave Agar Dating</b>\n\n"
+            "Are you sure you want to unregister and leave Agar?\n\n"
+            "• Your matchmaking profile will be permanently removed.\n"
+            "• Your uploaded photographs will be erased.\n"
+            "• All incoming and sent requests will be cancelled.\n"
+            "• Your Fayda verification lock on this account will be released.\n\n"
+            "<b>This action cannot be undone.</b>",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [ibtn("Yes, Unregister & Leave Agar", "acc:delete_confirm", emoji="🚪", style="danger")],
+                    back_to_menu_row(),
+                ]
+            ),
+        )
     await callback.answer()
 
 
@@ -1014,11 +1037,15 @@ async def cb_acc_delete_confirm(
                 pass
         await store.delete(user.id)
 
-    await rich_answer(
-        callback.message,
-        "👋 <b>Your account has been deleted.</b>\n\n"
-        "All your personal data, photographs, and profile records have been permanently erased.\n\n"
-        "Thank you for being part of Sovereign Date. Tap /start anytime if you wish to return.",
-    )
-    await callback.answer("Account deleted")
+    if callback.message:
+        await rich_answer(
+            callback.message,
+            "👋 <b>You have successfully unregistered from Agar.</b>\n\n"
+            "All your personal profile data, photographs, and records have been permanently erased from our system.\n\n"
+            "Thank you for being part of Agar. Tap /start anytime if you wish to return.",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[[ibtn("Start Fresh", "nav:menu", emoji="✨", style="primary")]]
+            ),
+        )
+    await callback.answer("Unregistered from Agar")
 

@@ -249,7 +249,7 @@ async def step_dob(
         await message.answer("⚠️ Invalid format. Please use <code>YYYY-MM-DD</code> (e.g. <code>1999-05-14</code>).")
         return
     if age < 18:
-        await message.answer("🔞 You must be at least <b>18 years old</b> to join Sovereign Date.")
+        await message.answer("🔞 You must be at least <b>18 years old</b> to join Agar.")
         return
 
     await state.update_data(dateOfBirth=dob)

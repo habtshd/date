@@ -160,3 +160,52 @@ async def test_backend_client_connection_request_methods() -> None:
 
     await client.close()
     await store.close()
+
+
+@pytest.mark.asyncio
+async def test_cb_disc_details_renders_correctly() -> None:
+    from unittest.mock import AsyncMock, MagicMock
+    from aiogram.types import CallbackQuery, User, Message, Chat
+    from app.handlers.discovery import cb_disc_details
+
+    store = SessionStore(":memory:")
+    await store.init()
+    session = UserSession(
+        telegram_id=123,
+        access_token="token-test",
+        user_id="usr-test",
+        verification_status="VERIFIED",
+        discovery_profiles=[{
+            "userId": "usr-target-1",
+            "firstName": "Bethlehem",
+            "age": 25,
+            "city": "Bole, Addis Ababa",
+            "education": "Architect",
+            "profession": "Designer",
+            "religion": "Orthodox",
+            "interests": ["Music", "Reading"],
+            "bio": "Hello there!",
+            "isPrivatePhoto": False,
+        }],
+    )
+    await store.save(session)
+
+    callback = MagicMock(spec=CallbackQuery)
+    callback.data = "disc:details:usr-target-1"
+    callback.from_user = User(id=123, is_bot=False, first_name="Tester")
+    msg = MagicMock(spec=Message)
+    msg.chat = Chat(id=123, type="private")
+    msg.answer = AsyncMock()
+    callback.message = msg
+    callback.answer = AsyncMock()
+
+    api = AsyncMock(spec=BackendApiClient)
+    api.get_me.return_value = {"id": "usr-test", "phoneNumber": "+251911223344", "isVerified": True}
+
+    await cb_disc_details(callback, store, api)
+    callback.answer.assert_called_once()
+    msg.answer.assert_called_once()
+    sent_text = msg.answer.call_args[0][0]
+    assert "DETAILED PROFILE: Bethlehem" in sent_text
+    assert "Bole, Addis Ababa" in sent_text
+    await store.close()
