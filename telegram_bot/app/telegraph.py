@@ -24,8 +24,8 @@ class TelegraphService:
             resp = await client.post(
                 "https://api.telegra.ph/createAccount",
                 json={
-                    "short_name": "SovereignDate",
-                    "author_name": "Sovereign Date Ethiopia",
+                    "short_name": "Agar",
+                    "author_name": "Agar Ethiopia",
                 },
             )
             data = resp.json()
@@ -98,7 +98,7 @@ class TelegraphService:
                     json={
                         "access_token": token,
                         "title": title,
-                        "author_name": "Sovereign Date 🇪🇹",
+                        "author_name": "Agar 🇪🇹",
                         "content": nodes,
                         "return_content": False,
                     },

@@ -69,7 +69,7 @@ def test_my_account_keyboard_has_13_spec_options() -> None:
 
 def test_spec_welcome_message() -> None:
     msg = format_spec_welcome_message()
-    assert "Welcome to Sovereign Date" in msg
+    assert "Welcome to Agar" in msg
     assert "A place where genuine connections begin." in msg
     assert "Discover people, express your interest" in msg
 

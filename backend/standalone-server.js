@@ -1,8 +1,16 @@
+require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 
+process.on('uncaughtException', (err) => {
+  console.error('[UNCAUGHT EXCEPTION]', err);
+});
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('[UNHANDLED REJECTION]', reason);
+});
+
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 3001;
 
 app.use(cors({ origin: '*' }));
 app.use(express.json({ limit: '50mb' }));
@@ -1459,7 +1467,7 @@ app.post('/api/v1/admin/login', (req, res) => {
   res.json({
     success: true,
     accessToken: 'admin-token-standalone',
-    admin: { id: 'admin-1', role: 'ADMIN', email: req.body?.email || 'admin@sovereigndate.et' },
+    admin: { id: 'admin-1', role: 'ADMIN', email: req.body?.email || 'admin@agar.et' },
   });
 });
 

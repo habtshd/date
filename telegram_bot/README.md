@@ -1,4 +1,4 @@
-# Sovereign Date — Telegram Bot
+# Agar — Telegram Bot
 
 Python (`aiogram 3`) Telegram bot replacing the Flutter mobile client for the **Identity-Verified Ethiopian Dating Platform**.
 
