@@ -364,15 +364,30 @@ async def step_bio(
         except ApiError:
             pass
 
-    if data.get("edit_only") == "profile":
+    if data.get("edit_only") in ("profile", "bio"):
         await state.clear()
-        await rich_answer(
-            message,
-            f"{pe('✅')} <b>Profile updated!</b>",
-            reply_markup=main_menu_inline_keyboard(
-                session.is_verified, is_authenticated=True, portal=session.portal
-            ),
-        )
+        prof = await api.get_profile(session)
+        user_info = await api.get_me(session)
+        completeness = calculate_profile_completeness(prof, user_info, session)
+        if completeness["is_complete"]:
+            await rich_answer(
+                message,
+                f"{pe('🎉')} <b>Bio Saved! Your profile is now 100% complete!</b>\n\n"
+                f"<code>{completeness['progress_bar']}</code>\n\n"
+                "You can now explore girls freely!",
+                reply_markup=main_menu_inline_keyboard(
+                    session.is_verified, is_authenticated=True, portal=session.portal
+                ),
+                message_effect_id=EFFECT_CONFETTI,
+            )
+        else:
+            await rich_answer(
+                message,
+                f"{pe('✅')} <b>Bio saved!</b> (Profile: {completeness['percentage']}%)\n\n"
+                f"<code>{completeness['progress_bar']}</code>\n\n"
+                "<i>Complete the remaining items below to reach 100% and explore girls:</i>",
+                reply_markup=profile_incomplete_keyboard(completeness),
+            )
         return
 
     # Move to Step 3: Interests
@@ -417,16 +432,31 @@ async def step_goal(
         await handle_api_error(callback, exc, store, state)
         return
 
-    if data.get("edit_only") == "profile":
+    if data.get("edit_only") in ("profile", "goal"):
         await state.clear()
+        prof = await api.get_profile(session)
+        user_info = await api.get_me(session)
+        completeness = calculate_profile_completeness(prof, user_info, session)
         if callback.message:
-            await rich_answer(
-                callback.message,
-                f"{pe('✅')} <b>Profile updated!</b>",
-                reply_markup=main_menu_inline_keyboard(
-                    session.is_verified, is_authenticated=True, portal=session.portal
-                ),
-            )
+            if completeness["is_complete"]:
+                await rich_answer(
+                    callback.message,
+                    f"{pe('🎉')} <b>Relationship Goal Saved! Profile 100% complete!</b>\n\n"
+                    f"<code>{completeness['progress_bar']}</code>\n\n"
+                    "You can now explore girls freely!",
+                    reply_markup=main_menu_inline_keyboard(
+                        session.is_verified, is_authenticated=True, portal=session.portal
+                    ),
+                    message_effect_id=EFFECT_CONFETTI,
+                )
+            else:
+                await rich_answer(
+                    callback.message,
+                    f"{pe('✅')} <b>Relationship goal saved!</b> (Profile: {completeness['percentage']}%)\n\n"
+                    f"<code>{completeness['progress_bar']}</code>\n\n"
+                    "<i>Complete the remaining items below to reach 100% and explore girls:</i>",
+                    reply_markup=profile_incomplete_keyboard(completeness),
+                )
         await callback.answer("Saved")
         return
 
@@ -647,14 +677,29 @@ async def save_interests(
 
     if data.get("edit_only") == "interests":
         await state.clear()
+        prof = await api.get_profile(session)
+        user_info = await api.get_me(session)
+        completeness = calculate_profile_completeness(prof, user_info, session)
         if callback.message:
-            await rich_answer(
-                callback.message,
-                f"{pe('✅')} <b>Interests updated!</b>",
-                reply_markup=main_menu_inline_keyboard(
-                    session.is_verified, is_authenticated=True, portal=session.portal
-                ),
-            )
+            if completeness["is_complete"]:
+                await rich_answer(
+                    callback.message,
+                    f"{pe('🎉')} <b>Interests Saved! Profile 100% complete!</b>\n\n"
+                    f"<code>{completeness['progress_bar']}</code>\n\n"
+                    "You can now explore girls freely!",
+                    reply_markup=main_menu_inline_keyboard(
+                        session.is_verified, is_authenticated=True, portal=session.portal
+                    ),
+                    message_effect_id=EFFECT_CONFETTI,
+                )
+            else:
+                await rich_answer(
+                    callback.message,
+                    f"{pe('✅')} <b>Interests updated!</b> (Profile: {completeness['percentage']}%)\n\n"
+                    f"<code>{completeness['progress_bar']}</code>\n\n"
+                    "<i>Complete the remaining items below to reach 100% and explore girls:</i>",
+                    reply_markup=profile_incomplete_keyboard(completeness),
+                )
         await callback.answer("Saved")
         return
 
@@ -726,28 +771,40 @@ async def _finish_onboarding(
     data = await state.get_data()
     await state.clear()
 
-    if data.get("edit_only") == "photo":
-        await rich_answer(
-            message,
-            f"{pe('✅')} <b>Photo uploaded!</b>",
-            reply_markup=main_menu_inline_keyboard(
-                session.is_verified, is_authenticated=True, portal=session.portal
-            ),
-            message_effect_id=EFFECT_CONFETTI,
-        )
-        return
-
     profile = await api.get_profile(session)
     user = await api.get_me(session)
     prefs = await api.get_preferences(session)
+    completeness = calculate_profile_completeness(profile, user, session)
 
-    if profile:
-        summary = format_my_profile(profile, user, prefs)
+    if data.get("edit_only") == "photo":
+        if completeness["is_complete"]:
+            await rich_answer(
+                message,
+                f"{pe('🎉')} <b>Photo Uploaded! Profile 100% Complete!</b>\n\n"
+                f"<code>{completeness['progress_bar']}</code>\n\n"
+                "You can now explore girls freely!",
+                reply_markup=main_menu_inline_keyboard(
+                    session.is_verified, is_authenticated=True, portal=session.portal
+                ),
+                message_effect_id=EFFECT_CONFETTI,
+            )
+        else:
+            await rich_answer(
+                message,
+                f"{pe('✅')} <b>Photo uploaded!</b> (Profile: {completeness['percentage']}%)\n\n"
+                f"<code>{completeness['progress_bar']}</code>\n\n"
+                "<i>Complete the remaining items below to reach 100% and explore girls:</i>",
+                reply_markup=profile_incomplete_keyboard(completeness),
+            )
+        return
+
+    summary = format_my_profile(profile or {}, user or {}, prefs or {})
+    if completeness["is_complete"]:
         await rich_answer(
             message,
             f"{pe('🎉')} <b>Profile 100% Complete!</b>\n"
             f"<code>[██████████] 100%</code>\n\n"
-            f"{pe('✨')} <b>Your Verified Profile is Live</b>\n\n{summary}",
+            f"{pe('✨')} <b>Your Verified Profile is Live & Ready to Explore Girls!</b>\n\n{summary}",
             reply_markup=main_menu_inline_keyboard(
                 session.is_verified, is_authenticated=True, portal=session.portal
             ),
@@ -756,13 +813,10 @@ async def _finish_onboarding(
     else:
         await rich_answer(
             message,
-            f"{pe('🎉')} <b>Profile 100% Complete!</b>\n"
-            f"<code>[██████████] 100%</code>\n\n"
-            f"{pe('✨')} <b>Your profile is ready to explore matches!</b>",
-            reply_markup=main_menu_inline_keyboard(
-                session.is_verified, is_authenticated=True, portal=session.portal
-            ),
-            message_effect_id=EFFECT_CONFETTI,
+            f"{pe('⚠️')} <b>Profile Setup ({completeness['percentage']}%)</b>\n"
+            f"<code>{completeness['progress_bar']}</code>\n\n"
+            f"<blockquote>Note: Your profile must be <b>100% fulfilled</b> before you can explore girls.</blockquote>\n\n{summary}",
+            reply_markup=profile_incomplete_keyboard(completeness),
         )
 
     if not session.is_verified:

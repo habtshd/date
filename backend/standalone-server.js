@@ -456,11 +456,24 @@ app.put('/upload/*', (req, res) => {
 // Complete photo upload
 app.post('/api/v1/profile/photos/complete', (req, res) => {
   const { storageKey } = req.body || {};
-  res.json({
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : 'usr-default';
+  const newPhoto = {
     id: `photo-${Date.now()}`,
     storageKey,
-    url: `http://localhost:${PORT}/upload/${storageKey}`,
+    url: storageKey ? `http://localhost:${PORT}/upload/${storageKey}` : 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
     isPrimary: true,
+  };
+  const prof = state.profiles.get(userId);
+  if (prof) {
+    if (!prof.photos) prof.photos = [];
+    prof.photos.push(newPhoto);
+    prof.primaryPhoto = newPhoto;
+  }
+  res.json({
+    ...newPhoto,
+    photo: newPhoto,
   });
 });
 
@@ -628,6 +641,79 @@ function sanitizeProfilePhotos(profile, viewerId) {
   };
 }
 
+// Calculate 0-100% profile completeness
+function calculateProfileCompleteness(user, profile) {
+  let percentage = 0;
+  const missing = [];
+  const completed = [];
+
+  // 1. Identity / Fayda Verification (40%)
+  const isVerified = Boolean(
+    user?.isVerified ||
+    String(user?.verificationStatus || '').toUpperCase() === 'VERIFIED' ||
+    user?.faydaVerified ||
+    profile?.isVerified ||
+    profile?.faydaVerified ||
+    profile?.faydaLocked
+  );
+  if (isVerified) {
+    percentage += 40;
+    completed.push('Fayda National ID');
+  } else {
+    missing.push('Fayda National ID');
+  }
+
+  // 2. Relationship Goal (15%)
+  const goal = String(profile?.relationshipGoal || '').trim();
+  if (goal && !['', 'NONE'].includes(goal.toUpperCase())) {
+    percentage += 15;
+    completed.push('Relationship Goal');
+  } else {
+    missing.push('Relationship Goal');
+  }
+
+  // 3. Personal Bio (15%)
+  const bio = String(profile?.bio || '').trim();
+  if (bio && !['-', 'skip', 'Skip', 'None', '/skip'].includes(bio) && bio.length >= 5) {
+    percentage += 15;
+    completed.push('Personal Bio');
+  } else {
+    missing.push('Personal Bio');
+  }
+
+  // 4. Passions & Interests (15%)
+  const interests = profile?.interests || [];
+  if (Array.isArray(interests) && interests.length >= 1) {
+    percentage += 15;
+    completed.push('Passions & Interests');
+  } else {
+    missing.push('Passions & Interests');
+  }
+
+  // 5. Dating Photo (15%)
+  const photos = profile?.photos || [];
+  const hasPhoto = Boolean(
+    photos.length > 0 ||
+    profile?.primaryPhoto ||
+    profile?.primaryPhotoId ||
+    profile?.photoUrl ||
+    profile?.photo
+  );
+  if (hasPhoto) {
+    percentage += 15;
+    completed.push('Dating Photo');
+  } else {
+    missing.push('Dating Photo');
+  }
+
+  return {
+    percentage,
+    isComplete: percentage === 100,
+    missing,
+    completed,
+  };
+}
+
 // Discovery feed (enforces Fayda-verified opposite-gender filtering; falls back to ?preferredGender=FEMALE|MALE for guests)
 function filterProfilesByGender(list, preferredGender, excludeUserId = '') {
   const g = preferredGender ? String(preferredGender).toUpperCase() : '';
@@ -652,6 +738,7 @@ app.get('/api/v1/discovery', (req, res) => {
   const token = authHeader.replace('Bearer ', '');
   const userId = token ? token.replace('token-', '') : '';
   const u = userId ? state.users.get(userId) : null;
+  const p = userId ? state.profiles.get(userId) : null;
   if (!u || !u.isVerified) {
     return res.status(403).json({
       success: false,
@@ -659,6 +746,18 @@ app.get('/api/v1/discovery', (req, res) => {
       message: 'Verify your Fayda National ID to unlock full discovery.',
     });
   }
+
+  const completeness = calculateProfileCompleteness(u, p);
+  if (!completeness.isComplete) {
+    return res.status(403).json({
+      success: false,
+      error: 'PROFILE_INCOMPLETE',
+      message: 'Your profile must be 100% fulfilled to explore profiles.',
+      percentage: completeness.percentage,
+      missing: completeness.missing,
+    });
+  }
+
   const lockedGender = getLockedFaydaGender(userId);
   const enforcedPreferredGender = oppositeGender(lockedGender) || req.query?.preferredGender;
   const profiles = filterProfilesByGender(
@@ -673,6 +772,22 @@ app.get('/api/v1/discovery/preview', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
   const userId = token ? token.replace('token-', '') : '';
+  const u = userId ? state.users.get(userId) : null;
+  const p = userId ? state.profiles.get(userId) : null;
+
+  if (userId) {
+    const completeness = calculateProfileCompleteness(u, p);
+    if (!completeness.isComplete) {
+      return res.status(403).json({
+        success: false,
+        error: 'PROFILE_INCOMPLETE',
+        message: 'Your profile must be 100% fulfilled to explore profiles.',
+        percentage: completeness.percentage,
+        missing: completeness.missing,
+      });
+    }
+  }
+
   const lockedGender = userId ? getLockedFaydaGender(userId) : null;
   const enforcedPreferredGender = oppositeGender(lockedGender) || req.query?.preferredGender;
   const profiles = filterProfilesByGender(
