@@ -209,7 +209,9 @@ async def cb_edit_photo(
     if callback.message:
         await rich_answer(
             callback.message,
-            "📸 <b>Upload Profile Photo</b>\n\nSend a clear photo of yourself right here in Telegram.",
+            f"{pe('📸')} <b>Upload Personal Profile Photo</b>\n\n"
+            "Please send a clear, genuine photo of yourself from your camera or gallery.\n\n"
+            "⚠️ <i>Uploading a personal image is mandatory to fulfill 100% of your profile and explore girls.</i>",
             reply_markup=onboarding_photo_keyboard(),
         )
     await callback.answer()
@@ -710,9 +712,9 @@ async def save_interests(
             f"{pe('✅')} <b>Interests Saved!</b>\n\n"
             f"📊 <b>Profile Completion: 85%</b>\n"
             f"<code>[████████░░] 85%</code>\n\n"
-            f"{pe('📸')} <b>Final Step: Upload Your Profile Photo</b>\n"
-            "Send a clear, smiling photo of yourself to reach <b>100% Completion</b> and start matching!\n"
-            "<i>(Or tap Skip to complete later)</i>",
+            f"{pe('📸')} <b>Final Step: Upload Your Personal Profile Photo</b>\n"
+            "Send a clear photo of yourself to reach <b>100% Completion</b> and start exploring girls!\n\n"
+            "⚠️ <i>Uploading a personal image is mandatory.</i>",
             reply_markup=onboarding_photo_keyboard(),
         )
     await callback.answer()
@@ -748,15 +750,22 @@ async def upload_profile_photo(
 
 
 @router.callback_query(OnboardingStates.waiting_for_photo, F.data == "ob_photo:done")
-async def skip_profile_photo(
-    callback: CallbackQuery,
-    state: FSMContext,
-    store: SessionStore,
-    api: BackendApiClient,
-) -> None:
-    if callback.message:
-        await _finish_onboarding(callback.message, state, store, api, user_id=callback.from_user.id)
-    await callback.answer()
+async def skip_profile_photo(callback: CallbackQuery) -> None:
+    await callback.answer(
+        "⚠️ Uploading a personal image is mandatory to explore girls!",
+        show_alert=True,
+    )
+
+
+@router.message(OnboardingStates.waiting_for_photo, ~F.photo)
+async def reject_non_photo(message: Message) -> None:
+    await rich_answer(
+        message,
+        f"{pe('⚠️')} <b>Personal Photo Required</b>\n\n"
+        "Uploading a personal profile photo is <b>mandatory</b> and cannot be skipped.\n\n"
+        "📸 Please send a clear, genuine photo of yourself from your camera or gallery.",
+        reply_markup=onboarding_photo_keyboard(),
+    )
 
 
 async def _finish_onboarding(

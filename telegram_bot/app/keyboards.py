@@ -285,7 +285,8 @@ def interests_keyboard(
 def onboarding_photo_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [ibtn("Skip / Finish Setup", "ob_photo:done", emoji="✨", style="primary")]
+            [ibtn("Back to Profile", "nav:profile", emoji="👤")],
+            back_to_menu_row(),
         ]
     )
 
