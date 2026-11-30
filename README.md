@@ -91,10 +91,10 @@ Run all services (Database, Redis, S3 MinIO, Fastify API, Web App, Admin App, Ca
 docker-compose up -d --build
 ```
 
-- **User Web App**: `http://localhost:5173` (or `https://app.sovereigndate.et`)
-- **Admin Command Center**: `http://localhost:5174` (or `https://admin.sovereigndate.et`)
-- **Fastify API**: `http://localhost:3000` (or `https://api.sovereigndate.et`)
-- **MinIO Storage Console**: `http://localhost:9001` (user: `sovereign_minio`, pass: `sovereign_minio_secret`)
+- **User Web App**: `http://localhost:5173` (or `https://app.agar.et`)
+- **Admin Command Center**: `http://localhost:5174` (or `https://admin.agar.et`)
+- **Fastify API**: `http://localhost:3000` (or `https://api.agar.et`)
+- **MinIO Storage Console**: `http://localhost:9001` (user: `agar_minio`, pass: `agar_minio_secret`)
 
 ---
 
