@@ -166,7 +166,7 @@ class AdminApiService {
       return [
         {
           id: 'aud-01',
-          adminEmail: 'security@sovereigndate.et',
+          adminEmail: 'security@agar.et',
           action: 'VERIFICATION_APPROVED',
           targetId: 'u-55',
           details: 'Biometric liveness confirmed against Fayda registry.',

@@ -20,8 +20,8 @@ from ..fayda_qr import (
     mask_fayda_id,
 )
 from ..formatters import calculate_age, pe
-from ..keyboards import back_to_menu_row, ibtn, main_menu_inline_keyboard
-from ..states import VerificationStates
+from ..keyboards import back_to_menu_row, ibtn, main_menu_inline_keyboard, relationship_goal_keyboard
+from ..states import OnboardingStates, VerificationStates
 from ..storage import SessionStore, UserSession
 from .helpers import ensure_user_ready, handle_api_error, rich_answer
 
