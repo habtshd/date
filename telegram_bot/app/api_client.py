@@ -609,3 +609,126 @@ class BackendApiClient:
 
     async def admin_reset_conversations(self, session: UserSession) -> dict[str, Any]:
         return await self._admin_request("POST", "/payments/reset-conversations", session)
+
+    # -------------------------------------------------------------------------
+    # Talk Request & Mutual Consent System (Section 7)
+    # -------------------------------------------------------------------------
+    async def create_connection_request(
+        self, session: UserSession, target_user_id: str
+    ) -> dict[str, Any]:
+        """Create a Talk / Connection request (Step 1)."""
+        return await self._request(
+            "POST",
+            f"/connections/request/{target_user_id}",
+            session=session,
+        )
+
+    async def get_incoming_connection_requests(
+        self, session: UserSession
+    ) -> list[dict[str, Any]]:
+        """List incoming requests waiting for user's review (Step 1 recipient view)."""
+        data = await self._request("GET", "/connections/incoming", session=session)
+        return list(data.get("requests") or [])
+
+    async def get_sent_connection_requests(
+        self, session: UserSession
+    ) -> list[dict[str, Any]]:
+        """List requests sent by user."""
+        data = await self._request("GET", "/connections/sent", session=session)
+        return list(data.get("requests") or [])
+
+    async def respond_connection_request(
+        self, session: UserSession, request_id: str, action: str
+    ) -> dict[str, Any]:
+        """Accept, decline, or block a connection request (Step 3)."""
+        return await self._request(
+            "POST",
+            f"/connections/{request_id}/respond",
+            session=session,
+            json_body={"action": action},
+        )
+
+    async def pay_connection_request(
+        self,
+        session: UserSession,
+        request_id: str,
+        provider: str = "TELEBIRR",
+        reference: str = "",
+    ) -> dict[str, Any]:
+        """Verify payment and unlock contact exchange (Step 4 & 5)."""
+        return await self._request(
+            "POST",
+            f"/connections/{request_id}/pay",
+            session=session,
+            json_body={"provider": provider, "reference": reference},
+        )
+
+    async def get_unlocked_connections(
+        self, session: UserSession
+    ) -> list[dict[str, Any]]:
+        """List mutual connections with unlocked contact information (Step 6)."""
+        data = await self._request("GET", "/connections/unlocked", session=session)
+        return list(data.get("connections") or [])
+
+    # -------------------------------------------------------------------------
+    # Photo Privacy & Permissions (Section 5 & 8)
+    # -------------------------------------------------------------------------
+    async def set_photo_privacy(
+        self, session: UserSession, visibility: str
+    ) -> dict[str, Any]:
+        """Set user photo privacy to PUBLIC or PRIVATE."""
+        return await self._request(
+            "POST",
+            "/photos/privacy",
+            session=session,
+            json_body={"visibility": visibility},
+        )
+
+    async def get_photo_privacy(self, session: UserSession) -> str:
+        """Get user photo privacy."""
+        data = await self._request("GET", "/photos/privacy", session=session)
+        return str(data.get("visibility") or "PUBLIC")
+
+    async def request_photo_permission(
+        self, session: UserSession, owner_id: str
+    ) -> dict[str, Any]:
+        """Request permission to view private photographs (Section 8)."""
+        return await self._request(
+            "POST",
+            f"/photos/permissions/request/{owner_id}",
+            session=session,
+        )
+
+    async def get_incoming_photo_permissions(
+        self, session: UserSession
+    ) -> list[dict[str, Any]]:
+        """List incoming requests to view private photos."""
+        data = await self._request("GET", "/photos/permissions/incoming", session=session)
+        return list(data.get("permissions") or [])
+
+    async def respond_photo_permission(
+        self, session: UserSession, permission_id: str, action: str
+    ) -> dict[str, Any]:
+        """Allow or decline private photo permission request."""
+        return await self._request(
+            "POST",
+            f"/photos/permissions/{permission_id}/respond",
+            session=session,
+            json_body={"action": action},
+        )
+
+    async def get_photo_permission_status(
+        self, session: UserSession, owner_id: str
+    ) -> bool:
+        """Check if viewer has permission to view owner's private photos."""
+        data = await self._request(
+            "GET",
+            f"/photos/permissions/{owner_id}/status",
+            session=session,
+        )
+        return bool(data.get("granted", False))
+
+    async def delete_account(self, session: UserSession) -> dict[str, Any]:
+        """Permanently delete user profile and account data (Section 10 & 14)."""
+        return await self._request("DELETE", "/account", session=session)
+

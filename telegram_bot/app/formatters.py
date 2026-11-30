@@ -353,3 +353,169 @@ def format_notifications(items: list[dict[str, Any]]) -> str:
         blocks.append(f"{unread}{icon} <b>{title}</b>\n{body}")
     lines.append("<blockquote expandable>" + "\n\n".join(blocks) + "</blockquote>")
     return "\n".join(lines)
+
+
+# =============================================================================
+# PROJECT SPECIFICATION FORMATTERS
+# =============================================================================
+
+
+def format_spec_welcome_message() -> str:
+    """Welcoming message defined in Section 2 of Project Spec."""
+    return (
+        f"<b>Welcome to Sovereign Date</b> {pe('❤️')}\n\n"
+        "A place where genuine connections begin.\n\n"
+        "Discover people, express your interest, and build meaningful relationships in a secure environment.\n\n"
+        f"<i>Explore the options below:</i>"
+    )
+
+
+def format_spec_discovery_card(
+    profile: dict[str, Any],
+    index: int,
+    total: int,
+    is_private_photo: bool = False,
+) -> str:
+    """Profile card formatting matching Section 6 of Project Spec."""
+    name = escape(str(profile.get("firstName") or profile.get("displayName") or "Member"))
+    age = profile.get("age") or calculate_age(str(profile.get("dateOfBirth") or "")) or "24"
+    city = escape(str(profile.get("city") or profile.get("location") or "Addis Ababa"))
+    education = escape(str(profile.get("education") or profile.get("educationalBackground") or "University Graduate"))
+    profession = escape(str(profile.get("profession") or profile.get("occupation") or "Professional"))
+    religion = escape(str(profile.get("religion") or profile.get("religiousAffiliation") or "Christian (Orthodox)"))
+    
+    raw_interests = profile.get("interests") or ["Reading", "Travelling", "Volunteering"]
+    interests_list: list[str] = []
+    for item in raw_interests[:4]:
+        if isinstance(item, dict):
+            interests_list.append(escape(str(item.get("name") or item.get("id") or "")))
+        else:
+            interests_list.append(escape(str(item)))
+    interests_str = ", ".join(interests_list) if interests_list else "Reading, Travelling, Volunteering"
+
+    goal_raw = str(profile.get("relationshipGoal") or "MARRIAGE")
+    goal = RELATIONSHIP_GOALS.get(goal_raw.upper(), goal_raw.replace("_", " ").title())
+
+    photo_status = "🔒 Private Photos\nThis user has chosen to keep their photographs private." if is_private_photo else "Public"
+
+    return (
+        "━━━━━━━━━━━━━━━━\n"
+        f"{pe('❤️')} <b>PROFILE</b>\n"
+        "━━━━━━━━━━━━━━━━\n\n"
+        f"<b>Name:</b> {name}\n"
+        f"<b>Age:</b> {age}\n"
+        f"<b>Location:</b> {city}\n"
+        f"<b>Education:</b> {education}\n"
+        f"<b>Profession:</b> {profession}\n"
+        f"<b>Religion:</b> {religion}\n"
+        f"<b>Interests:</b> {interests_str}\n"
+        f"<b>Relationship goal:</b> {escape(goal)}\n\n"
+        f"📷 <b>Photos:</b> {photo_status}\n\n"
+        "━━━━━━━━━━━━━━━━\n"
+        f"<code>Profile {index + 1} of {total}</code>"
+    )
+
+
+def format_info_how_it_works() -> str:
+    """Section 2 / Information: How It Works."""
+    return (
+        f"{pe('ℹ️')} <b>How Sovereign Date Works</b>\n\n"
+        "<b>1. Explore Available Information</b>\n"
+        "Browse our community guidelines, membership tiers, safety principles, and FAQs freely without registration.\n\n"
+        "<b>2. Fayda Identity Verification</b>\n"
+        "To protect our community from fake accounts and impersonation, identity verification with your Fayda National ID is required before accessing or interacting with other members' profiles.\n\n"
+        "<b>3. Guided Matchmaking Profile</b>\n"
+        "Create an organized profile detailing your values, relationship goals, lifestyle, and photo privacy choices.\n\n"
+        "<b>4. Explore & Express Interest</b>\n"
+        "Browse compatible partners of the opposite gender. Click <b>Interested</b> to send a private connection request.\n\n"
+        "<b>5. Mutual Consent & Secure Unlocking</b>\n"
+        "The other person decides whether to Accept. Only after mutual acceptance is a transparent payment requested to unlock contact details."
+    )
+
+
+def format_info_about_us() -> str:
+    """Section 2 / Information: About Us."""
+    return (
+        f"{pe('📖')} <b>About Sovereign Date</b> {pe('🇪🇹')}\n\n"
+        "Sovereign Date is Ethiopia's premier identity-verified matchmaking platform, built exclusively for adult men and women seeking serious, marriage-oriented, and lasting relationships.\n\n"
+        "<b>Our Mission:</b>\n"
+        "• Eradicate fake profiles, catfishing, and impersonation through official Fayda National ID verification.\n"
+        "• Create a respectful, culturally aligned environment upholding mutual consent and privacy.\n"
+        "• Offer transparent matchmaking where both parties must agree before contact details are exchanged."
+    )
+
+
+def format_info_pricing() -> str:
+    """Section 2 & 9: Membership & Transparent Pricing Policy."""
+    return (
+        f"{pe('💎')} <b>Membership &amp; Pricing Policy</b>\n\n"
+        "<b>Free to Explore:</b>\n"
+        "• Free exploration of all community guides, terms, and platform features.\n"
+        "• Free identity verification with your Fayda National ID.\n"
+        "• Free profile creation and profile browsing.\n\n"
+        "<b>Transparent Connection Fee:</b>\n"
+        "• <b>150 ETB</b> per mutually accepted connection.\n"
+        "• <b>Zero Fee</b> for sending interest or browsing.\n"
+        "• <b>No Payment</b> is ever requested before the other person explicitly accepts your request.\n"
+        "• <b>Declined Requests:</b> You are NEVER charged if the other person declines.\n\n"
+        "<b>Supported Payment Providers:</b>\n"
+        "• Telebirr • CBE Birr • Commercial Bank of Ethiopia"
+    )
+
+
+def format_info_privacy() -> str:
+    """Section 2 & 14: Privacy and Security."""
+    return (
+        f"{pe('🔒')} <b>Privacy &amp; Security Architecture</b>\n\n"
+        "<b>Identity Protection:</b>\n"
+        "• Your Fayda ID number, national registry data, and full address are strictly protected and never shared with other users.\n"
+        "• Only verified eligibility (18+) and your chosen display name are shown.\n\n"
+        "<b>Photo Privacy:</b>\n"
+        "• Choose between <b>Public</b> and <b>Private</b> photo display at any time.\n"
+        "• Private photos remain locked and inaccessible on our servers until you explicitly grant permission to a specific connection.\n\n"
+        "<b>Mutual Consent:</b>\n"
+        "• Contact details (phone / Telegram handle) are never visible until both parties mutually agree and complete connection unlocking."
+    )
+
+
+def format_info_terms() -> str:
+    """Section 2 & 15: Terms and Conditions."""
+    return (
+        f"{pe('📜')} <b>Terms &amp; Conditions</b>\n\n"
+        "<b>1. Age Eligibility:</b> You must be at least 18 years old and legally eligible.\n"
+        "<b>2. Real Identity:</b> Only genuine personal accounts verified by Fayda National ID are permitted.\n"
+        "<b>3. Mutual Respect:</b> Harassment, vulgarity, hate speech, and fraudulent behavior lead to permanent termination.\n"
+        "<b>4. Consent &amp; Contact:</b> Contact details are exchanged solely with mutual consent.\n"
+        "<b>5. Payments &amp; Refunds:</b> The 150 ETB connection fee unlocks the agreed contact exchange. Payment becomes final upon contact delivery. Platform errors are refunded.\n"
+        "<b>6. Account Deletion:</b> You may delete your profile and personal data at any time from My Account."
+    )
+
+
+def format_info_help() -> str:
+    """Section 2: Help and Support."""
+    return (
+        f"{pe('💬')} <b>Help &amp; Support Desk</b>\n\n"
+        "Need assistance or have a safety concern?\n\n"
+        "• <b>Frequently Asked Questions:</b> Check <i>How It Works</i> above.\n"
+        "• <b>Safety &amp; Harassment:</b> Tap <i>Report Profile</i> on any card to alert our moderators.\n"
+        "• <b>Admin Support:</b> Contact @habtemariamD or @surafeldelelew.\n"
+        "• <b>Fayda ID Help:</b> Ensure your back-of-card QR photo is sharp and taken in good lighting."
+    )
+
+
+def format_my_account_hub(profile: dict[str, Any], user: dict[str, Any], photo_privacy: str = "PUBLIC") -> str:
+    """Section 10: My Account overview."""
+    name = escape(str(profile.get("firstName") or profile.get("fullName") or "Member"))
+    age = profile.get("age") or calculate_age(str(profile.get("dateOfBirth") or "")) or "24"
+    status = f"{pe('✅')} Fayda Verified" if user.get("isVerified") else f"{pe('🪪')} Unverified"
+    privacy_badge = "🔒 Private" if photo_privacy.upper() == "PRIVATE" else "🌐 Public"
+
+    return (
+        f"{pe('👤')} <b>My Account — Control Desk</b>\n\n"
+        f"• <b>Name:</b> {name}\n"
+        f"• <b>Age:</b> {age}\n"
+        f"• <b>Verification:</b> {status}\n"
+        f"• <b>Photo Visibility:</b> {privacy_badge}\n\n"
+        "<i>Select an option below to manage your profile, photos, requests, and connections:</i>"
+    )
+

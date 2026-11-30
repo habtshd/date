@@ -40,6 +40,9 @@ const state = {
   payments: new Map(),
   reports: [],
   blocks: new Map(),
+  connectionRequests: new Map(),
+  photoPermissions: new Map(),
+  photoPrivacy: new Map(),
 };
 
 function calculateAgeFromDob(dobStr) {
@@ -535,16 +538,59 @@ app.get('/api/v1/verification/status', (req, res) => {
   });
 });
 
+// Photo Permission & Request Helpers
+function hasPhotoPermission(ownerId, requesterId) {
+  if (!ownerId || !requesterId) return false;
+  if (ownerId === requesterId) return true;
+  for (const perm of state.photoPermissions.values()) {
+    if (perm.ownerId === ownerId && perm.requesterId === requesterId && perm.status === 'GRANTED') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasDeclinedRequest(userA, userB) {
+  for (const req of state.connectionRequests.values()) {
+    if (
+      ((req.senderId === userA && req.receiverId === userB) ||
+        (req.senderId === userB && req.receiverId === userA)) &&
+      req.status === 'DECLINED'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function sanitizeProfilePhotos(profile, viewerId) {
+  const isPrivate = state.photoPrivacy.get(profile.userId) === 'PRIVATE';
+  const permitted = isPrivate ? hasPhotoPermission(profile.userId, viewerId) : true;
+  return {
+    ...profile,
+    photoVisibility: isPrivate ? 'PRIVATE' : 'PUBLIC',
+    isPrivatePhoto: isPrivate && !permitted,
+    photos: isPrivate && !permitted ? [] : profile.photos || [],
+  };
+}
+
 // Discovery feed (enforces Fayda-verified opposite-gender filtering; falls back to ?preferredGender=FEMALE|MALE for guests)
 function filterProfilesByGender(list, preferredGender, excludeUserId = '') {
   const g = preferredGender ? String(preferredGender).toUpperCase() : '';
-  return list.filter((p) => {
-    if (excludeUserId && p.userId === excludeUserId) return false;
-    if (g === 'MALE' || g === 'FEMALE') {
-      return String(p.gender || '').toUpperCase() === g;
-    }
-    return true;
-  });
+  const myBlocks = excludeUserId ? state.blocks.get(excludeUserId) || new Set() : new Set();
+  return list
+    .filter((p) => {
+      if (excludeUserId && p.userId === excludeUserId) return false;
+      if (myBlocks.has(p.userId)) return false;
+      const otherBlocks = state.blocks.get(p.userId) || new Set();
+      if (excludeUserId && otherBlocks.has(excludeUserId)) return false;
+      if (excludeUserId && hasDeclinedRequest(excludeUserId, p.userId)) return false;
+      if (g === 'MALE' || g === 'FEMALE') {
+        return String(p.gender || '').toUpperCase() === g;
+      }
+      return true;
+    })
+    .map((p) => sanitizeProfilePhotos(p, excludeUserId));
 }
 
 app.get('/api/v1/discovery', (req, res) => {
@@ -632,6 +678,353 @@ app.post('/api/v1/likes/:userId', (req, res) => {
 
 app.post('/api/v1/passes/:userId', (req, res) => {
   res.json({ success: true });
+});
+
+// ============================================================================
+// SECTION 7 & 8: Talk Request & Mutual Consent System + Private Photo Permission
+// ============================================================================
+
+// Send Connection / Talk Request (Step 1)
+app.post('/api/v1/connections/request/:targetUserId', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const senderId = token ? token.replace('token-', '') : '';
+  const sender = senderId ? state.users.get(senderId) : null;
+  const targetUserId = req.params.targetUserId;
+
+  if (!sender || !sender.isVerified) {
+    return res.status(403).json({
+      success: false,
+      error: 'VERIFICATION_REQUIRED',
+      message: 'To protect our community from fake accounts and impersonation, identity verification is required.',
+    });
+  }
+
+  if (senderId === targetUserId) {
+    return res.status(400).json({ success: false, error: 'CANNOT_REQUEST_SELF', message: 'You cannot connect with your own profile.' });
+  }
+
+  const myBlocks = state.blocks.get(senderId) || new Set();
+  const targetBlocks = state.blocks.get(targetUserId) || new Set();
+  if (myBlocks.has(targetUserId) || targetBlocks.has(senderId)) {
+    return res.status(403).json({ success: false, error: 'BLOCKED', message: 'Unable to connect with this user.' });
+  }
+
+  // Check if existing pending or accepted request exists
+  for (const r of state.connectionRequests.values()) {
+    if (r.senderId === senderId && r.receiverId === targetUserId) {
+      if (r.status === 'PENDING') {
+        return res.json({ success: true, message: 'Request already pending.', request: r });
+      }
+      if (r.status === 'ACCEPTED') {
+        return res.json({ success: true, message: 'Interest already accepted! Complete payment to unlock contact.', request: r });
+      }
+      if (r.status === 'DECLINED') {
+        return res.status(400).json({ success: false, error: 'REQUEST_DECLINED', message: 'This user previously declined.' });
+      }
+    }
+  }
+
+  const reqId = `cr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const reference = `CR-${Date.now().toString().slice(-6)}`;
+  const senderProfile = state.profiles.get(senderId) || { firstName: 'Member', age: 24, city: 'Addis Ababa' };
+  const targetProfile = state.profiles.get(targetUserId) || { firstName: 'Member', age: 24, city: 'Addis Ababa' };
+
+  const connReq = {
+    id: reqId,
+    reference,
+    senderId,
+    receiverId: targetUserId,
+    senderName: senderProfile.firstName || 'Verified Member',
+    targetName: targetProfile.firstName || 'Verified Member',
+    status: 'PENDING', // PENDING -> ACCEPTED -> PAID -> DECLINED
+    createdAt: new Date().toISOString(),
+    respondedAt: null,
+    amountEtb: 150.0,
+  };
+  state.connectionRequests.set(reqId, connReq);
+
+  console.log(`[CONNECTION REQUEST] ${senderId} -> ${targetUserId} (ref: ${reference})`);
+  res.json({
+    success: true,
+    message: 'Interest sent! You will be notified when they review and respond.',
+    request: connReq,
+  });
+});
+
+// Incoming connection requests for current user (Step 1 recipient view)
+app.get('/api/v1/connections/incoming', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : '';
+  const incoming = Array.from(state.connectionRequests.values())
+    .filter((r) => r.receiverId === userId && r.status === 'PENDING')
+    .map((r) => {
+      const senderProf = state.profiles.get(r.senderId) || {};
+      const sanitized = sanitizeProfilePhotos(senderProf, userId);
+      return {
+        ...r,
+        senderProfile: sanitized,
+      };
+    });
+  res.json({ requests: incoming });
+});
+
+// Sent connection requests for current user
+app.get('/api/v1/connections/sent', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : '';
+  const sent = Array.from(state.connectionRequests.values())
+    .filter((r) => r.senderId === userId)
+    .map((r) => {
+      const targetProf = state.profiles.get(r.receiverId) || {};
+      return {
+        ...r,
+        targetProfile: sanitizeProfilePhotos(targetProf, userId),
+      };
+    });
+  res.json({ requests: sent });
+});
+
+// Respond to Connection Request (Step 3: Accept / Decline / Block)
+app.post('/api/v1/connections/:id/respond', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : '';
+  const connReq = state.connectionRequests.get(req.params.id);
+
+  if (!connReq) {
+    return res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'Connection request not found.' });
+  }
+
+  if (connReq.receiverId !== userId) {
+    return res.status(403).json({ success: false, error: 'UNAUTHORIZED', message: 'Only the recipient can respond.' });
+  }
+
+  const action = String(req.body?.action || '').toUpperCase();
+  connReq.respondedAt = new Date().toISOString();
+
+  if (action === 'ACCEPT') {
+    connReq.status = 'ACCEPTED';
+    console.log(`[CONNECTION ACCEPTED] ${connReq.id} by ${userId}`);
+    return res.json({
+      success: true,
+      status: 'ACCEPTED',
+      message: 'Connection request accepted! The sender will be prompted for connection payment.',
+      request: connReq,
+    });
+  } else if (action === 'DECLINE') {
+    connReq.status = 'DECLINED';
+    console.log(`[CONNECTION DECLINED] ${connReq.id} by ${userId}`);
+    return res.json({
+      success: true,
+      status: 'DECLINED',
+      message: 'Connection request declined. No payment requested.',
+      request: connReq,
+    });
+  } else if (action === 'BLOCK') {
+    connReq.status = 'DECLINED';
+    let userBlocks = state.blocks.get(userId);
+    if (!userBlocks) {
+      userBlocks = new Set();
+      state.blocks.set(userId, userBlocks);
+    }
+    userBlocks.add(connReq.senderId);
+    return res.json({
+      success: true,
+      status: 'DECLINED',
+      message: 'User blocked and request declined.',
+      request: connReq,
+    });
+  }
+
+  res.status(400).json({ success: false, error: 'INVALID_ACTION', message: 'Action must be ACCEPT, DECLINE, or BLOCK.' });
+});
+
+// Payment for Connection Request (Step 4 & 5: Only after recipient accepts)
+app.post('/api/v1/connections/:id/pay', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : '';
+  const connReq = state.connectionRequests.get(req.params.id);
+
+  if (!connReq) {
+    return res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'Connection request not found.' });
+  }
+
+  if (connReq.senderId !== userId && connReq.receiverId !== userId) {
+    return res.status(403).json({ success: false, error: 'UNAUTHORIZED', message: 'Unauthorized for this connection.' });
+  }
+
+  if (connReq.status !== 'ACCEPTED') {
+    return res.status(400).json({
+      success: false,
+      error: 'PAYMENT_NOT_READY',
+      message: 'Payment is only requested after the recipient explicitly accepts.',
+    });
+  }
+
+  // Complete verified payment (Step 5 & 6)
+  connReq.status = 'PAID';
+  connReq.paymentProvider = req.body?.provider || 'TELEBIRR';
+  connReq.paymentReference = req.body?.reference || `PAY-${Date.now()}`;
+  connReq.paidAt = new Date().toISOString();
+
+  // Create mutual unlocked contact and active conversation
+  const convId = `conv-${connReq.id}`;
+  const senderUser = state.users.get(connReq.senderId) || {};
+  const receiverUser = state.users.get(connReq.receiverId) || {};
+  const senderProf = state.profiles.get(connReq.senderId) || {};
+  const receiverProf = state.profiles.get(connReq.receiverId) || {};
+
+  const unlockedContact = {
+    senderTelegramUsername: senderUser.username || senderUser.telegramUsername || null,
+    senderPhone: senderUser.phoneNumber || null,
+    receiverTelegramUsername: receiverUser.username || receiverUser.telegramUsername || null,
+    receiverPhone: receiverUser.phoneNumber || null,
+  };
+
+  const conv = {
+    id: convId,
+    matchId: connReq.id,
+    connectionRequestId: connReq.id,
+    otherUserId: connReq.receiverId,
+    otherUserName: receiverProf.firstName || 'Member',
+    otherUserPhoto: (receiverProf.photos && receiverProf.photos[0]?.url) || null,
+    status: 'ACTIVE',
+    isUnlocked: true,
+    chatFeeEtb: 150.0,
+    lastMessage: '🎉 Connection unlocked! Start your meaningful conversation.',
+    lastMessageAt: new Date().toISOString(),
+    unreadCount: 0,
+    unlockedContact,
+  };
+  state.conversations.set(convId, conv);
+
+  console.log(`[PAYMENT VERIFIED] Connection ${connReq.id} unlocked!`);
+  res.json({
+    success: true,
+    status: 'PAID',
+    message: '🎉 Your connection is now unlocked! Contact details have been exchanged.',
+    request: connReq,
+    conversationId: convId,
+    unlockedContact,
+  });
+});
+
+// Get Unlocked Connections (Step 6)
+app.get('/api/v1/connections/unlocked', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : '';
+  const unlocked = Array.from(state.connectionRequests.values())
+    .filter((r) => (r.senderId === userId || r.receiverId === userId) && r.status === 'PAID')
+    .map((r) => {
+      const otherId = r.senderId === userId ? r.receiverId : r.senderId;
+      const otherProf = state.profiles.get(otherId) || {};
+      const otherUser = state.users.get(otherId) || {};
+      return {
+        ...r,
+        otherUserId: otherId,
+        otherUserName: otherProf.firstName || 'Member',
+        otherContact: {
+          telegramUsername: otherUser.username || otherUser.telegramUsername || null,
+          phoneNumber: otherUser.phoneNumber || null,
+        },
+      };
+    });
+  res.json({ connections: unlocked });
+});
+
+// Photo Privacy Toggle (Section 5)
+app.post('/api/v1/photos/privacy', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : '';
+  const visibility = String(req.body?.visibility || 'PUBLIC').toUpperCase();
+  const valid = visibility === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC';
+  state.photoPrivacy.set(userId, valid);
+  res.json({ success: true, visibility: valid });
+});
+
+app.get('/api/v1/photos/privacy', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : '';
+  const visibility = state.photoPrivacy.get(userId) || 'PUBLIC';
+  res.json({ visibility });
+});
+
+// Private Photo Permission Request & Response (Section 8)
+app.post('/api/v1/photos/permissions/request/:ownerId', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const requesterId = token ? token.replace('token-', '') : '';
+  const ownerId = req.params.ownerId;
+
+  const permId = `pp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const perm = {
+    id: permId,
+    ownerId,
+    requesterId,
+    status: 'PENDING',
+    createdAt: new Date().toISOString(),
+  };
+  state.photoPermissions.set(permId, perm);
+  res.json({ success: true, message: 'Permission requested to view private photos.', permission: perm });
+});
+
+app.get('/api/v1/photos/permissions/incoming', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : '';
+  const incoming = Array.from(state.photoPermissions.values()).filter(
+    (p) => p.ownerId === userId && p.status === 'PENDING'
+  );
+  res.json({ permissions: incoming });
+});
+
+app.post('/api/v1/photos/permissions/:id/respond', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : '';
+  const perm = state.photoPermissions.get(req.params.id);
+
+  if (!perm || perm.ownerId !== userId) {
+    return res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'Permission request not found.' });
+  }
+
+  const action = String(req.body?.action || '').toUpperCase();
+  perm.status = action === 'ALLOW' ? 'GRANTED' : 'DENIED';
+  perm.respondedAt = new Date().toISOString();
+  res.json({ success: true, status: perm.status });
+});
+
+app.get('/api/v1/photos/permissions/:ownerId/status', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const requesterId = token ? token.replace('token-', '') : '';
+  const ownerId = req.params.ownerId;
+  const granted = hasPhotoPermission(ownerId, requesterId);
+  res.json({ ownerId, granted });
+});
+
+// Delete Account (Section 10 & 14)
+app.delete('/api/v1/account', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : '';
+  if (userId) {
+    state.users.delete(userId);
+    state.profiles.delete(userId);
+    state.preferences.delete(userId);
+    state.photos.delete(userId);
+    state.photoPrivacy.delete(userId);
+    state.blocks.delete(userId);
+    console.log(`[ACCOUNT DELETED] User ${userId} successfully removed.`);
+  }
+  res.json({ success: true, message: 'Your account and personal data have been completely deleted.' });
 });
 
 // Matches list

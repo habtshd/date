@@ -7,7 +7,7 @@ from html import escape
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message, ReplyKeyboardRemove
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, ReplyKeyboardRemove
 
 from ..api_client import ApiError, BackendApiClient
 from ..config import Settings
@@ -15,14 +15,17 @@ from ..constants import EFFECT_CONFETTI, EFFECT_HEART
 from ..formatters import (
     format_hub_message,
     format_portal_selector,
+    format_spec_welcome_message,
     normalize_ethiopian_phone,
     pe,
 )
 from ..keyboards import (
+    ibtn,
     main_menu_inline_keyboard,
     otp_helper_keyboard,
     portal_selector_keyboard,
     share_phone_keyboard,
+    standard_main_menu_keyboard,
 )
 from ..states import AuthStates, OnboardingStates
 from ..storage import SessionStore
@@ -76,29 +79,20 @@ async def cmd_start(
             session.portal = expected_portal
             await store.save(session)
 
-    if session.is_verified and session.portal in ("MEN", "WOMEN") and not show_admin:
-        await rich_answer(
-            message,
-            format_hub_message(
-                phone=session.phone_number,
-                is_verified=session.is_verified,
-                is_authenticated=session.is_authenticated,
-                portal=session.portal,
-            ),
-            reply_markup=main_menu_inline_keyboard(
-                is_verified=session.is_verified,
-                is_authenticated=session.is_authenticated,
-                portal=session.portal,
-            ),
-            message_effect_id=EFFECT_HEART,
-        )
-        return
+    # Initial Bot Experience matching Project Spec Section 2
+    welcome_text = format_spec_welcome_message()
+    welcome_kb = standard_main_menu_keyboard(is_verified=session.is_verified)
 
-    # Otherwise (unverified user or admin), detect ID/username and show Portal Selector
+    if show_admin:
+        # Include quick Admin Command Portal button for authorized administrators
+        rows = list(welcome_kb.inline_keyboard)
+        rows.append([ibtn("Admin Command Desk", "admin:metrics", emoji="🛡", style="danger")])
+        welcome_kb = InlineKeyboardMarkup(inline_keyboard=rows)
+
     await rich_answer(
         message,
-        format_portal_selector(show_admin=show_admin),
-        reply_markup=portal_selector_keyboard(show_admin=show_admin),
+        welcome_text,
+        reply_markup=welcome_kb,
         message_effect_id=EFFECT_HEART,
     )
 

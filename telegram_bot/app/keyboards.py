@@ -608,3 +608,169 @@ def settings_keyboard() -> InlineKeyboardMarkup:
             back_to_menu_row(),
         ]
     )
+
+
+# =============================================================================
+# PROJECT SPECIFICATION KEYBOARDS
+# =============================================================================
+
+
+def standard_main_menu_keyboard(is_verified: bool = False) -> InlineKeyboardMarkup:
+    """The 8 main menu options defined in Section 2 of Project Spec."""
+    explore_btn_label = "Explore People" if is_verified else "Explore People (Verify 🪪)"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [ibtn(explore_btn_label, "nav:discover", emoji="🔍", style="primary")],
+            [
+                ibtn("How It Works", "info:how_it_works", emoji="ℹ️"),
+                ibtn("About Us", "info:about_us", emoji="📖"),
+            ],
+            [
+                ibtn("Membership & Pricing", "info:pricing", emoji="💎"),
+                ibtn("Privacy & Security", "info:privacy", emoji="🔒"),
+            ],
+            [
+                ibtn("Terms & Conditions", "info:terms", emoji="📜"),
+                ibtn("Help & Support", "info:help", emoji="💬"),
+            ],
+            [ibtn("My Account", "nav:account", emoji="👤", style="success")],
+        ]
+    )
+
+
+def spec_discovery_card_keyboard(
+    target_user_id: str,
+    has_private_photos: bool = False,
+    has_photo_permission: bool = False,
+) -> InlineKeyboardMarkup:
+    """Action bar for profile card specified in Section 6."""
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            ibtn("Interested", f"conn:req:{target_user_id}", emoji="❤️", style="primary"),
+            ibtn("View Details", f"disc:details:{target_user_id}", emoji="👤"),
+        ]
+    ]
+    if has_private_photos and not has_photo_permission:
+        rows.append(
+            [ibtn("Request Permission to View Photos", f"photo_perm:req:{target_user_id}", emoji="🔒")]
+        )
+    rows.append(
+        [
+            ibtn("Next Profile", "disc:next", emoji="➡️", style="primary"),
+            ibtn("Report", f"safety:report:{target_user_id}", emoji="🚩", style="danger"),
+        ]
+    )
+    rows.append(back_to_menu_row())
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def connection_request_recipient_keyboard(
+    request_id: str,
+    sender_id: str,
+) -> InlineKeyboardMarkup:
+    """Buttons presented to recipient when receiving interest (Section 7, Step 1)."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                ibtn("View Profile", f"conn:view:{request_id}", emoji="👤", style="primary"),
+                ibtn("Accept", f"conn:accept:{request_id}", emoji="✅", style="success"),
+            ],
+            [
+                ibtn("Decline", f"conn:decline:{request_id}", emoji="❌", style="danger"),
+                ibtn("Block", f"conn:block:{sender_id}", emoji="🚫", style="danger"),
+            ],
+        ]
+    )
+
+
+def connection_payment_keyboard(request_id: str) -> InlineKeyboardMarkup:
+    """Payment buttons presented to requester once accepted (Section 7, Step 3 & 4)."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [ibtn("Continue to Payment", f"conn:pay:{request_id}", emoji="💳", style="success")],
+            [ibtn("Cancel", f"conn:cancel_pay:{request_id}", emoji="❌", style="danger")],
+        ]
+    )
+
+
+def photo_permission_ask_keyboard(owner_id: str) -> InlineKeyboardMarkup:
+    """Button to request permission to view private photographs (Section 8)."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [ibtn("Request Permission to View Photos", f"photo_perm:req:{owner_id}", emoji="🔒", style="primary")]
+        ]
+    )
+
+
+def photo_permission_respond_keyboard(permission_id: str) -> InlineKeyboardMarkup:
+    """Buttons sent to photo owner to allow or decline permission (Section 8)."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                ibtn("Allow", f"photo_perm:grant:{permission_id}", emoji="✅", style="success"),
+                ibtn("Decline", f"photo_perm:decline:{permission_id}", emoji="❌", style="danger"),
+            ]
+        ]
+    )
+
+
+def photo_privacy_toggle_keyboard(current_visibility: str = "PUBLIC") -> InlineKeyboardMarkup:
+    """Toggle between Public and Private photos (Section 5)."""
+    is_pub = current_visibility.upper() == "PUBLIC"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                ibtn(
+                    f"{'✅ ' if is_pub else ''}Public Photos",
+                    "photo_privacy:set:PUBLIC",
+                    emoji="🌐",
+                    style="primary" if is_pub else None,
+                ),
+                ibtn(
+                    f"{'✅ ' if not is_pub else ''}Private Photos",
+                    "photo_privacy:set:PRIVATE",
+                    emoji="🔒",
+                    style="primary" if not is_pub else None,
+                ),
+            ],
+            back_to_menu_row(),
+        ]
+    )
+
+
+def my_account_keyboard(is_verified: bool = False, photo_privacy: str = "PUBLIC") -> InlineKeyboardMarkup:
+    """The 13 account management options defined in Section 10."""
+    privacy_label = "Private" if photo_privacy.upper() == "PRIVATE" else "Public"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                ibtn("View My Profile", "acc:view_profile", emoji="👤", style="primary"),
+                ibtn("Edit My Profile", "acc:edit_profile", emoji="✏️"),
+            ],
+            [
+                ibtn("Manage Photos", "acc:manage_photos", emoji="📸"),
+                ibtn(f"Photo Privacy ({privacy_label})", "acc:photo_privacy", emoji="🔒"),
+            ],
+            [
+                ibtn("Update Preferences", "acc:preferences", emoji="⚙️"),
+                ibtn("My Interests", "acc:interests", emoji="🎯"),
+            ],
+            [
+                ibtn("Incoming Requests", "acc:incoming_requests", emoji="📥", style="primary"),
+                ibtn("Sent Requests", "acc:sent_requests", emoji="📤"),
+            ],
+            [
+                ibtn("My Connections", "acc:connections", emoji="💖", style="success"),
+                ibtn("Payment History", "acc:payments", emoji="💳"),
+            ],
+            [
+                ibtn("Privacy Settings", "acc:privacy", emoji="🛡"),
+                ibtn("Blocked Users", "settings:blocks", emoji="🚫"),
+            ],
+            [
+                ibtn("Delete Account", "acc:delete_prompt", emoji="🗑️", style="danger"),
+            ],
+            back_to_menu_row(),
+        ]
+    )
+
