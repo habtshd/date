@@ -465,22 +465,30 @@ app.post('/api/v1/verification/start', (req, res) => {
     p.faydaLocked = true;
     p.faydaIdNumber = faydaIdNumber;
     if (extracted.firstName) p.firstName = extracted.firstName;
+    if (extracted.middleName) p.middleName = extracted.middleName;
+    if (extracted.lastName) p.lastName = extracted.lastName;
     if (extracted.fullName) p.fullName = extracted.fullName;
     if (extractedDob) p.dateOfBirth = extractedDob;
     if (extractedAge !== null) p.age = extractedAge;
     if (resolvedGender) p.gender = resolvedGender;
     if (extractedAddress) p.address = extractedAddress;
     if (extracted.city || extractedAddress) p.city = extracted.city || extractedAddress;
+    if (extracted.nationality) p.nationality = extracted.nationality;
+    if (extracted.verificationReference) p.verificationReference = extracted.verificationReference;
   } else {
     p = {
       userId,
       firstName: extracted.firstName || extracted.fullName || 'Member',
+      middleName: extracted.middleName || null,
+      lastName: extracted.lastName || null,
       fullName: extracted.fullName || extracted.firstName || 'Member',
       dateOfBirth: extractedDob,
       age: extractedAge,
       gender: resolvedGender,
       address: extractedAddress || 'Addis Ababa',
       city: extracted.city || extractedAddress || 'Addis Ababa',
+      nationality: extracted.nationality || 'Ethiopian',
+      verificationReference: extracted.verificationReference || null,
       bio: '',
       relationshipGoal: 'MARRIAGE',
       interests: [],
