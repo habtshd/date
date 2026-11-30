@@ -24,8 +24,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess, onCancel }) => {
       await api.register(phoneNumber);
       setStep('OTP');
     } catch (err: any) {
-      // In development fallback, move forward
-      setStep('OTP');
+      setError(err?.message || 'Failed to send verification code.');
     } finally {
       setIsLoading(false);
     }
@@ -37,37 +36,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess, onCancel }) => {
     setError(null);
 
     try {
-      const res = await api.verifyOtp(phoneNumber, otp || '123456');
+      const res = await api.verifyOtp(phoneNumber, otp);
       api.setToken(res.accessToken);
       onSuccess(res.user);
     } catch (err: any) {
-      // Fallback mock user for previewing when backend isn't bound locally
-      const mockUser: User = {
-        id: 'usr-preview',
-        phoneNumber,
-        verificationStatus: 'VERIFIED',
-        role: 'USER',
-        isPhoneVerified: true,
-        hasProfile: true,
-        profile: {
-          firstName: 'Selam',
-          dateOfBirth: '1998-05-12',
-          age: 26,
-          gender: 'FEMALE',
-          city: 'Addis Ababa',
-          relationshipGoal: 'MARRIAGE',
-          interests: ['Coffee Ceremony', 'Traditional Music', 'Culinary & Cooking'],
-          photos: [
-            {
-              id: 'p-1',
-              url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80',
-              isPrimary: true,
-            },
-          ],
-        },
-      };
-      api.setToken('mock-jwt-token');
-      onSuccess(mockUser);
+      setError(err?.message || 'Invalid verification code.');
     } finally {
       setIsLoading(false);
     }

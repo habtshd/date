@@ -63,14 +63,13 @@ class AdminApiService {
     try {
       return await this.request('/api/v1/admin/metrics');
     } catch (_) {
-      // Mock metrics for preview
       return {
-        totalUsers: 1420,
-        verifiedUsers: 1180,
-        activeMatches: 640,
-        totalRevenueEtb: 96000,
-        pendingVerifications: 14,
-        openReports: 3,
+        totalUsers: 0,
+        verifiedUsers: 0,
+        activeMatches: 0,
+        totalRevenueEtb: 0,
+        pendingVerifications: 0,
+        openReports: 0,
       };
     }
   }
@@ -78,48 +77,18 @@ class AdminApiService {
   async getVerificationQueue(): Promise<VerificationQueueItem[]> {
     try {
       const res = await this.request<{ queue: VerificationQueueItem[] }>('/api/v1/admin/verification');
-      return res.queue;
+      return res.queue || [];
     } catch (_) {
-      return [
-        {
-          id: 'v-101',
-          userId: 'u-55',
-          userPhone: '+251911445566',
-          fullName: 'Kidus Tadesse',
-          status: 'PENDING',
-          submittedAt: new Date(Date.now() - 3600000).toISOString(),
-          providerReference: 'FAYDA-REQ-883921',
-        },
-        {
-          id: 'v-102',
-          userId: 'u-56',
-          userPhone: '+251922778899',
-          fullName: 'Hanna Yohannes',
-          status: 'PENDING',
-          submittedAt: new Date(Date.now() - 7200000).toISOString(),
-          providerReference: 'FAYDA-REQ-883922',
-        },
-      ];
+      return [];
     }
   }
 
   async getReports(): Promise<SafetyReportItem[]> {
     try {
       const res = await this.request<{ reports: SafetyReportItem[] }>('/api/v1/admin/reports');
-      return res.reports;
+      return res.reports || [];
     } catch (_) {
-      return [
-        {
-          id: 'rep-01',
-          reporterId: 'u-12',
-          reportedUserId: 'u-99',
-          reportedUserName: 'Mulugeta K.',
-          reason: 'FAKE_PROFILE',
-          details: 'Suspicious profile photos with inconsistent names across social handles.',
-          status: 'OPEN',
-          createdAt: new Date(Date.now() - 14400000).toISOString(),
-        },
-      ];
+      return [];
     }
   }
 
@@ -140,40 +109,18 @@ class AdminApiService {
   async getPayments(): Promise<PaymentLedgerItem[]> {
     try {
       const res = await this.request<{ payments: PaymentLedgerItem[] }>('/api/v1/admin/payments');
-      return res.payments;
+      return res.payments || [];
     } catch (_) {
-      return [
-        {
-          id: 'pay-01',
-          userId: 'u-10',
-          userPhone: '+251911223344',
-          amount: 150,
-          currency: 'ETB',
-          provider: 'TELEBIRR',
-          providerReference: 'TB-998822110',
-          status: 'SUCCESS',
-          createdAt: new Date().toISOString(),
-        },
-      ];
+      return [];
     }
   }
 
   async getAuditLogs(): Promise<AuditLogItem[]> {
     try {
       const res = await this.request<{ auditLogs: AuditLogItem[] }>('/api/v1/admin/audit-logs');
-      return res.auditLogs;
+      return res.auditLogs || [];
     } catch (_) {
-      return [
-        {
-          id: 'aud-01',
-          adminEmail: 'security@agar.et',
-          action: 'VERIFICATION_APPROVED',
-          targetId: 'u-55',
-          details: 'Biometric liveness confirmed against Fayda registry.',
-          ipAddress: '196.188.24.12',
-          timestamp: new Date().toISOString(),
-        },
-      ];
+      return [];
     }
   }
 }

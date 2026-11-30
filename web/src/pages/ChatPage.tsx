@@ -39,28 +39,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ conversationId, user, onBack
         setMessages(mapped);
       }
     } catch (_) {
-      // Mock fallback: if it's the mock unlocked conversation 'conv-mock-456'
-      if (conversationId === 'conv-mock-456') {
-        setIsUnlocked(true);
-        setMessages([
-          {
-            id: 'm-1',
-            senderId: 'usr-4',
-            content: 'Selam! So glad we matched. How was your weekend?',
-            createdAt: '10:30 AM',
-            isMe: false,
-          },
-          {
-            id: 'm-2',
-            senderId: user.id,
-            content: 'Selam Eden! It was great, enjoyed an authentic coffee ceremony with family.',
-            createdAt: '10:32 AM',
-            isMe: true,
-          },
-        ]);
-      } else {
-        setIsUnlocked(false);
-      }
+      setIsUnlocked(false);
     } finally {
       setIsLoading(false);
     }

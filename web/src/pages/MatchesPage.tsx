@@ -21,31 +21,7 @@ export const MatchesPage: React.FC<MatchesPageProps> = ({ onSelectConversation }
       const res = await api.getMatches();
       setMatches(res.matches || []);
     } catch (_) {
-      // Fallback mock matches for preview
-      setMatches([
-        {
-          id: 'm-1',
-          matchedUserId: 'usr-2',
-          firstName: 'Bethlehem',
-          age: 25,
-          city: 'Addis Ababa',
-          photoUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-          matchedAt: new Date().toISOString(),
-          conversationId: 'conv-mock-123',
-          isConversationActive: false, // Locked until Telebirr unlock
-        },
-        {
-          id: 'm-2',
-          matchedUserId: 'usr-4',
-          firstName: 'Eden',
-          age: 24,
-          city: 'Addis Ababa',
-          photoUrl: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=400&q=80',
-          matchedAt: new Date(Date.now() - 86400000).toISOString(),
-          conversationId: 'conv-mock-456',
-          isConversationActive: true, // Unlocked
-        },
-      ]);
+      setMatches([]);
     } finally {
       setIsLoading(false);
     }

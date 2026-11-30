@@ -152,10 +152,10 @@ async def _complete_fayda_qr_verification(
         f"{table_block}\n\n"
         f"📊 <b>Profile Completion: 40%</b>\n"
         f"<code>[████░░░░░░] 40%</code>\n"
-        f"• <b>40% Identity:</b> Name, Age, Gender, City (Locked by Fayda ✅)\n"
-        f"• <b>60% Dating Details:</b> Goal, Bio, Interests & Dating Photo.\n\n"
-        f"{pe('🎯')} <b>Step 1 of 4: What is your Relationship Goal?</b>\n"
-        "Select what you are looking for below to continue building your profile:",
+        f"• <b>Step 1 (40%):</b> Verify Fayda ID — Name, Age, Gender, City (Locked ✅)\n"
+        f"• <b>Steps 2–5 (60%):</b> Profile Details, Bio, Interests &amp; Upload Image.\n\n"
+        f"{pe('📝')} <b>Step 2 of 5: Profile Details</b>\n"
+        "Select your relationship intention below to continue building your profile:",
         reply_markup=relationship_goal_keyboard("ob_goal"),
         message_effect_id=EFFECT_CONFETTI,
     )

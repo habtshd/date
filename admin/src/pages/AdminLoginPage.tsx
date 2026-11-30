@@ -22,15 +22,8 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onSuccess }) => 
       const res = await adminApi.login(email, password);
       adminApi.setToken(res.accessToken);
       onSuccess(res.user);
-    } catch (_) {
-      // Mock fallback login for standalone UI validation
-      const mockAdmin: AdminUser = {
-        id: 'admin-01',
-        email,
-        role: email.includes('moderator') ? 'MODERATOR' : 'ADMIN',
-      };
-      adminApi.setToken('mock-admin-token');
-      onSuccess(mockAdmin);
+    } catch (err: any) {
+      setError(err?.message || 'Invalid administrator credentials.');
     } finally {
       setIsLoading(false);
     }

@@ -179,17 +179,27 @@ async def cb_edit_interests(
     if not session:
         return
     available = await api.get_interests(session)
+    selected: set[str] = set()
+    try:
+        profile = await api.get_profile(session)
+        if profile:
+            selected = {
+                str(i.get("id") if isinstance(i, dict) else i)
+                for i in (profile.get("interests") or [])
+            }
+    except ApiError:
+        pass
     await state.update_data(
         edit_only="interests",
         available_interests=available,
-        selected_interests=[],
+        selected_interests=list(selected),
     )
     await state.set_state(OnboardingStates.selecting_interests)
     if callback.message:
         await rich_answer(
             callback.message,
-            f"{pe('✨')} <b>Select Your Interests</b>\nChoose at least 3 passions:",
-            reply_markup=interests_keyboard(available, set()),
+            f"{pe('✨')} <b>Step 4 of 5: Select Your Interests</b>\nChoose at least 3 passions, then tap <b>Continue</b>:",
+            reply_markup=interests_keyboard(available, selected),
         )
     await callback.answer()
 
@@ -209,9 +219,9 @@ async def cb_edit_photo(
     if callback.message:
         await rich_answer(
             callback.message,
-            f"{pe('📸')} <b>Upload Personal Profile Photo</b>\n\n"
-            "Please send a clear, genuine photo of yourself from your camera or gallery.\n\n"
-            "⚠️ <i>Uploading a personal image is mandatory to fulfill 100% of your profile and explore girls.</i>",
+            f"{pe('📸')} <b>Step 5 of 5: Upload Your Image (Mandatory)</b>\n\n"
+            "Send a clear photo of yourself right here in Telegram.\n\n"
+            "<blockquote>⚠️ <b>Personal photo is required:</b> Your profile must have a verified personal photo before you can explore matches.</blockquote>",
             reply_markup=onboarding_photo_keyboard(),
         )
     await callback.answer()
@@ -232,7 +242,7 @@ async def cb_edit_bio(
     if callback.message:
         await rich_answer(
             callback.message,
-            f"{pe('✏️')} <b>Write Your Personal Bio</b>\n\n"
+            f"{pe('✏️')} <b>Step 3 of 5: Write Your Personal Bio</b>\n\n"
             "Tell potential matches about who you are, what you do, and what you're looking for (at least 5 characters):\n\n"
             "<i>(Type your bio and send it as a message)</i>",
         )
@@ -254,8 +264,8 @@ async def cb_edit_goal(
     if callback.message:
         await rich_answer(
             callback.message,
-            f"{pe('🎯')} <b>Select Your Relationship Goal</b>\n\n"
-            "What kind of connection are you hoping to find?",
+            f"{pe('📝')} <b>Step 2 of 5: Profile Details</b>\n\n"
+            "Select your relationship intention — what kind of connection are you hoping to find?",
             reply_markup=relationship_goal_keyboard("ob_goal"),
         )
     await callback.answer()
@@ -405,7 +415,7 @@ async def step_bio(
         f"{pe('✅')} <b>Bio Saved!</b>\n\n"
         f"📊 <b>Profile Completion: 70%</b>\n"
         f"<code>[███████░░░] 70%</code>\n\n"
-        f"{pe('✨')} <b>Step 3 of 4: Select Your Interests & Passions</b>\n"
+        f"{pe('✨')} <b>Step 4 of 5: Select Your Interests &amp; Passions</b>\n"
         "Tap at least <b>3 interests</b> below so we can find compatible matches, then tap <b>Continue</b>:",
         reply_markup=interests_keyboard(available, set()),
     )
@@ -443,7 +453,7 @@ async def step_goal(
             if completeness["is_complete"]:
                 await rich_answer(
                     callback.message,
-                    f"{pe('🎉')} <b>Relationship Goal Saved! Profile 100% complete!</b>\n\n"
+                    f"{pe('🎉')} <b>Profile Details Saved! Profile 100% complete!</b>\n\n"
                     f"<code>{completeness['progress_bar']}</code>\n\n"
                     "You can now explore girls freely!",
                     reply_markup=main_menu_inline_keyboard(
@@ -454,7 +464,7 @@ async def step_goal(
             else:
                 await rich_answer(
                     callback.message,
-                    f"{pe('✅')} <b>Relationship goal saved!</b> (Profile: {completeness['percentage']}%)\n\n"
+                    f"{pe('✅')} <b>Profile details saved!</b> (Profile: {completeness['percentage']}%)\n\n"
                     f"<code>{completeness['progress_bar']}</code>\n\n"
                     "<i>Complete the remaining items below to reach 100% and explore girls:</i>",
                     reply_markup=profile_incomplete_keyboard(completeness),
@@ -462,15 +472,15 @@ async def step_goal(
         await callback.answer("Saved")
         return
 
-    # Move to Step 2: Bio
+    # Move to Step 3: Bio
     await state.set_state(OnboardingStates.waiting_for_bio)
     if callback.message:
         await rich_answer(
             callback.message,
-            f"{pe('✅')} <b>Relationship Goal Saved!</b>\n\n"
+            f"{pe('✅')} <b>Profile Details Saved!</b>\n\n"
             f"📊 <b>Profile Completion: 55%</b>\n"
             f"<code>[█████░░░░░] 55%</code>\n\n"
-            f"{pe('✍️')} <b>Step 2 of 4: Tell matches about yourself (Bio)</b>\n"
+            f"{pe('✍️')} <b>Step 3 of 5: Tell matches about yourself (Bio)</b>\n"
             "Write a few sentences describing your personality, passions, or what you are looking for.\n\n"
             "<i>(Type your bio below, or send <code>/skip</code> to add it later)</i>",
         )
@@ -623,7 +633,7 @@ async def step_pref_goal(
         await rich_answer(
             callback.message,
             f"{pe('✅')} Preferences saved!\n\n"
-            f"<b>Step 3 of 5: Interests</b>\n"
+            f"<b>Step 4 of 5: Interests</b>\n"
             f"Tap at least <b>3 passions</b> below, then press Continue:",
             reply_markup=interests_keyboard(available, set()),
         )
@@ -674,8 +684,9 @@ async def save_interests(
 
     try:
         await api.set_interests(session, selected)
-    except ApiError:
-        pass
+    except ApiError as exc:
+        await handle_api_error(callback, exc, store, state)
+        return
 
     if data.get("edit_only") == "interests":
         await state.clear()
@@ -712,9 +723,9 @@ async def save_interests(
             f"{pe('✅')} <b>Interests Saved!</b>\n\n"
             f"📊 <b>Profile Completion: 85%</b>\n"
             f"<code>[████████░░] 85%</code>\n\n"
-            f"{pe('📸')} <b>Final Step: Upload Your Personal Profile Photo</b>\n"
-            "Send a clear photo of yourself to reach <b>100% Completion</b> and start exploring girls!\n\n"
-            "⚠️ <i>Uploading a personal image is mandatory.</i>",
+            f"{pe('📸')} <b>Step 5 of 5: Upload Your Image (Mandatory)</b>\n\n"
+            "Send a clear, smiling photo of yourself to reach <b>100% Completion</b> and start matching!\n\n"
+            "<blockquote>⚠️ <b>Photo upload is mandatory:</b> A real personal image is required to ensure community trust and safety.</blockquote>",
             reply_markup=onboarding_photo_keyboard(),
         )
     await callback.answer()
@@ -749,21 +760,51 @@ async def upload_profile_photo(
     await _finish_onboarding(message, state, store, api)
 
 
+@router.message(
+    OnboardingStates.waiting_for_photo,
+    F.document & F.document.mime_type.startswith("image/"),
+)
+async def upload_profile_photo_document(
+    message: Message,
+    state: FSMContext,
+    bot: Bot,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(message, store, api)
+    if not session or not message.document:
+        return
+
+    doc = message.document
+    file = await bot.get_file(doc.file_id)
+    buf = await bot.download_file(file.file_path)
+    image_bytes = buf.read()
+    mime = doc.mime_type or "image/jpeg"
+
+    try:
+        await api.upload_photo(session, image_bytes, mime_type=mime, is_primary=True)
+    except ApiError as exc:
+        await handle_api_error(message, exc, store, state)
+        return
+
+    await _finish_onboarding(message, state, store, api)
+
+
 @router.callback_query(OnboardingStates.waiting_for_photo, F.data == "ob_photo:done")
 async def skip_profile_photo(callback: CallbackQuery) -> None:
     await callback.answer(
-        "⚠️ Uploading a personal image is mandatory to explore girls!",
+        "⚠️ Uploading a personal image is mandatory to complete your profile.",
         show_alert=True,
     )
 
 
-@router.message(OnboardingStates.waiting_for_photo, ~F.photo)
-async def reject_non_photo(message: Message) -> None:
+@router.message(OnboardingStates.waiting_for_photo)
+async def non_photo_in_photo_step(message: Message) -> None:
     await rich_answer(
         message,
         f"{pe('⚠️')} <b>Personal Photo Required</b>\n\n"
-        "Uploading a personal profile photo is <b>mandatory</b> and cannot be skipped.\n\n"
-        "📸 Please send a clear, genuine photo of yourself from your camera or gallery.",
+        "Uploading a personal image is <b>mandatory</b> and cannot be skipped.\n\n"
+        "Please send a clear photo of yourself from your camera or photo gallery 📸 to complete your profile.",
         reply_markup=onboarding_photo_keyboard(),
     )
 

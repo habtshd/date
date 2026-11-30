@@ -80,71 +80,10 @@ function getLockedFaydaGender(userId) {
   return g === 'MALE' || g === 'FEMALE' ? g : null;
 }
 
-// Seed 100 verified discovery profiles for immediate rich UX
-const { sampleProfiles } = require('./data/mock-feed');
-sampleProfiles.forEach((p) => state.profiles.set(p.userId, p));
-
-// Seed locked conversations requiring 150 ETB payment via Chapa or Manual Bank Transfer
-const defaultLockedConvs = [
-  {
-    id: 'conv-bethlehem',
-    matchId: 'match-bethlehem',
-    otherUserId: 'usr-feed-1',
-    otherUserName: 'Bethlehem',
-    otherUserPhoto: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=800&q=80',
-    status: 'LOCKED',
-    isUnlocked: false,
-    chatFeeEtb: 150.0,
-    lastMessage: '🔒 Locked — Pay 150 ETB via Chapa or Manual Bank Transfer to unlock chat',
-    lastMessageAt: new Date(Date.now() - 1000 * 60 * 10).toISOString(),
-    unreadCount: 0,
-  },
-  {
-    id: 'conv-liya',
-    matchId: 'match-liya',
-    otherUserId: 'usr-feed-3',
-    otherUserName: 'Liya',
-    otherUserPhoto: 'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?auto=format&fit=crop&w=800&q=80',
-    status: 'LOCKED',
-    isUnlocked: false,
-    chatFeeEtb: 150.0,
-    lastMessage: '🔒 Locked — Pay 150 ETB via Chapa or Manual Bank Transfer to unlock chat',
-    lastMessageAt: new Date(Date.now() - 1000 * 60 * 30).toISOString(),
-    unreadCount: 0,
-  },
-  {
-    id: 'conv-sara',
-    matchId: 'match-sara',
-    otherUserId: 'usr-feed-4',
-    otherUserName: 'Sara',
-    otherUserPhoto: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?auto=format&fit=crop&w=800&q=80',
-    status: 'LOCKED',
-    isUnlocked: false,
-    chatFeeEtb: 150.0,
-    lastMessage: '🔒 Locked — Pay 150 ETB via Chapa or Manual Bank Transfer to unlock chat',
-    lastMessageAt: new Date(Date.now() - 1000 * 60 * 60).toISOString(),
-    unreadCount: 0,
-  },
-  {
-    id: 'conv-kalkidan',
-    matchId: 'match-kalkidan',
-    otherUserId: 'usr-feed-5',
-    otherUserName: 'Kalkidan',
-    otherUserPhoto: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=800&q=80',
-    status: 'LOCKED',
-    isUnlocked: false,
-    chatFeeEtb: 150.0,
-    lastMessage: '🔒 Locked — Pay 150 ETB via Chapa or Manual Bank Transfer to unlock chat',
-    lastMessageAt: new Date(Date.now() - 1000 * 60 * 90).toISOString(),
-    unreadCount: 0,
-  },
-];
-
+// Conversations start empty; only real matches and accepted requests create conversations.
 function resetLockedConversations() {
   state.conversations.clear();
-  defaultLockedConvs.forEach(c => state.conversations.set(c.id, { ...c }));
 }
-resetLockedConversations();
 
 // Health check
 app.get('/health', (req, res) => {
@@ -434,8 +373,68 @@ app.put('/api/v1/profile/preferences', (req, res) => {
   res.json({ success: true, preferences: next });
 });
 
+const DEFAULT_INTERESTS = [
+  { id: '1', name: '☕ Coffee Ceremony', category: 'Culture' },
+  { id: '2', name: '🏔️ Simien Mountains', category: 'Travel' },
+  { id: '3', name: '🎵 Ethio-Jazz & Music', category: 'Art' },
+  { id: '4', name: '💻 Tech & Startups', category: 'Professional' },
+  { id: '5', name: '📚 Ethiopian History', category: 'Education' },
+  { id: '6', name: '🍲 Traditional Cooking', category: 'Lifestyle' },
+  { id: '7', name: '🏃 Athletics & Running', category: 'Fitness' },
+  { id: '8', name: '🎨 Visual Art & Heritage', category: 'Culture' },
+  { id: '9', name: '✈️ World Travel', category: 'Lifestyle' },
+  { id: '10', name: '📖 Literature & Poetry', category: 'Education' },
+  { id: '11', name: '⚽ Football', category: 'Sports' },
+  { id: '12', name: '🌱 Social Impact', category: 'Community' },
+];
+
+app.get('/api/v1/profile/interests', (req, res) => {
+  res.json({ success: true, interests: DEFAULT_INTERESTS });
+});
+
 app.post('/api/v1/profile/interests', (req, res) => {
-  res.json({ success: true, interests: req.body });
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : 'usr-default';
+
+  const rawIds = Array.isArray(req.body?.interestIds)
+    ? req.body.interestIds
+    : Array.isArray(req.body?.interests)
+      ? req.body.interests
+      : [];
+
+  const resolvedInterests = rawIds.map((raw) => {
+    const id = String(typeof raw === 'object' && raw !== null ? raw.id ?? raw.name ?? '' : raw);
+    const match = DEFAULT_INTERESTS.find((item) => item.id === id || item.name === id);
+    return match || { id, name: id };
+  });
+
+  const user = state.users.get(userId);
+  let profile = state.profiles.get(userId);
+  if (!profile) {
+    profile = {
+      userId,
+      firstName: user?.firstName || 'Member',
+      age: null,
+      dateOfBirth: null,
+      gender: null,
+      city: 'Addis Ababa',
+      bio: '',
+      relationshipGoal: 'MARRIAGE',
+      interests: [],
+      isVerified: Boolean(user?.isVerified),
+      faydaVerified: Boolean(user?.faydaVerified),
+      faydaLocked: Boolean(user?.isVerified),
+      faydaIdNumber: user?.faydaIdNumber || null,
+      photos: [],
+    };
+  }
+  profile.interests = resolvedInterests;
+  state.profiles.set(userId, profile);
+  if (user) user.hasProfile = true;
+
+  console.log(`[PROFILE] Saved ${resolvedInterests.length} interests for user ${userId}`);
+  res.json({ success: true, interests: resolvedInterests, profile });
 });
 
 // Presigned photo upload URL
@@ -817,8 +816,8 @@ app.post('/api/v1/likes/:userId', (req, res) => {
 
   const targetId = req.params.userId;
   const targetProfile = state.profiles.get(targetId);
-  const targetName = targetProfile?.firstName || 'Bethlehem';
-  const targetPhoto = targetProfile?.photos?.[0]?.url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80';
+  const targetName = targetProfile?.firstName || 'Member';
+  const targetPhoto = targetProfile?.photos?.[0]?.url || '';
 
   console.log(`[LIKE] Liked target user: ${targetId}`);
 
@@ -1206,8 +1205,8 @@ app.get('/api/v1/matches', (req, res) => {
     matchedUserAge: 25,
     age: 25,
     city: 'Addis Ababa',
-    matchedUserPhoto: c.otherUserPhoto || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-    photoUrl: c.otherUserPhoto || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
+    matchedUserPhoto: c.otherUserPhoto || '',
+    photoUrl: c.otherUserPhoto || '',
     matchedAt: c.lastMessageAt || new Date().toISOString(),
     conversationId: c.id,
     isConversationUnlocked: c.isUnlocked === true,
@@ -1233,73 +1232,19 @@ app.all(['/api/v1/payments/reset', '/api/v1/payments/reset-conversations'], (req
 // Conversations & Messages
 app.get(['/api/v1/conversations', '/conversations'], (req, res) => {
   const existing = Array.from(state.conversations.values());
-  const list = existing.length > 0 ? existing : [
-    {
-      id: 'conv-101',
-      matchId: 'match-1',
-      status: 'LOCKED',
-      isUnlocked: false,
-      otherUserId: 'usr-bethlehem',
-      otherUserName: 'Bethlehem',
-      otherUserPhoto: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-      lastMessage: 'Mutual match! Unlock with Telebirr to chat.',
-      lastMessageAt: new Date(Date.now() - 1000 * 60 * 15).toISOString(),
-      unreadCount: 0,
-      chatFeeEtb: 150.0,
-    },
-  ];
-  res.json({ conversations: list });
+  res.json({ conversations: existing });
 });
 
 app.get('/api/v1/conversations/:id', (req, res) => {
-  let conv = state.conversations.get(req.params.id);
+  const conv = state.conversations.get(req.params.id);
   if (!conv) {
-    conv = {
-      id: req.params.id,
-      matchId: 'match-1',
-      otherUserId: 'usr-bethlehem',
-      otherUserName: 'Bethlehem',
-      otherUserPhoto: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-      status: 'LOCKED', // Default locked so payment is requested before first message
-      isUnlocked: false,
-      chatFeeEtb: 150.0,
-      lastMessage: 'Mutual match! Unlock with Telebirr to chat.',
-      lastMessageAt: new Date().toISOString(),
-      unreadCount: 0,
-    };
-    state.conversations.set(req.params.id, conv);
+    return res.status(404).json({ error: 'Conversation not found' });
   }
   res.json(conv);
 });
 
 app.get('/api/v1/conversations/:id/messages', (req, res) => {
-  const msgs = state.messages.get(req.params.id) || [
-    {
-      id: 'msg-1',
-      conversationId: req.params.id,
-      senderId: 'usr-bethlehem',
-      content: 'Selam! So glad we matched on Dating. ☕',
-      text: 'Selam! So glad we matched on Dating. ☕',
-      createdAt: new Date(Date.now() - 3600000 * 3).toISOString(),
-    },
-    {
-      id: 'msg-2',
-      conversationId: req.params.id,
-      senderId: 'me',
-      content: 'Selam Bethlehem! Excited to connect. How was your weekend?',
-      text: 'Selam Bethlehem! Excited to connect. How was your weekend?',
-      createdAt: new Date(Date.now() - 3600000 * 2).toISOString(),
-    },
-    {
-      id: 'msg-3',
-      conversationId: req.params.id,
-      senderId: 'usr-bethlehem',
-      content: 'It was wonderful, went on a peaceful Sunday walk in Entoto Park! Have you visited recently?',
-      text: 'It was wonderful, went on a peaceful Sunday walk in Entoto Park! Have you visited recently?',
-      createdAt: new Date(Date.now() - 3600000 * 1).toISOString(),
-    },
-  ];
-
+  const msgs = state.messages.get(req.params.id) || [];
   // Return descending order (newest first for reverse ListView in mobile)
   const sorted = [...msgs].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   res.json({ messages: sorted });
@@ -1360,15 +1305,7 @@ app.post(
 
     let conv = state.conversations.get(convId);
     if (!conv) {
-      conv = {
-        id: convId,
-        matchId: `match-${Date.now()}`,
-        otherUserId: 'usr-bethlehem',
-        otherUserName: 'Bethlehem',
-        otherUserPhoto:
-          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-        chatFeeEtb: 150.0,
-      };
+      return res.status(404).json({ error: 'Conversation not found' });
     }
 
     // Permanently unlock conversation
@@ -1483,22 +1420,12 @@ app.get('/api/v1/payments/:id/status', (req, res) => {
 // Notifications
 app.get('/api/v1/notifications', (req, res) => {
   res.json({
-    notifications: [
-      {
-        id: 'n-1',
-        title: 'Identity Verified!',
-        body: 'Your Fayda ID has been verified. Welcome to Dating!',
-        type: 'VERIFICATION_COMPLETE',
-        createdAt: new Date().toISOString(),
-        readAt: null,
-      },
-    ],
+    notifications: [],
   });
 });
 
-// Community Posts / Ideas API (100 Authentic Ethiopian Posts)
-const { initialPosts } = require('./data/mock-posts');
-let posts = [...initialPosts];
+// Community Posts / Ideas API
+let posts = [];
 
 app.get('/api/v1/posts', (req, res) => {
   res.json({ posts });

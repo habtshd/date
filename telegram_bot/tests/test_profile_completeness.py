@@ -202,3 +202,41 @@ async def test_check_or_require_100_percent_profile_allows_100_percent() -> None
     message.answer.assert_not_called()
 
     await store.close()
+
+
+def test_onboarding_photo_keyboard_has_no_skip() -> None:
+    from app.keyboards import onboarding_photo_keyboard
+
+    kb = onboarding_photo_keyboard()
+    all_cbs = [btn.callback_data for row in kb.inline_keyboard for btn in row]
+    assert "ob_photo:done" not in all_cbs
+
+
+@pytest.mark.asyncio
+async def test_skip_profile_photo_rejects_skip() -> None:
+    from app.handlers.onboarding import skip_profile_photo
+
+    cb = MagicMock()
+    cb.answer = AsyncMock()
+
+    await skip_profile_photo(cb)
+    cb.answer.assert_called_once()
+    args, kwargs = cb.answer.call_args
+    assert "mandatory" in args[0].lower()
+    assert kwargs.get("show_alert") is True
+
+
+@pytest.mark.asyncio
+async def test_non_photo_in_photo_step_shows_mandatory_warning() -> None:
+    from app.handlers.onboarding import non_photo_in_photo_step
+
+    msg = MagicMock()
+    msg.text = "skip"
+    msg.answer = AsyncMock()
+
+    await non_photo_in_photo_step(msg)
+    msg.answer.assert_called_once()
+    sent_text = msg.answer.call_args[0][0]
+    assert "Personal Photo Required" in sent_text
+    assert "mandatory" in sent_text.lower()
+

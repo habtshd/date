@@ -799,25 +799,34 @@ async def cb_acc_preferences(
 @router.callback_query(F.data == "acc:interests")
 async def cb_acc_interests(
     callback: CallbackQuery,
+    state: FSMContext,
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
     from ..keyboards import interests_keyboard
+    from ..states import OnboardingStates
 
     session = await ensure_user_ready(callback, store, api)
     if not session or not callback.message:
         return
 
+    available = await api.get_interests(session)
     profile = await api.get_profile(session)
-    selected = [
-        i.get("id") if isinstance(i, dict) else str(i)
+    selected = {
+        str(i.get("id") if isinstance(i, dict) else i)
         for i in (profile.get("interests") or [])
-    ]
+    }
+    await state.update_data(
+        edit_only="interests",
+        available_interests=available,
+        selected_interests=list(selected),
+    )
+    await state.set_state(OnboardingStates.selecting_interests)
     await rich_answer(
         callback.message,
         f"{pe('🎯')} <b>Your Hobbies &amp; Interests</b>\n\n"
-        "Select the topics, hobbies, and activities that best describe you:",
-        reply_markup=interests_keyboard(selected_ids=selected, prefix="ob_interest"),
+        "Select at least <b>3</b> topics, hobbies, and activities that best describe you, then tap <b>Continue</b>:",
+        reply_markup=interests_keyboard(available, selected),
     )
     await callback.answer()
 

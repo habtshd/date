@@ -283,10 +283,10 @@ def interests_keyboard(
 
 
 def onboarding_photo_keyboard() -> InlineKeyboardMarkup:
+    """Keyboard for photo upload step — uploading personal photo is mandatory."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [ibtn("Back to Profile", "nav:profile", emoji="👤")],
-            back_to_menu_row(),
+            back_to_menu_row()
         ]
     )
 

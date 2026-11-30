@@ -182,12 +182,25 @@ async def _complete_auth_success(
     except ApiError:
         pass
 
-    if profile is None or not session.has_profile:
+    has_photo = bool(
+        profile
+        and (
+            profile.get("photos")
+            or profile.get("primaryPhoto")
+            or profile.get("primaryPhotoId")
+            or profile.get("photoUrl")
+            or profile.get("photo")
+        )
+    )
+
+    if profile is None or not session.has_profile or not has_photo:
         await state.set_state(OnboardingStates.waiting_for_photo)
         await rich_answer(
             message,
-            f"{pe('📸')} <b>Upload Your Dating Photo</b>\n\n"
-            "Your profile details are verified by Fayda. Now send a clear photo of yourself to complete your profile.",
+            f"{pe('📸')} <b>Upload Your Personal Image (Mandatory)</b>\n\n"
+            "Your identity is verified by Fayda. "
+            "Uploading a personal image is mandatory to complete your profile (100%) and explore matches.\n\n"
+            "Please send a clear photo of yourself now 📸",
             message_effect_id=EFFECT_CONFETTI,
         )
         return

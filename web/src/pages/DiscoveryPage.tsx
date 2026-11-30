@@ -34,43 +34,7 @@ export const DiscoveryPage: React.FC<DiscoveryPageProps> = ({
         setProfiles(res.profiles || []);
       }
     } catch (_) {
-      // Fallback mock profiles for web demonstration
-      setProfiles([
-        {
-          userId: 'usr-2',
-          firstName: 'Bethlehem',
-          age: 25,
-          city: 'Addis Ababa',
-          relationshipGoal: 'MARRIAGE',
-          bio: 'Passionate about architectural heritage, coffee culture, and Sunday hikes in Entoto.',
-          interests: ['Coffee Ceremony', 'Traditional Music', 'Architecture', 'Hiking'],
-          photos: [
-            {
-              id: 'ph-1',
-              url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=800&q=80',
-              isPrimary: true,
-            },
-          ],
-          isVerified: true,
-        },
-        {
-          userId: 'usr-3',
-          firstName: 'Dawit',
-          age: 28,
-          city: 'Addis Ababa',
-          relationshipGoal: 'SERIOUS_RELATIONSHIP',
-          bio: 'Software engineer building fintech solutions for East Africa. Enjoys Ethiopian literature and running.',
-          interests: ['Tech & Startups', 'Running / Athletics', 'Ethiopian Literature'],
-          photos: [
-            {
-              id: 'ph-2',
-              url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=800&q=80',
-              isPrimary: true,
-            },
-          ],
-          isVerified: true,
-        },
-      ]);
+      setProfiles([]);
     } finally {
       setIsLoading(false);
     }
@@ -86,10 +50,7 @@ export const DiscoveryPage: React.FC<DiscoveryPageProps> = ({
         setMatchedProfile({ profile: current, conversationId: res.conversationId });
       }
     } catch (_) {
-      // For preview, simulate a match on Bethlehem
-      if (current.firstName === 'Bethlehem') {
-        setMatchedProfile({ profile: current, conversationId: 'conv-mock-123' });
-      }
+      // Ignore error or handle UI notification
     }
     setCurrentIndex((prev) => prev + 1);
   };
@@ -346,9 +307,9 @@ export const DiscoveryPage: React.FC<DiscoveryPageProps> = ({
 
             <button
               onClick={() => {
-                const convId = matchedProfile.conversationId || 'conv-mock-123';
+                const convId = matchedProfile.conversationId;
                 setMatchedProfile(null);
-                onOpenChat(convId);
+                if (convId) onOpenChat(convId);
               }}
               style={{
                 width: '100%',
