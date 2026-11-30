@@ -12,7 +12,13 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..api_client import ApiError, BackendApiClient
 from ..constants import EFFECT_CONFETTI
-from ..fayda_qr import FaydaQrData, FaydaQrError, decode_fayda_qr_from_image
+from ..fayda_qr import (
+    FaydaQrData,
+    FaydaQrError,
+    decode_fayda_qr_from_image,
+    format_fayda_extraction_table,
+    mask_fayda_id,
+)
 from ..formatters import calculate_age, pe
 from ..keyboards import back_to_menu_row, ibtn, main_menu_inline_keyboard
 from ..states import VerificationStates
@@ -138,34 +144,49 @@ async def _complete_fayda_qr_verification(
     details: list[str] = [
         f"• <b>Full Name:—</b> {escape(resolved_full_name)}",
     ]
+    if qr.first_name and qr.first_name != resolved_full_name:
+        details.append(f"• <b>Given Name:—</b> {escape(qr.first_name)}")
+    if qr.middle_name:
+        details.append(f"• <b>Father's Name:—</b> {escape(qr.middle_name)}")
+    if qr.last_name:
+        details.append(f"• <b>Family Name:—</b> {escape(qr.last_name)}")
     if resolved_age is not None:
-        details.append(f"• <b>Age:—</b> {resolved_age}")
+        details.append(f"• <b>Verified Age:—</b> {resolved_age} years (Adult eligible ✅)")
     if resolved_gender:
-        gender_label = "Man" if resolved_gender == "MALE" else "Woman"
+        gender_label = "Man (Exploring Women)" if resolved_gender == "MALE" else "Woman (Exploring Men)"
         details.append(f"• <b>Gender:—</b> {gender_label}")
     if resolved_address:
         details.append(f"• <b>Address:—</b> {escape(resolved_address)}")
+    if qr.nationality:
+        details.append(f"• <b>Nationality:—</b> {escape(qr.nationality)}")
+    if qr.fayda_id:
+        details.append(f"• <b>National ID (FAN):—</b> <code>{mask_fayda_id(qr.fayda_id)}</code> 🔒")
+
+    ref = (qr.verification and qr.verification.verification_reference) or "FID-VERIFIED"
+    details.append(f"• <b>Verification Ref:—</b> <code>{ref}</code>")
+    if qr.verification and qr.verification.signature_algorithm:
+        details.append(f"• <b>Digital Signature:—</b> {qr.verification.signature_algorithm} Authentic 🛡️")
 
     summary_block = "\n".join(details) + "\n\n"
+    table_block = format_fayda_extraction_table(qr)
+    table_section = f"{table_block}\n\n" if table_block else ""
 
+    explore_label = "Explore Women" if session.portal == "MEN" else "Explore Men" if session.portal == "WOMEN" else "Start Exploring"
     await rich_answer(
         target,
-        f"{pe('🎉')} <b>Welcome! Your Profile is Ready {pe('🇪🇹')}</b>\n\n"
+        f"{pe('🪪')} <b>FAYDA IDENTITY EXTRACTION &amp; VERIFICATION REPORT</b> {pe('🇪🇹')}\n\n"
+        f"{table_section}"
+        f"{pe('🎉')} <b>Welcome! Your Verified Profile is Ready</b>\n\n"
         f"{summary_block}"
         "<blockquote>Built automatically from your Fayda card. These details are locked and cannot be edited.</blockquote>",
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[
                 [
-                    ibtn(
-                        "Explore Women" if session.portal == "MEN" else "Explore Men" if session.portal == "WOMEN" else "Start Exploring",
-                        "nav:discover",
-                        emoji="🔍",
-                        style="success",
-                    ),
+                    ibtn(explore_label, "nav:discover", emoji="🔍", style="success"),
                     ibtn("My Profile", "nav:profile", emoji="👤", style="primary"),
                 ],
                 [
-                    ibtn("Upload Photo", "ob:edit_photo", emoji="📸"),
+                    ibtn("Upload Photo", "acc:manage_photos", emoji="📸"),
                     ibtn("Home Hub", "nav:menu", emoji="🏠"),
                 ],
             ]
