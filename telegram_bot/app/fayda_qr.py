@@ -501,8 +501,8 @@ def parse_fayda_tagged_payload(text: str) -> Optional[dict[str, Any]]:
     else:
         content = s
 
-    # Regex matches any tag sequence like `^TAG:`, `:TAG:` where TAG is 1-10 alphanumeric chars
-    tag_matches = list(re.finditer(r"(?:^|:)([A-Za-z0-9_-]{1,10}):", content))
+    # Regex matches any tag sequence like `^TAG:`, `:TAG:` where TAG is 1-32 alphanumeric chars
+    tag_matches = list(re.finditer(r"(?:^|:)([A-Za-z0-9_-]{1,32}):", content))
     fields: dict[str, Any] = {}
     if tag_matches:
         for i, match in enumerate(tag_matches):
@@ -779,10 +779,12 @@ def decode_fayda_payload(raw_text: str, raw_bytes: bytes = b"") -> FaydaQrData:
         ("addr", "address", "loc", "location", "fulladdress", "full_address", "residenceaddress"),
     )
     addr_parts: list[str] = []
-    for key in ("kebele", "k", "woreda", "w", "subcity", "zone", "z", "city", "c", "region", "r"):
-        part = _pick_first(flat, (key,))
-        if part and part.lower() not in {p.lower() for p in addr_parts}:
-            addr_parts.append(part)
+    for key in ("kebele", "woreda", "subcity", "zone", "city", "town", "region"):
+        part = flat.get(key)
+        if part:
+            s_part = str(part).strip()
+            if s_part and s_part.lower() not in {p.lower() for p in addr_parts}:
+                addr_parts.append(s_part)
     city = _pick_first(flat, ("city", "subcity", "region", "zone", "woreda", "address", "location"))
     if explicit_addr and explicit_addr.upper() in ("ET", "ETH") and addr_parts:
         address = ", ".join(addr_parts)
@@ -1035,11 +1037,11 @@ def format_fayda_extraction_table(qr: FaydaQrData) -> str:
     rows: list[tuple[str, str, str]] = []
     for f in qr.fields:
         disp = str(f.display_value)
-        if len(disp) > 18:
-            disp = disp[:15] + "..."
+        if len(disp) > 24:
+            disp = disp[:21] + "..."
         lbl = f.label
-        if len(lbl) > 17:
-            lbl = lbl[:15] + ".."
+        if len(lbl) > 18:
+            lbl = lbl[:16] + ".."
         stat = f.status
         rows.append((lbl, disp, stat))
 
