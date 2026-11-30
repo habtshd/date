@@ -364,13 +364,15 @@ async def _delete_message_best_effort(
     message_or_bot: Any,
     chat_id: Optional[int | str] = None,
     message_id: Optional[int] = None,
+    *,
+    bot: Optional[Bot] = None,
 ) -> bool:
     """Safely delete a Telegram message via deleteMessage, ignoring non-fatal deletion errors.
 
     Safely ignores non-fatal errors such as messages older than 48 hours, already deleted messages,
     or insufficient bot permissions.
     """
-    bot: Optional[Bot] = None
+    target_bot: Optional[Bot] = bot
     target_chat_id = chat_id
     target_msg_id = message_id
 
@@ -500,12 +502,22 @@ async def _handle_callback_query(
         assert orig_edit_reply_markup is not None
         return await orig_edit_reply_markup(*args, **kwargs)
 
-    event.answer = wrapped_answer
+    try:
+        object.__setattr__(event, "answer", wrapped_answer)
+    except Exception:
+        pass
+
     if message:
-        message.edit_text = wrapped_edit_text  # type: ignore[method-assign]
-        message.edit_media = wrapped_edit_media  # type: ignore[method-assign]
-        message.edit_caption = wrapped_edit_caption  # type: ignore[method-assign]
-        message.edit_reply_markup = wrapped_edit_reply_markup  # type: ignore[method-assign]
+        for attr, fn in (
+            ("edit_text", wrapped_edit_text),
+            ("edit_media", wrapped_edit_media),
+            ("edit_caption", wrapped_edit_caption),
+            ("edit_reply_markup", wrapped_edit_reply_markup),
+        ):
+            try:
+                object.__setattr__(message, attr, fn)
+            except Exception:
+                pass
 
     try:
         if handler:
@@ -529,16 +541,22 @@ async def _handle_callback_query(
         action_failed = True
         raise
     finally:
-        event.answer = orig_answer
+        try:
+            object.__setattr__(event, "answer", orig_answer)
+        except Exception:
+            pass
         if message:
-            if orig_edit_text is not None:
-                message.edit_text = orig_edit_text  # type: ignore[method-assign]
-            if orig_edit_media is not None:
-                message.edit_media = orig_edit_media  # type: ignore[method-assign]
-            if orig_edit_caption is not None:
-                message.edit_caption = orig_edit_caption  # type: ignore[method-assign]
-            if orig_edit_reply_markup is not None:
-                message.edit_reply_markup = orig_edit_reply_markup  # type: ignore[method-assign]
+            for attr, orig_fn in (
+                ("edit_text", orig_edit_text),
+                ("edit_media", orig_edit_media),
+                ("edit_caption", orig_edit_caption),
+                ("edit_reply_markup", orig_edit_reply_markup),
+            ):
+                if orig_fn is not None:
+                    try:
+                        object.__setattr__(message, attr, orig_fn)
+                    except Exception:
+                        pass
 
         preserve = should_preserve_callback_message(
             cb_data,
@@ -547,8 +565,9 @@ async def _handle_callback_query(
             was_edited_in_place=was_edited_in_place,
         )
 
+        target_bot = call_data.get("bot") or getattr(event, "bot", None) or (message.bot if message else None)
         if not preserve and message:
-            await _delete_message_best_effort(message)
+            await _delete_message_best_effort(message, bot=target_bot)
 
 
 class AutoDeleteMenuMiddleware(BaseMiddleware):
