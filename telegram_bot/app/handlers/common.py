@@ -37,7 +37,12 @@ from ..keyboards import (
     standard_main_menu_keyboard,
 )
 from ..storage import SessionStore
-from .helpers import ensure_user_ready, require_fayda_verified, rich_answer
+from .helpers import (
+    check_or_require_100_percent_profile,
+    ensure_user_ready,
+    require_fayda_verified,
+    rich_answer,
+)
 
 router = Router(name="common")
 
@@ -389,27 +394,14 @@ async def cb_nav_discover(
         except ApiError:
             pass
 
-    # Initiate identity verification if not completed (Section 2 & 3 of Project Spec)
-    if not session.is_verified:
-        verify_cb = "verify:start" if session.is_authenticated else "verify:gate_start"
-        await rich_answer(
-            callback.message,
-            f"{pe('🪪')} <b>Identity Verification Required</b>\n\n"
-            "<blockquote>To protect our community from fake accounts and impersonation, identity verification is required.</blockquote>\n\n"
-            "• Please have the <b>back of your Fayda National ID card</b> ready.\n"
-            "• We will scan the QR code to verify your identity and adult eligibility.\n"
-            "• Your identification details are securely encrypted and never shared with other users.",
-            reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[
-                    [ibtn("Verify with Fayda ID", verify_cb, emoji="🪪", style="success")],
-                    back_to_menu_row(),
-                ]
-            ),
-        )
-        await callback.answer("Identity verification required to explore people", show_alert=False)
+    # Ensure profile is 100% fulfilled to explore girls / people
+    sess, ok = await check_or_require_100_percent_profile(
+        callback, store, api, session=session
+    )
+    if not ok or not sess:
         return
 
-    await load_and_show_feed(callback.message, session, store, api, edit_in_place=False)
+    await load_and_show_feed(callback.message, sess, store, api, edit_in_place=False)
     await callback.answer()
 
 

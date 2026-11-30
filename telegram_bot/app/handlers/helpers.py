@@ -24,7 +24,15 @@ from aiogram.types import (
 )
 
 from ..api_client import ApiError, BackendApiClient
-from ..keyboards import auth_welcome_keyboard, fayda_gate_keyboard
+from ..formatters import (
+    calculate_profile_completeness,
+    format_profile_incomplete_message,
+)
+from ..keyboards import (
+    auth_welcome_keyboard,
+    fayda_gate_keyboard,
+    profile_incomplete_keyboard,
+)
 from ..storage import SessionStore, UserSession
 
 logger = logging.getLogger(__name__)
@@ -312,6 +320,66 @@ async def require_fayda_verified(
     else:
         await rich_answer(event, text, reply_markup=kb)
     return None
+
+
+async def check_or_require_100_percent_profile(
+    event: Message | CallbackQuery,
+    store: SessionStore,
+    api: BackendApiClient,
+    session: Optional[UserSession] = None,
+    action_label: Optional[str] = None,
+) -> tuple[Optional[UserSession], bool]:
+    """Ensure the user's profile is 100% fulfilled before exploring.
+
+    If not 100% fulfilled, displays a rich progress card explaining what is missing
+    with direct buttons to complete each requirement.
+    """
+    user = event.from_user
+    if user is None:
+        return None, False
+
+    if session is None:
+        session = await store.get(user.id)
+
+    profile: dict[str, Any] = {}
+    me_user: dict[str, Any] = {}
+
+    if session.is_authenticated:
+        try:
+            me_user = await api.get_me(session)
+        except ApiError:
+            pass
+        try:
+            profile = await api.get_profile(session) or {}
+        except ApiError:
+            pass
+
+    completeness = calculate_profile_completeness(profile, me_user, session)
+    if completeness.get("is_complete"):
+        return session, True
+
+    if not action_label:
+        portal = (session.portal or "").upper()
+        fayda_g = (session.fayda_gender or "").upper()
+        if portal == "MEN" or fayda_g == "MALE":
+            action_label = "explore girls"
+        elif portal == "WOMEN" or fayda_g == "FEMALE":
+            action_label = "explore men"
+        else:
+            action_label = "explore profiles"
+
+    text = format_profile_incomplete_message(completeness, action_label=action_label)
+    kb = profile_incomplete_keyboard(completeness)
+
+    if isinstance(event, CallbackQuery):
+        if event.message:
+            await rich_answer(event.message, text, reply_markup=kb)
+        await event.answer("100% profile completion required 🚫", show_alert=True)
+    else:
+        await rich_answer(event, text, reply_markup=kb)
+
+    return session, False
+
 
 
 # Keywords and markers for callbacks whose messages should NOT be deleted
