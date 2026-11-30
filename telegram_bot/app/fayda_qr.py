@@ -304,7 +304,7 @@ def _pick_first(flat: dict[str, Any], keys: tuple[str, ...]) -> Optional[str]:
                 return s
     for key in keys:
         for k, v in flat.items():
-            if k.endswith(f".{key}") or key in k:
+            if k.endswith(f".{key}") or (len(key) > 2 and key in k):
                 s = str(v).strip()
                 if s:
                     return s

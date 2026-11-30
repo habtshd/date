@@ -144,3 +144,73 @@ def test_decode_claim169_base45_zlib_cose_cbor_qr_image() -> None:
     assert data.age is not None and data.age >= 27
     assert data.gender == "FEMALE"
     assert data.address == "Woreda 05, Kirkos, Addis Ababa"
+
+
+def test_decode_real_fayda_tagged_dlt_jws_qr_image() -> None:
+    """Official Ethiopian Fayda DLT format with detached RS256 JWS signature."""
+    payload = (
+        "DLT:Habtemariam Delelew Ababu:V:4:G:M:A:5938467160785612:D:2003/10/28:SIGN:"
+        "eyJhbGciOiJSUzI1NiJ9..Q3_ZyEfgDNBouCYlVkYKnxqHIxsIHqxMOrA5Nyon_rCwcXlx6hM4zOwLzGHlesJWjtREaI"
+    )
+    png_bytes = _make_qr_png(payload)
+    data = decode_fayda_qr_from_image(png_bytes)
+
+    assert data.raw_format == "FAYDA_TAGGED_DLT_JWS"
+    assert data.full_name == "Habtemariam Delelew Ababu"
+    assert data.first_name == "Habtemariam"
+    assert data.middle_name == "Delelew"
+    assert data.last_name == "Ababu"
+    assert data.gender == "MALE"
+    assert data.fayda_id == "5938467160785612"
+    assert data.date_of_birth == "2003-10-28"
+    assert data.age is not None and data.age >= 22
+    assert data.verification is not None
+    assert data.verification.is_authentic is True
+    assert data.verification.signature_algorithm == "RS256"
+    assert data.verification.adult_eligible is True
+
+    from app.fayda_qr import format_fayda_extraction_table, mask_fayda_id
+
+    assert mask_fayda_id(data.fayda_id) == "•••• •••• •••• 5612"
+    table = format_fayda_extraction_table(data)
+    assert "Full Name" in table
+    assert "Habtemariam" in table
+    assert "Gender" in table
+    assert "Male (ወንድ)" in table
+    assert "Date of Birth" in table
+    assert "Verified Age" in table
+    assert "Fayda ID (FAN)" in table
+    assert "•••• •••• •••• 5612" in table
+    assert "Digital Signature" in table
+
+
+def test_dynamic_discovery_of_arbitrary_tags() -> None:
+    """Every available field present in the payload is discovered dynamically."""
+    payload = (
+        "DLT:Sara Bekele Tadesse:V:4:G:F:A:9876543210987654:D:2001/04/12:"
+        "W:05:R:Addis Ababa:NAT:Ethiopian:EXP:2032/04/12:CUSTOM_META:VAL123:"
+        "SIGN:eyJhbGciOiJSUzI1NiJ9..dummy_signature"
+    )
+    data = decode_fayda_payload(payload)
+
+    assert data.full_name == "Sara Bekele Tadesse"
+    assert data.first_name == "Sara"
+    assert data.middle_name == "Bekele"
+    assert data.last_name == "Tadesse"
+    assert data.gender == "FEMALE"
+    assert data.fayda_id == "9876543210987654"
+    assert data.date_of_birth == "2001-04-12"
+    assert data.nationality == "Ethiopian"
+
+    field_keys = {f.key for f in data.fields}
+    assert "fullname" in field_keys or "fullName" in field_keys
+    assert "w" in field_keys or "woreda" in field_keys
+    assert "r" in field_keys or "region" in field_keys
+    assert "nat" in field_keys or "nationality" in field_keys
+    assert "exp" in field_keys or "expiry" in field_keys
+    assert "custom_meta" in field_keys
+
+    from app.fayda_qr import format_fayda_extraction_table
+    table = format_fayda_extraction_table(data)
+    assert "Sara Bekele" in table
+    assert "Female (ሴት)" in table
