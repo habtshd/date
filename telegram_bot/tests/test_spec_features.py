@@ -115,7 +115,7 @@ def test_spec_discovery_keyboard_actions() -> None:
 
 def test_info_formatters_content() -> None:
     assert "Fayda Identity Verification" in format_info_how_it_works()
-    assert "About Sovereign Date" in format_info_about_us()
+    assert "About Agar" in format_info_about_us()
     assert "150 ETB" in format_info_pricing()
     assert "Telebirr" in format_info_pricing()
     assert "Privacy &amp; Security" in format_info_privacy()
