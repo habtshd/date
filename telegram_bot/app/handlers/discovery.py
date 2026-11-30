@@ -21,6 +21,7 @@ from ..formatters import (
     extract_photo_url,
     extract_photo_urls,
     format_discovery_card,
+    format_spec_discovery_card,
     pe,
 )
 from ..keyboards import (
@@ -28,6 +29,7 @@ from ..keyboards import (
     discovery_card_keyboard,
     ibtn,
     match_celebration_keyboard,
+    spec_discovery_card_keyboard,
 )
 from ..storage import SessionStore, UserSession
 from ..telegraph import TelegraphService
