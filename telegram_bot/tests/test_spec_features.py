@@ -209,3 +209,46 @@ async def test_cb_disc_details_renders_correctly() -> None:
     assert "DETAILED PROFILE: Bethlehem" in sent_text
     assert "Bole, Addis Ababa" in sent_text
     await store.close()
+
+
+@pytest.mark.asyncio
+async def test_unregister_flow_and_settings_button() -> None:
+    from unittest.mock import AsyncMock, MagicMock
+    from aiogram.types import CallbackQuery, User, Message, Chat
+    from app.handlers.common import cb_acc_delete_confirm, cmd_unregister
+    from app.keyboards import settings_keyboard, my_account_keyboard
+
+    # Verify buttons present in keyboards
+    sett_cbs = [b.callback_data for r in settings_keyboard().inline_keyboard for b in r]
+    assert "acc:delete_prompt" in sett_cbs
+    acc_cbs = [b.callback_data for r in my_account_keyboard().inline_keyboard for b in r]
+    assert "acc:delete_prompt" in acc_cbs
+
+    # Test /unregister command prompt
+    msg = MagicMock(spec=Message)
+    msg.answer = AsyncMock()
+    await cmd_unregister(msg)
+    msg.answer.assert_called_once()
+    prompt_text = msg.answer.call_args[0][0]
+    assert "Unregister Me — Leave Agar Dating" in prompt_text
+
+    # Test confirm unregister deletes session
+    store = SessionStore(":memory:")
+    await store.init()
+    session = UserSession(telegram_id=999, access_token="token-test", user_id="usr-del", phone_number="+251911223344")
+    await store.save(session)
+
+    cb = MagicMock(spec=CallbackQuery)
+    cb.from_user = User(id=999, is_bot=False, first_name="Leaver")
+    cb_msg = MagicMock(spec=Message)
+    cb_msg.answer = AsyncMock()
+    cb.message = cb_msg
+    cb.answer = AsyncMock()
+    api = AsyncMock(spec=BackendApiClient)
+
+    await cb_acc_delete_confirm(cb, store, api)
+    api.delete_account.assert_called_once()
+    saved = await store.get(999)
+    assert not saved.is_authenticated
+    assert "successfully unregistered from Agar" in cb_msg.answer.call_args[0][0]
+    await store.close()

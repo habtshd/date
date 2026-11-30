@@ -1033,36 +1033,30 @@ def decode_fayda_payload(raw_text: str, raw_bytes: bytes = b"") -> FaydaQrData:
 
 
 def format_fayda_extraction_table(qr: FaydaQrData) -> str:
-    """Format dynamically extracted fields into a professional Markdown table inside `<pre>`."""
-    rows: list[tuple[str, str, str]] = []
-    for f in qr.fields:
-        disp = str(f.display_value)
-        if len(disp) > 24:
-            disp = disp[:21] + "..."
-        lbl = f.label
-        if len(lbl) > 18:
-            lbl = lbl[:16] + ".."
-        stat = f.status
-        rows.append((lbl, disp, stat))
-
-    if not rows:
+    """Format dynamically extracted Fayda fields into a premium, responsive Telegram card."""
+    if not qr.fields:
         return ""
 
-    w_lbl = max(17, max(len(r[0]) for r in rows))
-    w_val = max(18, max(len(r[1]) for r in rows))
-    w_stat = max(10, max(len(r[2]) for r in rows))
+    lines: list[str] = [
+        "<blockquote>",
+        "<b>📋 VERIFIED IDENTITY RECORD</b>",
+    ]
+    for f in qr.fields:
+        lbl = escape(f.label)
+        val = escape(str(f.display_value))
+        status = f.status
+        if "Verified" in status or "Adult" in status:
+            icon = "✅"
+        elif "Protected" in status:
+            icon = "🔒"
+        elif "Authentic" in status or "🛡️" in status:
+            icon = "🛡️"
+        else:
+            icon = "✨"
+        lines.append(f"• <b>{lbl}:</b> <code>{val}</code> {icon}")
+    lines.append("</blockquote>")
 
-    top = f"┌{'─' * (w_lbl + 2)}┬{'─' * (w_val + 2)}┬{'─' * (w_stat + 2)}┐"
-    header = f"│ {'Field':<{w_lbl}} │ {'Extracted Value':<{w_val}} │ {'Status':<{w_stat}} │"
-    sep = f"├{'─' * (w_lbl + 2)}┼{'─' * (w_val + 2)}┼{'─' * (w_stat + 2)}┤"
-    bottom = f"└{'─' * (w_lbl + 2)}┴{'─' * (w_val + 2)}┴{'─' * (w_stat + 2)}┘"
-
-    lines = [top, header, sep]
-    for r in rows:
-        lines.append(f"│ {r[0]:<{w_lbl}} │ {r[1]:<{w_val}} │ {r[2]:<{w_stat}} │")
-    lines.append(bottom)
-
-    return f"<pre>{escape(chr(10).join(lines))}</pre>"
+    return "\n".join(lines)
 
 
 def _candidate_images(img: Image.Image) -> list[Image.Image]:

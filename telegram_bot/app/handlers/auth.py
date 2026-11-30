@@ -168,10 +168,9 @@ async def _complete_auth_success(
 ) -> None:
     await ws_manager.ensure_connected(session)
 
-    data = await state.get_data()
-    after_otp_fayda = bool(data.get("after_otp_verify_fayda"))
-
-    if after_otp_fayda and not session.is_verified:
+    # Route unverified users straight to Fayda ID verification so Name, Gender & Age
+    # are extracted and locked automatically without asking manual onboarding questions
+    if not session.is_verified:
         from .verification import prompt_fayda_id_entry
 
         await prompt_fayda_id_entry(message, state)
@@ -184,12 +183,11 @@ async def _complete_auth_success(
         pass
 
     if profile is None or not session.has_profile:
-        await state.set_state(OnboardingStates.waiting_for_first_name)
+        await state.set_state(OnboardingStates.waiting_for_photo)
         await rich_answer(
             message,
-            f"{pe('✅')} <b>{notice_title}</b>\n\n"
-            "Let's set up your dating profile (Step 1 of 5).\n"
-            "What is your <b>First Name</b>?",
+            f"{pe('📸')} <b>Upload Your Dating Photo</b>\n\n"
+            "Your profile details are verified by Fayda. Now send a clear photo of yourself to complete your profile.",
             message_effect_id=EFFECT_CONFETTI,
         )
         return
