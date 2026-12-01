@@ -268,6 +268,7 @@ async def process_contact(
             phone_number=phone,
             telegram_user_id=message.from_user.id,
             username=message.from_user.username,
+            first_name=message.from_user.full_name,
         )
     except ApiError as exc:
         await handle_api_error(message, exc, store, state)
@@ -343,7 +344,14 @@ async def process_otp(
     session = await store.get(message.from_user.id)
 
     try:
-        session = await api.verify_otp(session, phone, code)
+        session = await api.verify_otp(
+            session,
+            phone,
+            code,
+            telegram_user_id=message.from_user.id,
+            username=message.from_user.username,
+            first_name=message.from_user.full_name,
+        )
     except ApiError as exc:
         await handle_api_error(message, exc, store, state)
         return

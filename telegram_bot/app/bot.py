@@ -27,6 +27,7 @@ async def register_bot_commands(bot: Bot) -> None:
             BotCommand(command="start", description="Welcome & Main Menu"),
             BotCommand(command="menu", description="Open Main Menu"),
             BotCommand(command="discover", description="Explore People"),
+            BotCommand(command="game", description="Play Dating Games & Icebreakers"),
             BotCommand(command="matches", description="Incoming Requests & Connections"),
             BotCommand(command="chats", description="Open Private Chats"),
             BotCommand(command="profile", description="My Account & Profile"),

@@ -7,6 +7,7 @@ from .auth import router as auth_router
 from .chat import router as chat_router
 from .common import router as common_router
 from .discovery import router as discovery_router
+from .games import router as games_router
 from .matches import router as matches_router
 from .notifications import router as notifications_router
 from .onboarding import router as onboarding_router
@@ -32,6 +33,7 @@ def register_routers(dp: Dispatcher) -> None:
     dp.include_router(onboarding_router)
     dp.include_router(verification_router)
     dp.include_router(discovery_router)
+    dp.include_router(games_router)
     dp.include_router(matches_router)
     dp.include_router(payments_router)
     dp.include_router(posts_router)

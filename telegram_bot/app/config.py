@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     admin_pin: str = "admin123"
     admin_telegram_ids: str = ""
     admin_usernames: str = ""
+    game_webapp_url: str = ""
     log_level: str = "INFO"
 
     @property

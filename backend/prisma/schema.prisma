@@ -177,6 +177,15 @@ model User {
   updatedAt          DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
   lastActiveAt       DateTime?          @map("last_active_at") @db.Timestamptz()
 
+  // Telegram identity fields
+  telegramId         BigInt?            @unique @map("telegram_id")
+  telegramUsername   String?            @map("telegram_username") @db.VarChar(100)
+  telegramFirstName  String?            @map("telegram_first_name") @db.VarChar(100)
+  faydaVerified      Boolean            @default(false) @map("fayda_verified")
+  faydaIdNumber      String?            @map("fayda_id_number") @db.VarChar(50)
+  portal             String?            @map("portal") @db.VarChar(10)
+  hasProfile         Boolean            @default(false) @map("has_profile")
+
   // Relations
   profile            UserProfile?
   verificationRecords VerificationRecord[]
@@ -211,6 +220,7 @@ model User {
   moderationActions  ModerationAction[] @relation("ModerationBy")
 
   @@index([phoneNumber])
+  @@index([telegramId])
   @@index([accountStatus, verificationStatus])
   @@map("users")
 }
@@ -328,9 +338,11 @@ model ProfilePhoto {
   id                String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId            String        @map("user_id") @db.Uuid
   storageKey        String        @unique @map("storage_key")
+  storageUrl        String?       @map("storage_url") @db.VarChar(2048)
   blurredStorageKey String?       @map("blurred_storage_key")
   isPrimary         Boolean       @default(false) @map("is_primary")
   status            PhotoStatus   @default(PENDING)
+  uploadedAt        DateTime      @default(now()) @map("uploaded_at") @db.Timestamptz()
   createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz()
 
   user              UserProfile   @relation("UserPhotos", fields: [userId], references: [userId], onDelete: Cascade)

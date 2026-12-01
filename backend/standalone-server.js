@@ -1,6 +1,9 @@
-require('dotenv').config();
+const path = require('path');
+require('dotenv').config({ path: path.resolve(__dirname, '../.env.local') });
+require('dotenv').config({ path: path.resolve(__dirname, '.env') });
 const express = require('express');
 const cors = require('cors');
+const neonDb = require('./neon-db');
 
 process.on('uncaughtException', (err) => {
   console.error('[UNCAUGHT EXCEPTION]', err);
@@ -25,7 +28,8 @@ app.use((req, res, next) => {
   if (
     !req.url.startsWith('/api/v1') &&
     !req.url.startsWith('/health') &&
-    !req.url.startsWith('/upload')
+    !req.url.startsWith('/upload') &&
+    !req.url.startsWith('/game')
   ) {
     req.url = '/api/v1' + (req.url.startsWith('/') ? req.url : '/' + req.url);
   }
@@ -85,9 +89,71 @@ function resetLockedConversations() {
   state.conversations.clear();
 }
 
+function getAuthUserId(req) {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+  return token ? token.replace(/^token-/, '') : '';
+}
+
+async function ensureUserInMemoryAndNeon(userId, defaults = {}) {
+  if (!userId) return null;
+  let u = state.users.get(userId);
+  if (!u) {
+    u = {
+      id: userId,
+      phoneNumber: defaults.phoneNumber || `+251000${userId.slice(-6)}`,
+      username: defaults.username || null,
+      email: defaults.email || null,
+      telegramId: defaults.telegramId || null,
+      telegramUserId: defaults.telegramId || null,
+      telegramUsername: defaults.telegramUsername || null,
+      telegramFirstName: defaults.telegramFirstName || null,
+      accountStatus: 'ACTIVE',
+      verificationStatus: 'UNVERIFIED',
+      isVerified: false,
+      faydaVerified: false,
+      faydaIdNumber: null,
+      isPhoneVerified: true,
+      hasProfile: false,
+      portal: defaults.portal || '',
+      role: 'USER',
+    };
+    state.users.set(userId, u);
+  }
+  await neonDb.upsertUser(u).catch((err) => console.error('[NEON] upsertUser error:', err.message));
+  return u;
+}
+
 // Health check
-app.get('/health', (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+app.get('/health', async (req, res) => {
+  const neon = await neonDb.checkNeonHealth();
+  res.json({ status: 'ok', timestamp: new Date().toISOString(), neon });
+});
+
+// Telegram Instant View / Mini App HTML5 Game
+app.get(['/game', '/games'], (req, res) => {
+  res.sendFile(path.resolve(__dirname, 'public', 'game.html'));
+});
+
+app.post('/api/v1/games/score', async (req, res) => {
+  const { playerId, telegramId, playerName, game, points } = req.body || {};
+  const pts = Math.max(0, Math.min(5000, Number(points || 0)));
+  const pid = String(playerId || telegramId || 'guest');
+  const saved = await neonDb
+    .saveGameScore({
+      playerId: pid,
+      telegramId: telegramId || null,
+      playerName: playerName || 'Member',
+      game: game || 'arcade',
+      points: pts,
+    })
+    .catch(() => null);
+  res.json({ success: true, score: saved });
+});
+
+app.get('/api/v1/games/leaderboard', async (req, res) => {
+  const leaderboard = await neonDb.getGameLeaderboard(10).catch(() => []);
+  res.json({ success: true, leaderboard });
 });
 
 // Auth: Send OTP
@@ -103,40 +169,92 @@ app.post('/api/v1/auth/send-otp', (req, res) => {
 });
 
 // Auth: Instant Telegram Contact Verification (No SMS required)
-app.post(['/api/v1/auth/telegram-verify', '/api/v1/auth/telegram-contact-verify'], (req, res) => {
-  const { phoneNumber, telegramUserId, username } = req.body || {};
+app.post(['/api/v1/auth/telegram-verify', '/api/v1/auth/telegram-contact-verify'], async (req, res) => {
+  const { phoneNumber, telegramUserId, telegramId, username, firstName, email } = req.body || {};
+  const tgId = telegramUserId || telegramId || null;
   if (!phoneNumber) {
     return res.status(400).json({ success: false, message: 'Phone number required' });
   }
 
-  let user = Array.from(state.users.values()).find((u) => u.phoneNumber === phoneNumber);
+  let user = Array.from(state.users.values()).find(
+    (u) => (tgId && String(u.telegramId) === String(tgId)) || u.phoneNumber === phoneNumber
+  );
+  if (!user) {
+    const dbUser = await neonDb.findUserByTelegramOrPhone({ telegramId: tgId, phoneNumber });
+    if (dbUser) {
+      user = state.users.get(dbUser.user_id) || {
+        id: dbUser.user_id,
+        phoneNumber: dbUser.phone_number,
+        username: dbUser.username,
+        email: dbUser.email,
+        telegramId: dbUser.telegram_id ? String(dbUser.telegram_id) : null,
+        telegramUserId: dbUser.telegram_id ? String(dbUser.telegram_id) : null,
+        telegramUsername: dbUser.telegram_username,
+        telegramFirstName: dbUser.telegram_first_name,
+        verificationStatus: dbUser.verification_status,
+        isVerified: dbUser.is_verified,
+        faydaVerified: dbUser.fayda_verified,
+        faydaIdNumber: dbUser.fayda_id_number,
+        faydaProfile: dbUser.fayda_gender ? { gender: dbUser.fayda_gender } : null,
+        isPhoneVerified: dbUser.is_phone_verified,
+        hasProfile: dbUser.has_profile,
+        portal: dbUser.portal || '',
+        role: dbUser.role || 'USER',
+      };
+      state.users.set(user.id, user);
+    }
+  }
+
   if (!user) {
     user = {
-      id: `usr-${Date.now()}`,
-      phoneNumber: phoneNumber,
-      telegramUserId: telegramUserId ? String(telegramUserId) : null,
+      id: `usr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      phoneNumber,
+      username: username || null,
+      email: email || null,
+      telegramId: tgId ? String(tgId) : null,
+      telegramUserId: tgId ? String(tgId) : null,
       telegramUsername: username || null,
+      telegramFirstName: firstName || null,
+      accountStatus: 'ACTIVE',
       verificationStatus: 'UNVERIFIED',
       isVerified: false,
       faydaVerified: false,
       faydaIdNumber: null,
       isPhoneVerified: true,
       hasProfile: false,
+      portal: '',
       role: 'USER',
     };
     state.users.set(user.id, user);
   } else {
+    user.phoneNumber = phoneNumber || user.phoneNumber;
     user.isPhoneVerified = true;
-    if (telegramUserId) user.telegramUserId = String(telegramUserId);
-    if (username) user.telegramUsername = username;
+    if (tgId) {
+      user.telegramId = String(tgId);
+      user.telegramUserId = String(tgId);
+    }
+    if (username) {
+      user.telegramUsername = username;
+      user.username = user.username || username;
+    }
+    if (firstName) user.telegramFirstName = firstName;
+    if (email) user.email = email;
   }
 
-  console.log(`[AUTH] Telegram contact verified instantly for ${phoneNumber} (Telegram ID: ${telegramUserId || 'unknown'})`);
+  try {
+    await neonDb.upsertUser(user);
+  } catch (err) {
+    console.error('[AUTH] Neon upsertUser failed:', err.message);
+    return res.status(500).json({ success: false, message: 'Failed to persist user in Neon database.' });
+  }
+
+  console.log(`[AUTH] Telegram contact verified for ${phoneNumber} (User: ${user.id}, TG: ${tgId || 'unknown'})`);
   const token = `token-${user.id}`;
+  const lockedGender = getLockedFaydaGender(user.id);
   res.json({
     accessToken: token,
     refreshToken: `refresh-${user.id}`,
-    user,
+    user: lockedGender ? { ...user, faydaGender: lockedGender, gender: lockedGender } : user,
   });
 });
 
@@ -150,8 +268,9 @@ app.post('/api/v1/auth/register', (req, res) => {
 });
 
 // Auth: Verify OTP
-app.post('/api/v1/auth/verify-otp', (req, res) => {
-  const { phoneNumber, code } = req.body || {};
+app.post('/api/v1/auth/verify-otp', async (req, res) => {
+  const { phoneNumber, code, telegramUserId, telegramId, username, firstName, email } = req.body || {};
+  const tgId = telegramUserId || telegramId || null;
   const expected = state.otps.get(phoneNumber);
   if (!expected || String(code || '').trim() !== String(expected)) {
     return res.status(401).json({
@@ -163,53 +282,90 @@ app.post('/api/v1/auth/verify-otp', (req, res) => {
   state.otps.delete(phoneNumber);
   console.log(`[AUTH] Verified OTP for ${phoneNumber}`);
 
-  let user = Array.from(state.users.values()).find((u) => u.phoneNumber === phoneNumber);
+  let user = Array.from(state.users.values()).find(
+    (u) => (tgId && String(u.telegramId) === String(tgId)) || u.phoneNumber === phoneNumber
+  );
+  if (!user) {
+    const dbUser = await neonDb.findUserByTelegramOrPhone({ telegramId: tgId, phoneNumber });
+    if (dbUser) {
+      user = {
+        id: dbUser.user_id,
+        phoneNumber: dbUser.phone_number,
+        username: dbUser.username,
+        email: dbUser.email,
+        telegramId: dbUser.telegram_id ? String(dbUser.telegram_id) : null,
+        telegramUserId: dbUser.telegram_id ? String(dbUser.telegram_id) : null,
+        telegramUsername: dbUser.telegram_username,
+        telegramFirstName: dbUser.telegram_first_name,
+        verificationStatus: dbUser.verification_status,
+        isVerified: dbUser.is_verified,
+        faydaVerified: dbUser.fayda_verified,
+        faydaIdNumber: dbUser.fayda_id_number,
+        faydaProfile: dbUser.fayda_gender ? { gender: dbUser.fayda_gender } : null,
+        isPhoneVerified: dbUser.is_phone_verified,
+        hasProfile: dbUser.has_profile,
+        portal: dbUser.portal || '',
+        role: dbUser.role || 'USER',
+      };
+      state.users.set(user.id, user);
+    }
+  }
+
   if (!user) {
     user = {
-      id: `usr-${Date.now()}`,
+      id: `usr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       phoneNumber: phoneNumber || '+251911223344',
+      username: username || null,
+      email: email || null,
+      telegramId: tgId ? String(tgId) : null,
+      telegramUserId: tgId ? String(tgId) : null,
+      telegramUsername: username || null,
+      telegramFirstName: firstName || null,
+      accountStatus: 'ACTIVE',
       verificationStatus: 'UNVERIFIED',
       isVerified: false,
       faydaVerified: false,
       faydaIdNumber: null,
       isPhoneVerified: true,
       hasProfile: false,
+      portal: '',
       role: 'USER',
     };
     state.users.set(user.id, user);
   } else {
     user.isPhoneVerified = true;
+    if (tgId) {
+      user.telegramId = String(tgId);
+      user.telegramUserId = String(tgId);
+    }
+    if (username) {
+      user.telegramUsername = username;
+      user.username = user.username || username;
+    }
+    if (firstName) user.telegramFirstName = firstName;
+    if (email) user.email = email;
+  }
+
+  try {
+    await neonDb.upsertUser(user);
+  } catch (err) {
+    console.error('[AUTH] Neon upsertUser failed:', err.message);
+    return res.status(500).json({ success: false, message: 'Failed to persist user in Neon database.' });
   }
 
   const token = `token-${user.id}`;
+  const lockedGender = getLockedFaydaGender(user.id);
   res.json({
     accessToken: token,
     refreshToken: `refresh-${user.id}`,
-    user,
+    user: lockedGender ? { ...user, faydaGender: lockedGender, gender: lockedGender } : user,
   });
 });
 
 // Current User Me
-app.get(['/api/v1/users/me', '/api/v1/auth/me'], (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : 'usr-default';
-
-  let user = state.users.get(userId);
-  if (!user) {
-    user = {
-      id: userId || 'usr-default',
-      phoneNumber: '+251911223344',
-      verificationStatus: 'UNVERIFIED',
-      isVerified: false,
-      faydaVerified: false,
-      faydaIdNumber: null,
-      isPhoneVerified: true,
-      hasProfile: false,
-      role: 'USER',
-    };
-    state.users.set(user.id, user);
-  }
+app.get(['/api/v1/users/me', '/api/v1/auth/me'], async (req, res) => {
+  const userId = getAuthUserId(req) || 'usr-default';
+  const user = await ensureUserInMemoryAndNeon(userId);
   const lockedGender = getLockedFaydaGender(user.id);
   const responseUser = lockedGender
     ? { ...user, faydaGender: lockedGender, gender: lockedGender }
@@ -218,18 +374,28 @@ app.get(['/api/v1/users/me', '/api/v1/auth/me'], (req, res) => {
   res.json(responseUser);
 });
 
-// Profile endpoints
-app.get('/api/v1/profile', (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : 'usr-default';
+app.patch(['/api/v1/users/me', '/api/v1/auth/me'], async (req, res) => {
+  const userId = getAuthUserId(req) || 'usr-default';
+  const user = await ensureUserInMemoryAndNeon(userId);
+  const { username, email, portal, telegramUsername, telegramFirstName } = req.body || {};
+  if (username !== undefined) user.username = username;
+  if (email !== undefined) user.email = email;
+  if (portal !== undefined) user.portal = portal;
+  if (telegramUsername !== undefined) user.telegramUsername = telegramUsername;
+  if (telegramFirstName !== undefined) user.telegramFirstName = telegramFirstName;
+  await neonDb.upsertUser(user);
+  res.json(user);
+});
 
-  const user = state.users.get(userId);
+// Profile endpoints
+app.get('/api/v1/profile', async (req, res) => {
+  const userId = getAuthUserId(req) || 'usr-default';
+  const user = await ensureUserInMemoryAndNeon(userId);
   let profile = state.profiles.get(userId);
   if (!profile) {
     profile = {
       userId,
-      firstName: user?.firstName || 'Member',
+      firstName: user?.telegramFirstName || user?.firstName || 'Member',
       age: null,
       dateOfBirth: null,
       gender: null,
@@ -244,6 +410,7 @@ app.get('/api/v1/profile', (req, res) => {
       photos: [],
     };
     state.profiles.set(userId, profile);
+    await neonDb.upsertProfile(profile).catch(() => {});
   } else if (user) {
     profile.isVerified = Boolean(user.isVerified);
     profile.faydaVerified = Boolean(user.faydaVerified);
@@ -253,17 +420,19 @@ app.get('/api/v1/profile', (req, res) => {
   res.json({ profile });
 });
 
-app.post('/api/v1/profile', (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const userId = token.replace('token-', '');
+app.post('/api/v1/profile', async (req, res) => {
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
 
-  const user = state.users.get(userId);
+  const user = await ensureUserInMemoryAndNeon(userId);
   const existing = state.profiles.get(userId);
   const isLocked = Boolean(user?.isVerified || existing?.faydaLocked);
   const fayda = user?.faydaProfile || {};
 
   const body = { ...(req.body || {}) };
+  if (body.email !== undefined) user.email = body.email;
+  if (body.username !== undefined) user.username = body.username;
+
   if (isLocked) {
     // Prevent editing Fayda-verified identity fields
     body.firstName = fayda.firstName || existing?.firstName || body.firstName;
@@ -292,21 +461,31 @@ app.post('/api/v1/profile', (req, res) => {
   state.profiles.set(userId, profile);
   if (user) user.hasProfile = true;
 
-  console.log(`[PROFILE] Created profile for user ${userId}:`, profile.fullName || profile.firstName);
+  try {
+    await neonDb.upsertUser(user);
+    await neonDb.upsertProfile(profile);
+  } catch (err) {
+    console.error('[PROFILE] Neon persist error:', err.message);
+    return res.status(500).json({ success: false, message: 'Failed to save profile to Neon.' });
+  }
+
+  console.log(`[PROFILE] Saved profile for user ${userId}:`, profile.fullName || profile.firstName);
   res.json({ profile });
 });
 
-app.patch('/api/v1/profile', (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const userId = token.replace('token-', '');
+app.patch('/api/v1/profile', async (req, res) => {
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
 
-  const user = state.users.get(userId);
-  const existing = state.profiles.get(userId) || {};
+  const user = await ensureUserInMemoryAndNeon(userId);
+  const existing = state.profiles.get(userId) || { userId };
   const isLocked = Boolean(user?.isVerified || existing?.faydaLocked);
   const fayda = user?.faydaProfile || {};
 
   const incoming = { ...(req.body || {}) };
+  if (incoming.email !== undefined) user.email = incoming.email;
+  if (incoming.username !== undefined) user.username = incoming.username;
+
   if (isLocked) {
     // Strip attempts to modify Fayda-verified identity fields (Full Name, Age/DOB, Gender, Address)
     delete incoming.firstName;
@@ -323,7 +502,7 @@ app.patch('/api/v1/profile', (req, res) => {
     delete incoming.faydaVerified;
   }
 
-  const merged = { ...existing, ...incoming };
+  const merged = { ...existing, ...incoming, userId };
   if (isLocked) {
     if (fayda.firstName || existing.firstName) merged.firstName = fayda.firstName || existing.firstName;
     if (fayda.fullName || existing.fullName) merged.fullName = fayda.fullName || existing.fullName;
@@ -340,13 +519,20 @@ app.patch('/api/v1/profile', (req, res) => {
 
   state.profiles.set(userId, merged);
   if (user) user.hasProfile = true;
+
+  try {
+    await neonDb.upsertUser(user);
+    await neonDb.upsertProfile(merged);
+  } catch (err) {
+    console.error('[PROFILE] Neon update error:', err.message);
+    return res.status(500).json({ success: false, message: 'Failed to update profile in Neon.' });
+  }
+
   res.json({ profile: merged });
 });
 
 app.get('/api/v1/profile/preferences', (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+  const userId = getAuthUserId(req);
   const lockedGender = getLockedFaydaGender(userId);
   const forcedPref = oppositeGender(lockedGender);
   const saved = state.preferences.get(userId) || {
@@ -358,10 +544,11 @@ app.get('/api/v1/profile/preferences', (req, res) => {
   res.json({ success: true, preferences: prefs });
 });
 
-app.put('/api/v1/profile/preferences', (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+app.put('/api/v1/profile/preferences', async (req, res) => {
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
+
+  await ensureUserInMemoryAndNeon(userId);
   const lockedGender = getLockedFaydaGender(userId);
   const forcedPref = oppositeGender(lockedGender);
   const prev = state.preferences.get(userId) || {};
@@ -369,7 +556,13 @@ app.put('/api/v1/profile/preferences', (req, res) => {
   if (forcedPref) {
     next.preferredGender = forcedPref;
   }
-  if (userId) state.preferences.set(userId, next);
+  state.preferences.set(userId, next);
+  try {
+    await neonDb.upsertPreferences(userId, next);
+  } catch (err) {
+    console.error('[PREFS] Neon persist error:', err.message);
+    return res.status(500).json({ success: false, message: 'Failed to save preferences to Neon.' });
+  }
   res.json({ success: true, preferences: next });
 });
 
@@ -392,10 +585,8 @@ app.get('/api/v1/profile/interests', (req, res) => {
   res.json({ success: true, interests: DEFAULT_INTERESTS });
 });
 
-app.post('/api/v1/profile/interests', (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : 'usr-default';
+app.post('/api/v1/profile/interests', async (req, res) => {
+  const userId = getAuthUserId(req) || 'usr-default';
 
   const rawIds = Array.isArray(req.body?.interestIds)
     ? req.body.interestIds
@@ -409,12 +600,12 @@ app.post('/api/v1/profile/interests', (req, res) => {
     return match || { id, name: id };
   });
 
-  const user = state.users.get(userId);
+  const user = await ensureUserInMemoryAndNeon(userId);
   let profile = state.profiles.get(userId);
   if (!profile) {
     profile = {
       userId,
-      firstName: user?.firstName || 'Member',
+      firstName: user?.telegramFirstName || user?.firstName || 'Member',
       age: null,
       dateOfBirth: null,
       gender: null,
@@ -433,54 +624,178 @@ app.post('/api/v1/profile/interests', (req, res) => {
   state.profiles.set(userId, profile);
   if (user) user.hasProfile = true;
 
+  try {
+    await neonDb.upsertUser(user);
+    await neonDb.upsertProfile(profile);
+    await neonDb.setUserInterests(userId, resolvedInterests);
+  } catch (err) {
+    console.error('[INTERESTS] Neon persist error:', err.message);
+    return res.status(500).json({ success: false, message: 'Failed to save interests to Neon.' });
+  }
+
   console.log(`[PROFILE] Saved ${resolvedInterests.length} interests for user ${userId}`);
   res.json({ success: true, interests: resolvedInterests, profile });
 });
 
-// Presigned photo upload URL
-app.post('/api/v1/profile/photos/upload-url', (req, res) => {
-  const key = `profiles/${Date.now()}.jpg`;
-  const uploadUrl = `http://localhost:${PORT}/upload/${key}`;
-  res.json({
-    uploadUrl,
-    storageKey: key,
-  });
-});
+// Presigned S3 upload URL (Neon Object Storage)
+app.post('/api/v1/profile/photos/upload-url', async (req, res) => {
+  const userId = getAuthUserId(req) || 'usr-default';
+  const mimeType = String(req.body?.mimeType || 'image/jpeg');
+  const ext = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg';
+  const key = `profiles/${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
 
-// Handle direct photo upload
-app.put('/upload/*', (req, res) => {
-  res.status(200).send('OK');
-});
-
-// Complete photo upload
-app.post('/api/v1/profile/photos/complete', (req, res) => {
-  const { storageKey } = req.body || {};
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : 'usr-default';
-  const newPhoto = {
-    id: `photo-${Date.now()}`,
-    storageKey,
-    url: storageKey ? `http://localhost:${PORT}/upload/${storageKey}` : 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-    isPrimary: true,
-  };
-  const prof = state.profiles.get(userId);
-  if (prof) {
-    if (!prof.photos) prof.photos = [];
-    prof.photos.push(newPhoto);
-    prof.primaryPhoto = newPhoto;
+  try {
+    const s3UploadUrl = await neonDb.getPresignedUploadUrl(key, mimeType);
+    const uploadUrl = s3UploadUrl || `http://localhost:${PORT}/upload/${key}`;
+    res.json({
+      uploadUrl,
+      storageKey: key,
+      bucket: neonDb.BUCKET,
+    });
+  } catch (err) {
+    console.error('[PHOTO UPLOAD URL] S3 error:', err.message);
+    res.status(500).json({ success: false, message: 'Failed to create Object Storage upload URL.' });
   }
-  res.json({
-    ...newPhoto,
-    photo: newPhoto,
-  });
+});
+
+// Fallback direct photo upload -> forwards buffer straight to Neon Object Storage (S3)
+app.put('/upload/*', async (req, res) => {
+  const key = req.params[0];
+  if (!key) return res.status(400).send('Missing key');
+  const mimeType = req.headers['content-type'] || 'image/jpeg';
+  const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || '');
+  try {
+    await neonDb.uploadBufferToS3(key, buf, mimeType);
+    res.status(200).send('OK');
+  } catch (err) {
+    console.error('[S3 PUT FALLBACK] Error:', err.message);
+    res.status(500).send('Upload failed');
+  }
+});
+
+// Complete photo upload -> saves S3 object metadata & URL in Neon Postgres
+app.post('/api/v1/profile/photos/complete', async (req, res) => {
+  const userId = getAuthUserId(req) || 'usr-default';
+  const { storageKey, isPrimary = true, mimeType = 'image/jpeg', sizeBytes = null, base64Data = null } = req.body || {};
+
+  if (!storageKey && !base64Data) {
+    return res.status(400).json({ success: false, message: 'storageKey is required.' });
+  }
+
+  let finalKey = storageKey ? String(storageKey) : `profiles/${userId}/${Date.now()}.jpg`;
+  if (finalKey.startsWith('data:')) {
+    return res.status(400).json({ success: false, message: 'Raw Base64 cannot be stored as storageKey.' });
+  }
+
+  try {
+    if (base64Data && typeof base64Data === 'string') {
+      const cleaned = base64Data.replace(/^data:image\/\w+;base64,/, '');
+      const buf = Buffer.from(cleaned, 'base64');
+      await neonDb.uploadBufferToS3(finalKey, buf, mimeType);
+    }
+
+    const signedUrl = await neonDb.getPresignedDownloadUrl(finalKey, 604800);
+    const photoId = `photo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const newPhoto = {
+      id: photoId,
+      userId,
+      storageKey: finalKey,
+      url: signedUrl,
+      bucket: neonDb.BUCKET,
+      mimeType,
+      sizeBytes,
+      isPrimary: Boolean(isPrimary),
+      status: 'APPROVED',
+      uploadedAt: new Date().toISOString(),
+    };
+
+    const user = await ensureUserInMemoryAndNeon(userId);
+    let prof = state.profiles.get(userId);
+    if (!prof) {
+      prof = {
+        userId,
+        firstName: user?.telegramFirstName || 'Member',
+        city: 'Addis Ababa',
+        bio: '',
+        relationshipGoal: 'MARRIAGE',
+        interests: [],
+        photos: [],
+      };
+      state.profiles.set(userId, prof);
+    }
+    await neonDb.upsertProfile(prof);
+    await neonDb.savePhotoRecord({
+      id: photoId,
+      user_id: userId,
+      storage_key: finalKey,
+      storage_url: signedUrl,
+      mime_type: mimeType,
+      size_bytes: sizeBytes,
+      is_primary: Boolean(isPrimary),
+      metadata: { source: 'telegram_or_web' },
+    });
+
+    if (!prof.photos) prof.photos = [];
+    if (isPrimary) {
+      prof.photos = prof.photos.map((p) => ({ ...p, isPrimary: false }));
+      prof.primaryPhoto = newPhoto;
+    }
+    prof.photos.unshift(newPhoto);
+    if (user) {
+      user.hasProfile = true;
+      await neonDb.upsertUser(user);
+    }
+
+    console.log(`[PHOTO] Stored ${finalKey} in Neon S3 & photo_data for ${userId}`);
+    res.json({
+      ...newPhoto,
+      photo: newPhoto,
+    });
+  } catch (err) {
+    console.error('[PHOTO COMPLETE] Error:', err.message);
+    res.status(500).json({ success: false, message: 'Failed to save photo record in Neon.' });
+  }
+});
+
+// Serve fresh S3 presigned redirect for any stored object key
+app.get('/api/v1/photos/file/*', async (req, res) => {
+  const key = req.params[0];
+  if (!key) return res.status(400).json({ error: 'Missing key' });
+  try {
+    const url = await neonDb.getPresignedDownloadUrl(key, 3600);
+    res.redirect(302, url);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/v1/profile/photos/:id', async (req, res) => {
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
+  await neonDb.deletePhotoRecord(req.params.id, userId);
+  const prof = state.profiles.get(userId);
+  if (prof && Array.isArray(prof.photos)) {
+    prof.photos = prof.photos.filter((p) => p.id !== req.params.id);
+    prof.primaryPhoto = prof.photos.find((p) => p.isPrimary) || prof.photos[0] || null;
+  }
+  res.json({ success: true });
+});
+
+app.patch('/api/v1/profile/photos/:id/primary', async (req, res) => {
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
+  await neonDb.query('UPDATE photo_data SET is_primary = (id = $1) WHERE user_id = $2', [req.params.id, userId]);
+  const prof = state.profiles.get(userId);
+  if (prof && Array.isArray(prof.photos)) {
+    prof.photos = prof.photos.map((p) => ({ ...p, isPrimary: p.id === req.params.id }));
+    prof.primaryPhoto = prof.photos.find((p) => p.isPrimary) || null;
+  }
+  res.json({ success: true });
 });
 
 // Verification endpoints
-app.post('/api/v1/verification/start', (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : 'usr-default';
+app.post('/api/v1/verification/start', async (req, res) => {
+  const userId = getAuthUserId(req) || 'usr-default';
   const submittedFan = req.body?.faydaIdNumber ? String(req.body.faydaIdNumber).trim() : '';
   if (!submittedFan) {
     return res.status(400).json({
@@ -494,17 +809,9 @@ app.post('/api/v1/verification/start', (req, res) => {
     ? req.body.extractedData
     : {};
 
-  let u = state.users.get(userId);
-  if (!u) {
-    u = {
-      id: userId,
-      phoneNumber: extracted.phoneNumber || '+251911223344',
-      isPhoneVerified: true,
-      hasProfile: false,
-      role: 'USER',
-    };
-    state.users.set(userId, u);
-  }
+  let u = await ensureUserInMemoryAndNeon(userId, {
+    phoneNumber: extracted.phoneNumber || `+251000${userId.slice(-6)}`,
+  });
   u.verificationStatus = 'VERIFIED';
   u.isVerified = true;
   u.faydaVerified = true;
@@ -561,6 +868,10 @@ app.post('/api/v1/verification/start', (req, res) => {
   u.hasProfile = true;
 
   const finalGender = resolvedGender || (p?.gender ? String(p.gender).toUpperCase() : null);
+  if (finalGender) {
+    u.faydaGender = finalGender;
+    u.portal = finalGender === 'MALE' ? 'MEN' : 'WOMEN';
+  }
   const forcedPrefGender = oppositeGender(finalGender);
   if (forcedPrefGender) {
     const prevPrefs = state.preferences.get(userId) || {
@@ -568,7 +879,17 @@ app.post('/api/v1/verification/start', (req, res) => {
       maxAge: 35,
       preferredCity: p.city || 'Addis Ababa',
     };
-    state.preferences.set(userId, { ...prevPrefs, preferredGender: forcedPrefGender });
+    const nextPrefs = { ...prevPrefs, preferredGender: forcedPrefGender };
+    state.preferences.set(userId, nextPrefs);
+    await neonDb.upsertPreferences(userId, nextPrefs).catch(() => {});
+  }
+
+  try {
+    await neonDb.upsertUser(u);
+    await neonDb.upsertProfile(p);
+  } catch (err) {
+    console.error('[VERIFICATION] Neon persist error:', err.message);
+    return res.status(500).json({ success: false, message: 'Failed to save verification to Neon.' });
   }
 
   console.log(`[VERIFICATION] Fayda QR verified for user ${userId}: ${faydaIdNumber}`);
@@ -837,6 +1158,7 @@ app.post('/api/v1/likes/:userId', (req, res) => {
     unreadCount: 0,
   };
   state.conversations.set(conversationId, conversation);
+  neonDb.upsertConversation(conversation).catch(() => {});
 
   res.json({
     matched: true,
@@ -853,7 +1175,7 @@ app.post('/api/v1/passes/:userId', (req, res) => {
 // ============================================================================
 
 // Send Connection / Talk Request (Step 1)
-app.post('/api/v1/connections/request/:targetUserId', (req, res) => {
+app.post('/api/v1/connections/request/:targetUserId', async (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
   const senderId = token ? token.replace('token-', '') : '';
@@ -911,6 +1233,7 @@ app.post('/api/v1/connections/request/:targetUserId', (req, res) => {
     amountEtb: 150.0,
   };
   state.connectionRequests.set(reqId, connReq);
+  await neonDb.upsertConnectionRequest(connReq).catch(() => {});
 
   console.log(`[CONNECTION REQUEST] ${senderId} -> ${targetUserId} (ref: ${reference})`);
   res.json({
@@ -956,10 +1279,8 @@ app.get('/api/v1/connections/sent', (req, res) => {
 });
 
 // Respond to Connection Request (Step 3: Accept / Decline / Block)
-app.post('/api/v1/connections/:id/respond', (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+app.post('/api/v1/connections/:id/respond', async (req, res) => {
+  const userId = getAuthUserId(req);
   const connReq = state.connectionRequests.get(req.params.id);
 
   if (!connReq) {
@@ -975,6 +1296,7 @@ app.post('/api/v1/connections/:id/respond', (req, res) => {
 
   if (action === 'ACCEPT') {
     connReq.status = 'ACCEPTED';
+    await neonDb.upsertConnectionRequest(connReq).catch(() => {});
     console.log(`[CONNECTION ACCEPTED] ${connReq.id} by ${userId}`);
     return res.json({
       success: true,
@@ -984,6 +1306,7 @@ app.post('/api/v1/connections/:id/respond', (req, res) => {
     });
   } else if (action === 'DECLINE') {
     connReq.status = 'DECLINED';
+    await neonDb.upsertConnectionRequest(connReq).catch(() => {});
     console.log(`[CONNECTION DECLINED] ${connReq.id} by ${userId}`);
     return res.json({
       success: true,
@@ -993,12 +1316,14 @@ app.post('/api/v1/connections/:id/respond', (req, res) => {
     });
   } else if (action === 'BLOCK') {
     connReq.status = 'DECLINED';
+    await neonDb.upsertConnectionRequest(connReq).catch(() => {});
     let userBlocks = state.blocks.get(userId);
     if (!userBlocks) {
       userBlocks = new Set();
       state.blocks.set(userId, userBlocks);
     }
     userBlocks.add(connReq.senderId);
+    await neonDb.upsertBlock(userId, connReq.senderId, connReq.senderName).catch(() => {});
     return res.json({
       success: true,
       status: 'DECLINED',
@@ -1011,7 +1336,7 @@ app.post('/api/v1/connections/:id/respond', (req, res) => {
 });
 
 // Payment for Connection Request (Step 4 & 5: Only after recipient accepts)
-app.post('/api/v1/connections/:id/pay', (req, res) => {
+app.post('/api/v1/connections/:id/pay', async (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
   const userId = token ? token.replace('token-', '') : '';
@@ -1069,6 +1394,8 @@ app.post('/api/v1/connections/:id/pay', (req, res) => {
     unlockedContact,
   };
   state.conversations.set(convId, conv);
+  await neonDb.upsertConnectionRequest(connReq).catch(() => {});
+  await neonDb.upsertConversation(conv).catch(() => {});
 
   console.log(`[PAYMENT VERIFIED] Connection ${connReq.id} unlocked!`);
   res.json({
@@ -1106,29 +1433,28 @@ app.get('/api/v1/connections/unlocked', (req, res) => {
 });
 
 // Photo Privacy Toggle (Section 5)
-app.post('/api/v1/photos/privacy', (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+app.post('/api/v1/photos/privacy', async (req, res) => {
+  const userId = getAuthUserId(req);
   const visibility = String(req.body?.visibility || 'PUBLIC').toUpperCase();
   const valid = visibility === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC';
   state.photoPrivacy.set(userId, valid);
+  const u = state.users.get(userId);
+  if (u) {
+    u.photoVisibility = valid;
+    await neonDb.upsertUser(u).catch(() => {});
+  }
   res.json({ success: true, visibility: valid });
 });
 
 app.get('/api/v1/photos/privacy', (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+  const userId = getAuthUserId(req);
   const visibility = state.photoPrivacy.get(userId) || 'PUBLIC';
   res.json({ visibility });
 });
 
 // Private Photo Permission Request & Response (Section 8)
-app.post('/api/v1/photos/permissions/request/:ownerId', (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const requesterId = token ? token.replace('token-', '') : '';
+app.post('/api/v1/photos/permissions/request/:ownerId', async (req, res) => {
+  const requesterId = getAuthUserId(req);
   const ownerId = req.params.ownerId;
 
   const permId = `pp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1140,23 +1466,20 @@ app.post('/api/v1/photos/permissions/request/:ownerId', (req, res) => {
     createdAt: new Date().toISOString(),
   };
   state.photoPermissions.set(permId, perm);
+  await neonDb.upsertPhotoPermission(perm).catch(() => {});
   res.json({ success: true, message: 'Permission requested to view private photos.', permission: perm });
 });
 
 app.get('/api/v1/photos/permissions/incoming', (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+  const userId = getAuthUserId(req);
   const incoming = Array.from(state.photoPermissions.values()).filter(
     (p) => p.ownerId === userId && p.status === 'PENDING'
   );
   res.json({ permissions: incoming });
 });
 
-app.post('/api/v1/photos/permissions/:id/respond', (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+app.post('/api/v1/photos/permissions/:id/respond', async (req, res) => {
+  const userId = getAuthUserId(req);
   const perm = state.photoPermissions.get(req.params.id);
 
   if (!perm || perm.ownerId !== userId) {
@@ -1166,31 +1489,29 @@ app.post('/api/v1/photos/permissions/:id/respond', (req, res) => {
   const action = String(req.body?.action || '').toUpperCase();
   perm.status = action === 'ALLOW' ? 'GRANTED' : 'DENIED';
   perm.respondedAt = new Date().toISOString();
+  await neonDb.upsertPhotoPermission(perm).catch(() => {});
   res.json({ success: true, status: perm.status });
 });
 
 app.get('/api/v1/photos/permissions/:ownerId/status', (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const requesterId = token ? token.replace('token-', '') : '';
+  const requesterId = getAuthUserId(req);
   const ownerId = req.params.ownerId;
   const granted = hasPhotoPermission(ownerId, requesterId);
   res.json({ ownerId, granted });
 });
 
 // Delete Account (Section 10 & 14)
-app.delete('/api/v1/account', (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+app.delete('/api/v1/account', async (req, res) => {
+  const userId = getAuthUserId(req);
   if (userId) {
+    await neonDb.deleteUserAccount(userId).catch((err) => console.error('[DELETE ACCOUNT] Neon error:', err.message));
     state.users.delete(userId);
     state.profiles.delete(userId);
     state.preferences.delete(userId);
     state.photos.delete(userId);
     state.photoPrivacy.delete(userId);
     state.blocks.delete(userId);
-    console.log(`[ACCOUNT DELETED] User ${userId} successfully removed.`);
+    console.log(`[ACCOUNT DELETED] User ${userId} removed from memory, Neon DB, and S3.`);
   }
   res.json({ success: true, message: 'Your account and personal data have been completely deleted.' });
 });
@@ -1250,7 +1571,7 @@ app.get('/api/v1/conversations/:id/messages', (req, res) => {
   res.json({ messages: sorted });
 });
 
-app.post('/api/v1/conversations/:id/messages', (req, res) => {
+app.post('/api/v1/conversations/:id/messages', async (req, res) => {
   const conv = state.conversations.get(req.params.id);
   if (conv && (conv.status === 'LOCKED' || !conv.isUnlocked)) {
     console.log(`[CHAT GATE] Rejected message to locked conversation: ${req.params.id}`);
@@ -1260,25 +1581,39 @@ app.post('/api/v1/conversations/:id/messages', (req, res) => {
     });
   }
 
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : 'me';
-
+  const userId = getAuthUserId(req) || 'me';
   const rawContent = req.body?.content || req.body?.text || req.body?.message || '';
   const content = String(rawContent).trim();
 
+  let imageStorageKey = req.body?.imageStorageKey || null;
+  let imageUrl = req.body?.imageUrl || null;
+  if (req.body?.imageBase64 && typeof req.body.imageBase64 === 'string') {
+    const cleaned = req.body.imageBase64.replace(/^data:image\/\w+;base64,/, '');
+    const buf = Buffer.from(cleaned, 'base64');
+    imageStorageKey = `messages/${req.params.id}/${Date.now()}.jpg`;
+    imageUrl = await neonDb.uploadBufferToS3(imageStorageKey, buf, 'image/jpeg').catch(() => imageUrl);
+  }
+
   const msg = {
-    id: `msg-${Date.now()}`,
+    id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     conversationId: req.params.id,
-    senderId: userId || 'me',
-    content: content,
+    senderId: userId,
+    content,
     text: content,
+    imageStorageKey,
+    imageUrl,
     createdAt: new Date().toISOString(),
   };
 
   const existing = state.messages.get(req.params.id) || [];
   existing.push(msg);
   state.messages.set(req.params.id, existing);
+  if (conv) {
+    conv.lastMessage = content || (imageUrl ? '📷 Photo' : '');
+    conv.lastMessageAt = msg.createdAt;
+    await neonDb.upsertConversation(conv).catch(() => {});
+  }
+  await neonDb.insertMessage(msg).catch(() => {});
 
   // Return both wrapped in message and flat properties so all clients succeed
   res.json({
@@ -1296,7 +1631,8 @@ app.post(
     '/api/v1/payments/initiate',
     '/api/v1/payments/confirm',
   ],
-  (req, res) => {
+  async (req, res) => {
+    const userId = getAuthUserId(req) || null;
     const rawConvId = req.params.id || req.body?.conversationId;
     const convId = (rawConvId || 'conv-101').trim();
     const provider = (req.body?.provider || 'TELEBIRR').toUpperCase();
@@ -1316,6 +1652,9 @@ app.post(
       ? 'Payment confirmed (150 ETB via Manual Bank Transfer). Chat unlocked!'
       : 'Payment confirmed (150 ETB via Chapa). Chat unlocked!';
     state.conversations.set(convId, conv);
+  await neonDb.upsertConnectionRequest(connReq).catch(() => {});
+  await neonDb.upsertConversation(conv).catch(() => {});
+    await neonDb.upsertConversation(conv).catch(() => {});
 
     const paymentId = `pay-${Date.now()}`;
     const userTxnRef = req.body?.transactionRef ? String(req.body.transactionRef).trim() : '';
@@ -1332,6 +1671,7 @@ app.post(
     const paymentRecord = {
       paymentId,
       conversationId: convId,
+      userId,
       amount,
       currency: 'ETB',
       provider,
@@ -1341,6 +1681,7 @@ app.post(
       createdAt: new Date().toISOString(),
     };
     state.payments.set(paymentId, paymentRecord);
+    await neonDb.insertPayment(paymentRecord).catch(() => {});
 
     console.log(
       `[PAYMENT SUCCESS] Unlocked conversation ${convId} (${amount} ETB via ${provider}, Ref: ${transactionRef})`
@@ -1431,63 +1772,92 @@ app.get('/api/v1/posts', (req, res) => {
   res.json({ posts });
 });
 
-app.post('/api/v1/posts', (req, res) => {
-  const { content, category, imageUrl } = req.body || {};
+app.post('/api/v1/posts', async (req, res) => {
+  const userId = getAuthUserId(req) || 'usr-me';
+  const prof = state.profiles.get(userId);
+  const { content, category, imageUrl, imageBase64 } = req.body || {};
   if (!content || !content.trim()) {
     return res.status(400).json({ error: 'Content is required' });
   }
+
+  let finalImageUrl = imageUrl || null;
+  let imageStorageKey = null;
+  if (imageBase64 && typeof imageBase64 === 'string') {
+    const cleaned = imageBase64.replace(/^data:image\/\w+;base64,/, '');
+    const buf = Buffer.from(cleaned, 'base64');
+    imageStorageKey = `posts/${userId}/${Date.now()}.jpg`;
+    finalImageUrl = await neonDb.uploadBufferToS3(imageStorageKey, buf, 'image/jpeg').catch(() => finalImageUrl);
+  }
+
   const newPost = {
-    id: `post-${Date.now()}`,
-    authorId: 'usr-me',
-    authorName: 'You',
-    authorAge: 26,
-    authorCity: 'Addis Ababa',
-    authorPhotoUrl: '',
+    id: `post-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    authorId: userId,
+    authorName: prof?.firstName || 'Member',
+    authorAge: prof?.age || 25,
+    authorCity: prof?.city || 'Addis Ababa',
+    authorPhotoUrl: prof?.primaryPhoto?.url || prof?.photos?.[0]?.url || '',
     category: category || 'Date Idea',
     content: content.trim(),
-    imageUrl: imageUrl || null,
+    imageStorageKey,
+    imageUrl: finalImageUrl,
     likesCount: 0,
     isLiked: false,
     createdAt: new Date().toISOString(),
   };
   posts.unshift(newPost);
+  await neonDb.upsertPost(newPost).catch(() => {});
   res.status(201).json({ post: newPost });
 });
 
-app.post('/api/v1/posts/:id/like', (req, res) => {
+app.post('/api/v1/posts/:id/like', async (req, res) => {
   const post = posts.find((p) => p.id === req.params.id);
   if (!post) {
     return res.status(404).json({ error: 'Post not found' });
   }
   post.isLiked = !post.isLiked;
   post.likesCount += post.isLiked ? 1 : -1;
+  await neonDb.upsertPost(post).catch(() => {});
   res.json({ success: true, isLiked: post.isLiked, likesCount: post.likesCount });
 });
 
 // Safety: Blocks & Reports
 app.get('/api/v1/blocks', (req, res) => {
-  res.json({ blocks: Array.from(state.blocks.values()) });
+  const userId = getAuthUserId(req);
+  const myBlocks = state.blocks.get(userId) || new Set();
+  const blocks = Array.from(myBlocks).map((blockedId) => ({
+    blockedUserId: blockedId,
+    firstName: state.profiles.get(blockedId)?.firstName || blockedId,
+  }));
+  res.json({ blocks });
 });
 
-app.post('/api/v1/blocks/:userId', (req, res) => {
+app.post('/api/v1/blocks/:userId', async (req, res) => {
+  const blockerId = getAuthUserId(req);
   const targetId = req.params.userId;
   const prof = state.profiles.get(targetId);
-  state.blocks.set(targetId, {
-    blockedUserId: targetId,
-    firstName: prof?.firstName || targetId,
-    createdAt: new Date().toISOString(),
-  });
+  if (blockerId) {
+    if (!state.blocks.has(blockerId)) state.blocks.set(blockerId, new Set());
+    state.blocks.get(blockerId).add(targetId);
+    await neonDb.upsertBlock(blockerId, targetId, prof?.firstName || targetId).catch(() => {});
+  }
   res.json({ success: true });
 });
 
-app.delete('/api/v1/blocks/:userId', (req, res) => {
-  state.blocks.delete(req.params.userId);
+app.delete('/api/v1/blocks/:userId', async (req, res) => {
+  const blockerId = getAuthUserId(req);
+  const targetId = req.params.userId;
+  if (blockerId && state.blocks.has(blockerId)) {
+    state.blocks.get(blockerId).delete(targetId);
+    await neonDb.removeBlock(blockerId, targetId).catch(() => {});
+  }
   res.json({ success: true });
 });
 
-app.post('/api/v1/reports', (req, res) => {
+app.post('/api/v1/reports', async (req, res) => {
+  const reporterId = getAuthUserId(req) || null;
   const report = {
-    id: `rep-${Date.now()}`,
+    id: `rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    reporterId,
     reportedUserId: req.body?.reportedUserId || 'unknown',
     reason: req.body?.reason || 'OTHER',
     description: req.body?.description || '',
@@ -1496,6 +1866,7 @@ app.post('/api/v1/reports', (req, res) => {
     createdAt: new Date().toISOString(),
   };
   state.reports.unshift(report);
+  await neonDb.upsertReport(report).catch(() => {});
   res.status(201).json({ success: true, report });
 });
 
@@ -1544,13 +1915,14 @@ app.get('/api/v1/admin/verification', (req, res) => {
   res.json({ success: true, queue });
 });
 
-app.post('/api/v1/admin/verification/:userId/approve', (req, res) => {
+app.post('/api/v1/admin/verification/:userId/approve', async (req, res) => {
   const u = state.users.get(req.params.userId);
   if (!u) return res.status(404).json({ success: false, message: 'User not found' });
   u.verificationStatus = 'VERIFIED';
   u.isVerified = true;
   u.faydaVerified = true;
   u.faydaIdNumber = u.faydaIdNumber || 'FAN-ADMIN-APPROVED';
+  await neonDb.upsertUser(u).catch(() => {});
   res.json({ success: true, user: u });
 });
 
@@ -1558,11 +1930,12 @@ app.get('/api/v1/admin/reports', (req, res) => {
   res.json({ success: true, reports: state.reports });
 });
 
-app.patch('/api/v1/admin/reports/:id', (req, res) => {
+app.patch('/api/v1/admin/reports/:id', async (req, res) => {
   const rep = state.reports.find((r) => r.id === req.params.id);
   if (!rep) return res.status(404).json({ success: false, message: 'Report not found' });
   rep.status = String(req.body?.status || 'RESOLVED').toUpperCase();
   rep.resolutionNotes = req.body?.resolutionNotes || '';
+  await neonDb.upsertReport(rep).catch(() => {});
   res.json({ success: true, report: rep });
 });
 
@@ -1570,12 +1943,23 @@ app.get('/api/v1/admin/payments', (req, res) => {
   res.json({ success: true, payments: Array.from(state.payments.values()) });
 });
 
-// Start Server
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`====================================================`);
-  console.log(`🇪🇹 Dating Local Standalone Server Active!`);
-  console.log(`🚀 API Base:    http://localhost:${PORT}/api/v1`);
-  console.log(`🔑 Test OTP:    123456 (works for all phone numbers)`);
-  console.log(`🩺 Health:      http://localhost:${PORT}/health`);
-  console.log(`====================================================`);
-});
+// Start Server (ensuring Neon schema & hydrating persistent state first)
+async function startServer() {
+  try {
+    await neonDb.ensureSchema();
+    await neonDb.hydrateStateFromNeon(state, posts);
+  } catch (err) {
+    console.error('[NEON] Startup init warning:', err.message);
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`====================================================`);
+    console.log(`🇪🇹 Dating Standalone Server Active (Neon Postgres + S3)!`);
+    console.log(`🚀 API Base:    http://localhost:${PORT}/api/v1`);
+    console.log(`🔑 Test OTP:    123456 (works for all phone numbers)`);
+    console.log(`🩺 Health:      http://localhost:${PORT}/health`);
+    console.log(`====================================================`);
+  });
+}
+
+startServer();

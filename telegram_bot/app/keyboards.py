@@ -134,8 +134,9 @@ def main_menu_inline_keyboard(
                 ],
                 [
                     ibtn("Verify with Fayda ID", "verify:gate_start", emoji="🪪", style="success"),
-                    ibtn("Switch Portal", "nav:portals", emoji="🌐"),
+                    ibtn("Dating Games", "nav:games", emoji="🎮", style="primary"),
                 ],
+                [ibtn("Switch Portal", "nav:portals", emoji="🌐")],
             ]
         )
 
@@ -159,10 +160,13 @@ def main_menu_inline_keyboard(
         ],
         [
             ibtn("Notifications", "nav:notifications", emoji="🔔", style="primary"),
-            ibtn("How It Works", "nav:features", emoji="❓"),
+            ibtn("Dating Games", "nav:games", emoji="🎮", style="success"),
         ],
         [
+            ibtn("How It Works", "nav:features", emoji="❓"),
             ibtn("Settings & Safety", "nav:settings", emoji="⚙️"),
+        ],
+        [
             ibtn(
                 "Fayda Verified" if is_verified else "Verify Fayda Now",
                 "verify:status" if is_verified else "verify:start",
@@ -572,7 +576,6 @@ def profile_actions_keyboard(is_verified: bool = False) -> InlineKeyboardMarkup:
                 ibtn("Upload Photo", "ob:edit_photo", emoji="📸", style="success"),
             ],
             [ibtn("Fayda Verification", "verify:status", emoji="🪪", style="primary")],
-            back_to_menu_row(),
         ]
     )
 
@@ -637,7 +640,10 @@ def standard_main_menu_keyboard(is_verified: bool = False) -> InlineKeyboardMark
                 ibtn("Terms & Conditions", "info:terms", emoji="📜"),
                 ibtn("Help & Support", "info:help", emoji="💬"),
             ],
-            [ibtn("My Account", "nav:account", emoji="👤", style="success")],
+            [
+                ibtn("My Account", "nav:account", emoji="👤", style="success"),
+                ibtn("Dating Games", "nav:games", emoji="🎮", style="primary"),
+            ],
         ]
     )
 

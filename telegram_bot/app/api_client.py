@@ -149,11 +149,21 @@ class BackendApiClient:
         session: UserSession,
         phone_number: str,
         code: str,
+        telegram_user_id: Optional[int | str] = None,
+        username: Optional[str] = None,
+        first_name: Optional[str] = None,
     ) -> UserSession:
+        payload: dict[str, Any] = {"phoneNumber": phone_number, "code": code}
+        if telegram_user_id is not None:
+            payload["telegramUserId"] = str(telegram_user_id)
+        if username is not None:
+            payload["username"] = username
+        if first_name is not None:
+            payload["firstName"] = first_name
         data = await self._request(
             "POST",
             "/auth/verify-otp",
-            json_body={"phoneNumber": phone_number, "code": code},
+            json_body=payload,
             retry_on_401=False,
         )
         user_data = data.get("user") if isinstance(data.get("user"), dict) else data
@@ -185,15 +195,19 @@ class BackendApiClient:
         phone_number: str,
         telegram_user_id: int | str,
         username: Optional[str] = None,
+        first_name: Optional[str] = None,
     ) -> UserSession:
+        payload: dict[str, Any] = {
+            "phoneNumber": phone_number,
+            "telegramUserId": str(telegram_user_id),
+            "username": username,
+        }
+        if first_name is not None:
+            payload["firstName"] = first_name
         data = await self._request(
             "POST",
             "/auth/telegram-verify",
-            json_body={
-                "phoneNumber": phone_number,
-                "telegramUserId": str(telegram_user_id),
-                "username": username,
-            },
+            json_body=payload,
             retry_on_401=False,
         )
         user_data = data.get("user") if isinstance(data.get("user"), dict) else data
@@ -343,16 +357,27 @@ class BackendApiClient:
         upload_url = str(meta.get("uploadUrl") or "")
         storage_key = str(meta.get("storageKey") or "")
         if upload_url:
-            await self.client.put(
+            put_resp = await self.client.put(
                 upload_url,
                 content=image_bytes,
                 headers={"Content-Type": mime_type},
             )
+            if put_resp.status_code >= 400:
+                raise ApiError(
+                    f"Photo upload to object storage failed ({put_resp.status_code})",
+                    status_code=put_resp.status_code,
+                    code="UPLOAD_FAILED",
+                )
         completed = await self._request(
             "POST",
             "/profile/photos/complete",
             session=session,
-            json_body={"storageKey": storage_key, "isPrimary": is_primary},
+            json_body={
+                "storageKey": storage_key,
+                "isPrimary": is_primary,
+                "mimeType": mime_type,
+                "sizeBytes": len(image_bytes),
+            },
         )
         return completed.get("photo") if isinstance(completed.get("photo"), dict) else completed
 
