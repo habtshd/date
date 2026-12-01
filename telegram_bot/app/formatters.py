@@ -1,242 +1,675 @@
-"""Clean HTML message formatters for every screen in the Agar dating bot flowchart."""
+"""Rich HTML formatters with Telegram custom emojis, clean bullet layouts, and photo extractors."""
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from html import escape
 from typing import Any
 
-from .storage import UserSession
+from .constants import CUSTOM_EMOJI_IDS, GENDERS, POST_CATEGORY_ICONS, RELATIONSHIP_GOALS
 
 
-def _t(lang: str, en: str, am: str) -> str:
-    return am if lang == "am" else en
+def pe(emoji: str) -> str:
+    """Wrap a standard emoji in Telegram's <tg-emoji> tag when a custom ID exists."""
+    cid = CUSTOM_EMOJI_IDS.get(emoji)
+    if cid:
+        return f'<tg-emoji emoji-id="{cid}">{emoji}</tg-emoji>'
+    return emoji
 
 
-def verification_status_label(is_verified: bool, lang: str = "en") -> str:
-    if is_verified:
-        return _t(
-            lang,
-            "✅ <b>Verified</b> — Badge active, photos unlocked",
-            "✅ <b>የተረጋገጠ (Verified)</b> — ባጅ አለ፣ ፎቶዎች ተከፍተዋል",
+def calculate_age(dob_str: str) -> int | None:
+    """Parse YYYY-MM-DD and return age in years, or None if invalid."""
+    try:
+        dob = datetime.strptime(dob_str.strip(), "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    today = date.today()
+    age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+    if dob > today or dob.year < 1900:
+        return None
+    return age
+
+
+def normalize_ethiopian_phone(raw: str, default_country_code: str = "+251") -> str | None:
+    """Normalize local/international Ethiopian phone numbers to +251..."""
+    cleaned = "".join(ch for ch in raw.strip() if ch.isdigit() or ch == "+")
+    if not cleaned:
+        return None
+    if cleaned.startswith("0") and len(cleaned) == 10:
+        cleaned = f"{default_country_code}{cleaned[1:]}"
+    elif not cleaned.startswith("+"):
+        if cleaned.startswith("251") and len(cleaned) >= 12:
+            cleaned = f"+{cleaned}"
+        elif len(cleaned) == 9 and cleaned[0] in ("9", "7"):
+            cleaned = f"{default_country_code}{cleaned}"
+        else:
+            cleaned = f"+{cleaned}"
+    digits = cleaned.lstrip("+")
+    if not digits.isdigit() or len(digits) < 9 or len(digits) > 15:
+        return None
+    return cleaned
+
+
+def extract_photo_urls(profile: dict[str, Any]) -> list[str]:
+    """Extract all valid photo URLs from a profile or match payload."""
+    urls: list[str] = []
+    photos = profile.get("photos")
+    if isinstance(photos, list):
+        ordered = sorted(
+            [p for p in photos if isinstance(p, dict) and p.get("url")],
+            key=lambda p: (0 if p.get("isPrimary") else 1, int(p.get("order") or 0)),
         )
-    return _t(
-        lang,
-        "🔒 <b>Unverified</b> — Photos locked",
-        "🔒 <b>ያልተረጋገጠ (Unverified)</b> — ፎቶዎች ተቆልፈዋል",
-    )
+        for ph in ordered:
+            u = str(ph["url"])
+            if u not in urls:
+                urls.append(u)
+        for ph in photos:
+            if isinstance(ph, str) and ph not in urls:
+                urls.append(ph)
+    for key in ("photoUrl", "primaryPhotoUrl", "otherUserPhoto", "matchedUserPhoto"):
+        val = profile.get(key)
+        if val and str(val) not in urls:
+            urls.append(str(val))
+    return urls
 
 
-def format_welcome(lang: str = "en") -> str:
-    return (
-        "💖 <b>Welcome to Agar Dating Bot</b> 🇪🇹\n\n"
-        "Choose your language to begin / ቋንቋዎን ይምረጡ:"
-    )
+def extract_photo_url(profile: dict[str, Any], photo_index: int = 0) -> str | None:
+    """Extract a specific photo URL by index (defaulting to primary)."""
+    urls = extract_photo_urls(profile)
+    if not urls:
+        return None
+    return urls[photo_index % len(urls)]
 
 
-def format_explore_empty(*, onboarding: bool, lang: str = "en") -> str:
-    if onboarding:
-        return _t(
-            lang,
-            "🔍 <b>Explore (Top 5)</b>\n\n"
-            "🔒 Photos are locked until you verify.\n"
-            "No profiles available to preview yet. Upload a photo to get <b>Verified</b> or tap <b>Skip</b>.",
-            "🔍 <b>አስስ (ምርጥ 5)</b>\n\n"
-            "🔒 ፎቶዎች እስኪያረጋግጡ ድረስ ተቆልፈዋል።\n"
-            "አሁን የሚታዩ ፕሮፋይሎች የሉም። ለማረጋገጥ ፎቶ ይላኩ ወይም <b>Skip</b> ይጫኑ።",
-        )
-    return _t(
-        lang,
-        "🔍 <b>Explore</b>\n\nNo profiles available right now. Check back soon!",
-        "🔍 <b>አስስ</b>\n\nአሁን ምንም ፕሮፋይሎች የሉም። ቆይተው እንደገና ይሞክሩ!",
-    )
-
-
-def format_profile_card(
-    profile: dict[str, Any],
-    *,
-    index: int,
-    total: int,
-    title: str,
-    viewer_is_verified: bool,
-    lang: str = "en",
-) -> str:
-    """Render a profile card for Explore or Matches. NEVER displays sensitive fields."""
-    name = escape(str(profile.get("name") or "Member"))
-    age = profile.get("age")
-    gender = escape(str(profile.get("gender") or ""))
-    religion = escape(str(profile.get("religion") or ""))
-    work = escape(str(profile.get("work") or profile.get("work_status") or ""))
-    salary = profile.get("salary")
-    location = escape(str(profile.get("location") or ""))
-    skin = escape(str(profile.get("skin") or ""))
-    height = profile.get("height")
-    body = escape(str(profile.get("body") or ""))
-    goal = escape(str(profile.get("goal") or ""))
-    bio = escape(str(profile.get("bio") or ""))
-    badge = " ✅ Verified" if profile.get("is_verified") else ""
-
+def format_portal_selector(show_admin: bool = False) -> str:
+    """Format the portal entry screen (Men, Women, and Admin only for authorized IDs)."""
     lines = [
-        f"<b>{escape(title)}</b> ({index + 1}/{total})",
-        "━━━━━━━━━━━━━━━━",
-        f"👤 <b>{name}</b>{f', {age}' if age else ''}{badge}",
+        f"{pe('👑')} <b>Agar — Choose Your Portal</b>",
+        f"<i>Ethiopia's Fayda-Verified Dating Platform {pe('🇪🇹')}</i>\n",
+        f"• {pe('👤')} <b>Men's Portal:—</b> Men looking for verified Women",
+        f"• {pe('💖')} <b>Women's Portal:—</b> Women looking for verified Men",
     ]
-    if gender:
-        lines.append(f"• <b>Gender:</b> {gender}")
-    if location:
-        lines.append(f"• <b>Location:</b> 📍 {location}")
-    if religion:
-        lines.append(f"• <b>Religion:</b> {religion}")
-    if work:
-        lines.append(f"• <b>Work:</b> 💼 {work}")
-    if salary is not None:
-        lines.append(f"• <b>Salary:</b> {int(salary):,} ETB")
-    if skin:
-        lines.append(f"• <b>Skin:</b> {skin}")
-    if height is not None:
-        lines.append(f"• <b>Height:</b> {float(height):.2f} m")
-    if body:
-        lines.append(f"• <b>Body:</b> {body}")
-    if goal:
-        lines.append(f"• <b>Goal:</b> 🎯 {goal}")
-    if bio:
-        lines.append(f"\n<blockquote>{bio}</blockquote>")
-
-    if not viewer_is_verified or profile.get("photos_locked"):
+    if show_admin:
         lines.append(
-            "\n" + _t(
-                lang,
-                "🔒 <b>Photo Locked</b> — Verify with /verify to unlock photos.",
-                "🔒 <b>ፎቶ ተቆልፏል</b> — ፎቶዎችን ለመክፈት /verify ይጠቀሙ።",
-            )
+            f"• {pe('🛡')} <b>Admin Portal:—</b> Verification queue, reports, users &amp; payments"
         )
-    else:
-        lines.append("\n🔓 <b>Photos Unlocked</b>")
-
+    lines.append(f"\n{pe('✨')} <i>Select your portal below:-</i>")
     return "\n".join(lines)
 
 
-def format_verify_prompt(*, onboarding: bool, lang: str = "en") -> str:
-    extra = (
-        _t(
-            lang,
-            "\n\nYou can also tap <b>Skip</b> to continue as Unverified (photos stay locked).",
-            "\n\nወይም ሳያረጋግጡ ለመቀጠል <b>Skip</b> ይጫኑ (ፎቶዎች ተቆልፈው ይቆያሉ)።",
-        )
-        if onboarding
-        else ""
-    )
+def format_hub_message(
+    phone: str = "",
+    is_verified: bool = False,
+    is_authenticated: bool = False,
+    portal: str = "",
+) -> str:
+    """Format the main premium control desk hub tailored to Men, Women, or Guest state."""
+    if portal == "MEN":
+        portal_title = "Men's Portal — Looking for Women"
+        portal_icon = pe("👑")
+        explore_desc = "Browse &amp; swipe verified women in Ethiopia."
+    elif portal == "WOMEN":
+        portal_title = "Women's Portal — Looking for Men"
+        portal_icon = pe("💎")
+        explore_desc = "Browse &amp; swipe verified men in Ethiopia."
+    else:
+        portal_title = "Member Desk — Ethiopia"
+        portal_icon = pe("👑")
+        explore_desc = "Swipe verified profiles in photo mode."
+
+    if is_verified:
+        status_line = f"{pe('✅')} Fayda Verified {pe('🇪🇹')} (<code>{escape(phone or 'Active')}</code>)"
+        cta = "Your account is Fayda-verified — view clear photos, match, and chat."
+    elif is_authenticated:
+        status_line = f"{pe('🪪')} Phone Linked (<code>{escape(phone)}</code>) • <b>Fayda Pending</b>"
+        cta = "Explore preview profiles &amp; posts, or verify with Fayda ID to unlock clear photos &amp; chat."
+    else:
+        status_line = f"{pe('🌟')} <b>Guest Explorer</b>"
+        cta = "Explore features, preview profiles &amp; read posts — verify with Fayda anytime to chat!"
+
     return (
-        _t(
-            lang,
-            "📸 <b>Verify Your Profile</b>\n\n"
-            "Upload a clear photo of yourself to receive the ✅ <b>Verified</b> badge and unlock photos.",
-            "📸 <b>ፕሮፋይልዎን ያረጋግጡ</b>\n\n"
-            "✅ <b>Verified</b> ባጅ ለማግኘት እና ፎቶዎችን ለመክፈት ግልጽ ፎቶዎን ይላኩ።",
-        )
-        + extra
+        f"{portal_icon} <b>Agar — {portal_title}</b>\n\n"
+        f"• <b>Status:—</b> {status_line}\n"
+        f"• <b>Discovery:—</b> {explore_desc}\n"
+        f"• <b>Community Posts:—</b> Read Ethiopian date ideas &amp; stories.\n"
+        f"• <b>Fayda Protection:—</b> Only Fayda-verified members can unblur photos, match &amp; chat.\n\n"
+        f"<blockquote>{cta}</blockquote>\n"
+        f"{pe('✨')} <i>Choose an action below:-</i>"
     )
 
 
-def format_terms(*, is_verified: bool, in_flow: bool = True, lang: str = "en") -> str:
-    status_header = f"{verification_status_label(is_verified, lang)}\n\n" if in_flow else ""
-    body = _t(
-        lang,
-        "📜 <b>Terms &amp; Conditions</b>\n\n"
-        "1. <b>18+ Only:</b> You must be at least 18 years old to use Agar.\n"
-        "2. <b>Verification:</b> Uploading a verification photo grants a Verified badge and unlocks photos.\n"
-        "3. <b>Privacy:</b> Optional sensitive filters are completely private and never shown on profiles.\n"
-        "4. <b>Respect:</b> Treat all members with dignity and honesty.\n\n"
-        "<i>Agree to continue to Bio, or Disagree to go to the Main Menu.</i>",
-        "📜 <b>ውሎች እና መመሪያዎች (Terms)</b>\n\n"
-        "1. <b>18+ ብቻ:</b> አጋርን ለመጠቀም ዕድሜዎ 18 እና ከዚያ በላይ መሆን አለበት።\n"
-        "2. <b>ማረጋገጫ:</b> ፎቶ መላክ Verified ባጅ ይሰጣል እንዲሁም ፎቶዎችን ይከፍታል።\n"
-        "3. <b>ግላዊነት:</b> Sensitive ማጣሪያዎች በሚስጥር ይያዛሉ፣ በፕሮፋይል ላይ አይታዩም።\n"
-        "4. <b>አክብሮት:</b> ሁሉንም አባላት በአክብሮት ይያዙ።\n\n"
-        "<i>ወደ Bio ለመቀጠል Agree ይጫኑ፣ ወደ ዋና ማውጫ ለመመለስ Disagree ይጫኑ።</i>",
-    )
-    return status_header + body
-
-
-def format_bio_prompt(current_bio: str = "", lang: str = "en") -> str:
-    preview = f"\n\n<i>Current bio:</i> <blockquote>{escape(current_bio)}</blockquote>" if current_bio else ""
+def format_admin_metrics(metrics: dict[str, Any]) -> str:
+    """Format Admin Command Desk metrics overview."""
     return (
-        _t(
-            lang,
-            "✍️ <b>Bio (Optional)</b>\n\n"
-            "Send a short bio about yourself as a message, then tap <b>Next</b> — or tap <b>Skip</b>.",
-            "✍️ <b>ባዮ (Bio — አማራጭ)</b>\n\n"
-            "ስለራስዎ አጭር መግለጫ ይላኩ እና <b>Next</b> ይጫኑ — ወይም <b>Skip</b> ይጫኑ።",
+        f"{pe('🛡')} <b>Admin Command Desk — Platform Overview</b>\n\n"
+        f"• {pe('👥')} <b>Registered Users:—</b> <code>{metrics.get('totalUsers', 0)}</code> "
+        f"(Verified: <code>{metrics.get('verifiedUsers', 0)}</code> | Pending: <code>{metrics.get('pendingVerification', 0)}</code>)\n"
+        f"• {pe('🔍')} <b>Discovery Pool:—</b> <code>{metrics.get('discoveryProfiles', 0)}</code> profiles\n"
+        f"• {pe('💬')} <b>Conversations:—</b> Unlocked: <code>{metrics.get('activeConversations', 0)}</code> | "
+        f"Locked: <code>{metrics.get('lockedConversations', 0)}</code>\n"
+        f"• {pe('💰')} <b>Payments:—</b> <code>{metrics.get('totalPayments', 0)}</code> txns "
+        f"(<code>{float(metrics.get('totalRevenueEtb', 0)):.0f} ETB</code>)\n"
+        f"• {pe('💡')} <b>Community Posts:—</b> <code>{metrics.get('totalPosts', 0)}</code>\n"
+        f"• <b>Pending Safety Reports:—</b> <code>{metrics.get('pendingReports', 0)}</code>\n\n"
+        f"{pe('✨')} <i>Select an admin module below:-</i>"
+    )
+
+
+def format_discovery_card(
+    profile: dict[str, Any],
+    index: int,
+    total: int,
+    is_preview: bool = False,
+    photo_index: int = 0,
+    photo_total: int = 1,
+) -> str:
+    """Format a rich discovery profile card for swipe mode."""
+    name = escape(str(profile.get("firstName") or "Member"))
+    age = profile.get("age")
+    age_text = f", {age}" if age else ""
+    city = escape(str(profile.get("city") or "Ethiopia"))
+    verified = bool(profile.get("isVerified") or profile.get("faydaVerified"))
+    badge = f" {pe('✅')}" if verified else ""
+    goal_raw = str(profile.get("relationshipGoal") or "")
+    goal = RELATIONSHIP_GOALS.get(goal_raw.upper(), goal_raw.replace("_", " ").title())
+    bio = escape(str(profile.get("bio") or ""))
+
+    raw_interests = profile.get("interests") or []
+    interests_list: list[str] = []
+    for item in raw_interests[:5]:
+        if isinstance(item, dict):
+            interests_list.append(escape(str(item.get("name") or item.get("id") or "")))
+        else:
+            interests_list.append(escape(str(item)))
+
+    photo_counter = f"  •  📸 {photo_index + 1}/{photo_total}" if photo_total > 1 else ""
+    lines = [
+        f"{pe('👑')} <b>{name}{age_text}</b>{badge}  •  📍 {city}",
+    ]
+    if goal:
+        lines.append(f"{pe('🎯')} <b>Goal:</b> {escape(goal)}")
+    if bio:
+        lines.append(f"\n<blockquote>{bio}</blockquote>")
+    if interests_list:
+        lines.append(f"{pe('✨')} <i>{' · '.join(interests_list)}</i>")
+    if is_preview:
+        lines.append(
+            f"\n{pe('🪪')} <b>Preview Mode</b> — Verify with Fayda to unblur &amp; match."
         )
-        + preview
+    lines.append(f"\n<code>Swipe {index + 1} of {total}{photo_counter}</code>")
+    return "\n".join(lines)
+
+
+def calculate_profile_completeness(
+    profile: dict[str, Any] | None = None,
+    user: dict[str, Any] | None = None,
+    session: Any = None,
+) -> dict[str, Any]:
+    """Calculate profile completeness percentage (0-100%) and breakdown of missing items."""
+    prof = profile or {}
+    usr = user or {}
+
+    # 1. Identity / Fayda Verification (40%)
+    is_verified = (
+        bool(session and getattr(session, "is_verified", False))
+        or bool(usr.get("isVerified"))
+        or str(usr.get("verificationStatus") or "").upper() == "VERIFIED"
+        or bool(usr.get("faydaVerified"))
+        or bool(prof.get("isVerified"))
+        or bool(prof.get("faydaVerified"))
+        or bool(prof.get("faydaLocked"))
     )
 
+    # 2. Relationship Goal (15%)
+    goal = str(prof.get("relationshipGoal") or "").strip()
+    has_goal = bool(goal) and goal.upper() not in ("", "NONE")
 
-def format_congrats(lang: str = "en") -> str:
-    return _t(
-        lang,
-        "🎉✨💖 <b>Congratulations!</b> 🇪🇹🔥\n\n"
-        "Your Agar profile is complete! Opening your Main Menu... 🥂🌟",
-        "🎉✨💖 <b>እንኳን ደስ አለዎት!</b> 🇪🇹🔥\n\n"
-        "የአጋር ፕሮፋይልዎ ተጠናቋል! ዋናው ማውጫ በመከፈት ላይ... 🥂🌟",
+    # 3. Personal Bio (15%)
+    bio = str(prof.get("bio") or "").strip()
+    has_bio = bool(bio) and bio not in ("-", "skip", "Skip", "None") and len(bio) >= 5
+
+    # 4. Passions & Interests (15%)
+    interests = prof.get("interests") or []
+    has_interests = bool(interests) and len(interests) >= 1
+
+    # 5. Dating Photo (15%)
+    photos = prof.get("photos") or []
+    has_photo = bool(
+        photos
+        or prof.get("primaryPhoto")
+        or prof.get("primaryPhotoId")
+        or prof.get("photoUrl")
+        or prof.get("photo")
     )
 
+    is_authed = bool(session and getattr(session, "is_authenticated", False))
+    verify_cb = "verify:start" if is_authed else "verify:gate_start"
 
-def format_main_menu(session: UserSession) -> str:
-    lang = session.language
-    name = escape(str(session.profile.get("name") or "Member"))
-    status_line = verification_status_label(session.is_verified, lang)
-    state_label = session.state.replace("_", " ").title()
+    items = [
+        {
+            "key": "identity",
+            "name": "1. Verify Fayda ID",
+            "weight": 40,
+            "fulfilled": is_verified,
+            "action_cb": verify_cb,
+            "action_label": "1. Verify Fayda ID 🪪",
+            "hint": "Name, age, gender, and city verified & locked by Fayda",
+        },
+        {
+            "key": "goal",
+            "name": "2. Profile Details",
+            "weight": 15,
+            "fulfilled": has_goal,
+            "action_cb": "ob:edit_goal",
+            "action_label": "2. Profile Details 📝",
+            "hint": "Relationship intention (marriage, serious relationship, or dating)",
+        },
+        {
+            "key": "bio",
+            "name": "3. Personal Bio",
+            "weight": 15,
+            "fulfilled": has_bio,
+            "action_cb": "ob:edit_bio",
+            "action_label": "3. Write Bio ✏️",
+            "hint": "Short introduction about who you are and what you enjoy",
+        },
+        {
+            "key": "interests",
+            "name": "4. Passions & Interests",
+            "weight": 15,
+            "fulfilled": has_interests,
+            "action_cb": "ob:edit_interests",
+            "action_label": "4. Choose Interests ✨",
+            "hint": "At least 3 passions (music, hiking, coffee, etc.)",
+        },
+        {
+            "key": "photo",
+            "name": "5. Upload Image (Mandatory)",
+            "weight": 15,
+            "fulfilled": has_photo,
+            "action_cb": "ob:edit_photo",
+            "action_label": "5. Upload Image 📸",
+            "hint": "Personal face image is mandatory and cannot be skipped",
+        },
+    ]
+
+    total_score = sum(it["weight"] for it in items if it["fulfilled"])
+    percentage = min(100, max(0, total_score))
+    is_complete = percentage == 100
+
+    completed_items = [it for it in items if it["fulfilled"]]
+    missing_items = [it for it in items if not it["fulfilled"]]
+
+    filled_blocks = min(10, max(0, int(round(percentage / 10))))
+    empty_blocks = 10 - filled_blocks
+    progress_bar = f"[{'█' * filled_blocks}{'░' * empty_blocks}] {percentage}%"
+
+    return {
+        "percentage": percentage,
+        "is_complete": is_complete,
+        "progress_bar": progress_bar,
+        "items": items,
+        "completed": completed_items,
+        "missing": missing_items,
+    }
+
+
+def format_profile_incomplete_message(
+    completeness: dict[str, Any],
+    action_label: str = "explore girls",
+) -> str:
+    """Format rich notice when profile is not 100% fulfilled."""
+    pct = completeness.get("percentage", 0)
+    bar = completeness.get("progress_bar", "[░░░░░░░░░░] 0%")
+    completed = completeness.get("completed", [])
+    missing = completeness.get("missing", [])
+
+    lines = [
+        f"{pe('🚫')} <b>100% Profile Completion Required</b>\n",
+        f"<blockquote>To <b>{escape(action_label)}</b>, your dating profile must be <b>100% fulfilled</b>. "
+        f"This ensures mutual trust, high match quality, and real authenticity across our community.</blockquote>\n",
+        f"📊 <b>Your Profile Completion: {pct}%</b>",
+        f"<code>{bar}</code>\n",
+    ]
+
+    if completed:
+        lines.append("<b>Completed Steps:</b>")
+        for it in completed:
+            lines.append(f"• {pe('✅')} <b>{it['name']}</b> ({it['weight']}%)")
+        lines.append("")
+
+    if missing:
+        lines.append("<b>Required to reach 100%:</b>")
+        for it in missing:
+            lines.append(f"• ❌ <b>{it['name']}</b> (+{it['weight']}%) — <i>{escape(it['hint'])}</i>")
+        lines.append("")
+
+    lines.append(f"{pe('💡')} <i>Tap the buttons below to complete your profile and start exploring!</i>")
+    return "\n".join(lines)
+
+
+def format_my_profile(profile: dict[str, Any], user: dict[str, Any], prefs: dict[str, Any]) -> str:
+    """Format the user's own profile with rich Telegram HTML formatting."""
+    full_name = escape(str(profile.get("fullName") or profile.get("firstName") or "Member"))
+    dob_str = str(profile.get("dateOfBirth") or "")
+    age = calculate_age(dob_str) if dob_str else None
+    if age is None:
+        age = profile.get("age")
+    gender_raw = str(profile.get("gender") or "").upper()
+    gender = {"MALE": "Man", "FEMALE": "Woman"}.get(
+        gender_raw, GENDERS.get(gender_raw, gender_raw.title() or "Not set")
+    )
+    address = escape(str(profile.get("address") or profile.get("city") or "Addis Ababa"))
+    goal_raw = str(profile.get("relationshipGoal") or "MARRIAGE")
+    goal = RELATIONSHIP_GOALS.get(goal_raw.upper(), goal_raw.title())
+    bio = escape(str(profile.get("bio") or ""))
+    is_verified = (
+        str(user.get("verificationStatus") or "").upper() == "VERIFIED"
+        or bool(user.get("isVerified"))
+        or bool(profile.get("isVerified"))
+    )
+    badge = f"{pe('✅')} Fayda Verified (Locked 🔒) {pe('🇪🇹')}" if is_verified else f"{pe('🪪')} Unverified"
+
+    completeness = calculate_profile_completeness(profile, user)
+    pct = completeness["percentage"]
+    bar = completeness["progress_bar"]
+    comp_badge = f"{pe('✅')} 100% Fulfilled" if pct == 100 else f"⚠️ {pct}% (100% required to explore)"
+
+    interests_raw = profile.get("interests") or []
+    interests_str = ", ".join(
+        escape(str(i.get("name") if isinstance(i, dict) else i)) for i in interests_raw
+    )
+
+    min_age = prefs.get("minAge", 18)
+    max_age = prefs.get("maxAge", 35)
+    pref_city = escape(str(prefs.get("preferredCity") or profile.get("city") or address))
+    pref_gender_raw = str(prefs.get("preferredGender") or "").upper()
+    if is_verified and gender_raw in ("MALE", "FEMALE"):
+        pref_gender_raw = "FEMALE" if gender_raw == "MALE" else "MALE"
+    pref_gender = {"FEMALE": "Women", "MALE": "Men"}.get(pref_gender_raw or "ANY", "Everyone")
+
+    lines = [
+        f"{pe('👤')} <b>{full_name}</b>",
+        "",
+        f"• <b>Full Name:—</b> {full_name}",
+        f"• <b>Age:—</b> {age if age is not None else '—'}",
+        f"• <b>Gender:—</b> {escape(gender)}",
+        f"• <b>Address:—</b> 📍 {address}",
+        f"• <b>Status:—</b> {badge}",
+        f"• <b>Completeness:—</b> <code>{bar}</code> {comp_badge}",
+    ]
+    if bio:
+        lines.append(f"\n<blockquote>{bio}</blockquote>")
+    lines.append(f"\n• <b>Goal:—</b> {pe('🎯')} {escape(goal)}")
+    if interests_str:
+        lines.append(f"{pe('✨')} <b>Interests:</b> <i>{interests_str}</i>")
+    lines.append(
+        f"{pe('🔍')} <b>Looking For:</b> {pref_gender}, ages <code>{min_age}–{max_age}</code> in <b>{pref_city}</b>"
+    )
+    return "\n".join(lines)
+
+
+def format_match_list(matches: list[dict[str, Any]]) -> str:
+    """Format mutual matches summary."""
+    if not matches:
+        return (
+            f"{pe('💖')} <b>No Matches Yet</b>\n\n"
+            "<blockquote>Keep swiping in Discover! When someone you liked likes you back, "
+            "your mutual match will appear here.</blockquote>"
+        )
+    lines = [f"{pe('💖')} <b>Your Mutual Matches</b>\n"]
+    rows_text: list[str] = []
+    for idx, m in enumerate(matches, start=1):
+        name = escape(str(m.get("matchedUserName") or m.get("firstName") or "Match"))
+        age = m.get("matchedUserAge") or m.get("age") or ""
+        city = escape(str(m.get("city") or "Addis Ababa"))
+        convo = m.get("conversation") if isinstance(m.get("conversation"), dict) else {}
+        unlocked = bool(
+            m.get("isConversationUnlocked")
+            or m.get("isConversationActive")
+            or convo.get("isUnlocked")
+            or str(convo.get("status") or "").upper() == "ACTIVE"
+        )
+        lock_label = f"{pe('💬')} Unlocked" if unlocked else f"{pe('💰')} Locked (150 ETB)"
+        rows_text.append(
+            f"• <b>{idx}. {name}{f', {age}' if age else ''}</b> ({city}) — {lock_label}"
+        )
+    lines.extend(rows_text)
+    lines.append(f"\n{pe('✨')} <i>Choose a match below:-</i>")
+    return "\n".join(lines)
+
+
+def format_chat_history(
+    conversation: dict[str, Any],
+    messages: list[dict[str, Any]],
+    current_user_id: str,
+) -> str:
+    """Format a private chat transcript inside a rich blockquote."""
+    other_name = escape(str(conversation.get("otherUserName") or "Match"))
+    lines = [
+        f"{pe('💬')} <b>Chat with {other_name}</b>",
+        "<i>Type any message below to send it live.</i>\n",
+    ]
+    if not messages:
+        lines.append("<blockquote><i>No messages yet. Say Selam! ☕</i></blockquote>")
+        return "\n".join(lines)
+
+    ordered = sorted(messages, key=lambda m: str(m.get("createdAt") or ""))[-15:]
+    transcript: list[str] = []
+    for msg in ordered:
+        sender = str(msg.get("senderId") or "")
+        body = escape(str(msg.get("content") or msg.get("text") or ""))
+        if not body:
+            continue
+        is_me = sender in (current_user_id, "me") and current_user_id != ""
+        prefix = "<b>You</b>" if is_me else f"<b>{other_name}</b>"
+        transcript.append(f"{prefix}: {body}")
+    lines.append("<blockquote>" + "\n".join(transcript) + "</blockquote>")
+    return "\n".join(lines)
+
+
+def format_post_card(post: dict[str, Any], index: int, total: int) -> str:
+    """Format a community post / date idea card."""
+    author = escape(str(post.get("authorName") or "Member"))
+    age = post.get("authorAge")
+    city = escape(str(post.get("authorCity") or "Addis Ababa"))
+    category = str(post.get("category") or "Date Idea")
+    icon = POST_CATEGORY_ICONS.get(category, "💡")
+    content = escape(str(post.get("content") or ""))
+    likes = int(post.get("likesCount") or 0)
+    liked_icon = pe("❤️") if post.get("isLiked") else "🤍"
+
+    header = f"{pe(icon) if icon in CUSTOM_EMOJI_IDS else icon} <b>{escape(category)}</b>"
+    meta = f"{pe('👤')} <b>{author}{f', {age}' if age else ''}</b>  •  📍 {city}"
+    footer = f"{liked_icon} <b>{likes}</b> likes   •   <code>Post {index + 1}/{total}</code>"
+    return f"{header}\n{meta}\n\n<blockquote>{content}</blockquote>\n{footer}"
+
+
+def format_notifications(items: list[dict[str, Any]]) -> str:
+    """Format notification center list."""
+    if not items:
+        return f"{pe('🔔')} <b>Notifications</b>\n\n<blockquote>You're all caught up — no alerts yet.</blockquote>"
+    icon_map = {
+        "VERIFICATION_COMPLETE": pe("🪪"),
+        "NEW_MATCH": pe("💖"),
+        "NEW_MESSAGE": pe("💬"),
+        "PAYMENT_SUCCESS": pe("💰"),
+        "REPORT_UPDATE": "📋",
+    }
+    lines = [f"{pe('🔔')} <b>Notification Center</b>\n"]
+    blocks: list[str] = []
+    for item in items[:15]:
+        n_type = str(item.get("type") or "")
+        icon = icon_map.get(n_type, pe("🔔"))
+        unread = "🔵 " if not item.get("readAt") else ""
+        title = escape(str(item.get("title") or "Update"))
+        body = escape(str(item.get("body") or ""))
+        blocks.append(f"{unread}{icon} <b>{title}</b>\n{body}")
+    lines.append("<blockquote expandable>" + "\n\n".join(blocks) + "</blockquote>")
+    return "\n".join(lines)
+
+
+# =============================================================================
+# PROJECT SPECIFICATION FORMATTERS
+# =============================================================================
+
+
+def format_spec_welcome_message() -> str:
+    """Welcoming message defined in Section 2 of Project Spec."""
     return (
-        f"🏠 <b>Agar — Main Menu</b> 🇪🇹\n\n"
-        f"• <b>Profile:</b> {name}\n"
-        f"• <b>Status:</b> {status_line}\n"
-        f"• <b>State:</b> <code>{escape(state_label)}</code>\n\n"
-        + _t(
-            lang,
-            "<i>Choose an option below:</i>",
-            "<i>ከታች ያለውን አማራጭ ይምረጡ:</i>",
-        )
+        f"<b>Welcome to Agar</b> {pe('❤️')}\n\n"
+        "A place where genuine connections begin.\n\n"
+        "Discover people, express your interest, and build meaningful relationships in a secure environment.\n\n"
+        f"<i>Explore the options below:</i>"
     )
 
 
-def format_matches_empty(lang: str = "en") -> str:
-    return _t(
-        lang,
-        "💖 <b>Matches (Top 5)</b>\n\n"
-        "No profiles match your current preferences yet. "
-        "Try <b>Edit Profile</b> to widen your preferences or check <b>Explore</b>.",
-        "💖 <b>ተስማሚዎች (ምርጥ 5)</b>\n\n"
-        "አሁን ከምርጫዎ ጋር የሚስማሙ ፕሮፋይሎች አልተገኙም። "
-        "ምርጫዎን ለማስፋት <b>Edit Profile</b> ይጠቀሙ ወይም <b>Explore</b> ይመልከቱ።",
+def format_spec_discovery_card(
+    profile: dict[str, Any],
+    index: int,
+    total: int,
+    is_private_photo: bool = False,
+) -> str:
+    """Profile card formatting matching Section 6 of Project Spec."""
+    name = escape(str(profile.get("firstName") or profile.get("displayName") or "Member"))
+    age = profile.get("age") or calculate_age(str(profile.get("dateOfBirth") or "")) or "24"
+    city = escape(str(profile.get("city") or profile.get("location") or "Addis Ababa"))
+    education = escape(str(profile.get("education") or profile.get("educationalBackground") or "University Graduate"))
+    profession = escape(str(profile.get("profession") or profile.get("occupation") or "Professional"))
+    religion = escape(str(profile.get("religion") or profile.get("religiousAffiliation") or "Christian (Orthodox)"))
+    
+    raw_interests = profile.get("interests") or ["Reading", "Travelling", "Volunteering"]
+    interests_list: list[str] = []
+    for item in raw_interests[:4]:
+        if isinstance(item, dict):
+            interests_list.append(escape(str(item.get("name") or item.get("id") or "")))
+        else:
+            interests_list.append(escape(str(item)))
+    interests_str = ", ".join(interests_list) if interests_list else "Reading, Travelling, Volunteering"
+
+    goal_raw = str(profile.get("relationshipGoal") or "MARRIAGE")
+    goal = RELATIONSHIP_GOALS.get(goal_raw.upper(), goal_raw.replace("_", " ").title())
+
+    photo_status = "🔒 Private Photos\nThis user has chosen to keep their photographs private." if is_private_photo else "Public"
+
+    return (
+        "━━━━━━━━━━━━━━━━\n"
+        f"{pe('❤️')} <b>PROFILE</b>\n"
+        "━━━━━━━━━━━━━━━━\n\n"
+        f"<b>Name:</b> {name}\n"
+        f"<b>Age:</b> {age}\n"
+        f"<b>Location:</b> {city}\n"
+        f"<b>Education:</b> {education}\n"
+        f"<b>Profession:</b> {profession}\n"
+        f"<b>Religion:</b> {religion}\n"
+        f"<b>Interests:</b> {interests_str}\n"
+        f"<b>Relationship goal:</b> {escape(goal)}\n\n"
+        f"📷 <b>Photos:</b> {photo_status}\n\n"
+        "━━━━━━━━━━━━━━━━\n"
+        f"<code>Profile {index + 1} of {total}</code>"
     )
 
 
-def format_help(lang: str = "en") -> str:
-    return _t(
-        lang,
-        "❓ <b>Agar Dating Bot — Help</b>\n\n"
-        "<b>Commands (5 only):</b>\n"
-        "• /start — Start &amp; choose language\n"
-        "• /explore — Browse profiles\n"
-        "• /verify — Upload photo to get Verified\n"
-        "• /terms — View Terms &amp; Conditions\n"
-        "• /help — Show this help guide\n\n"
-        "<b>Rules:</b>\n"
-        "• <b>18+ only:</b> Hard age check.\n"
-        "• <b>Verification:</b> Unlocks photos &amp; grants Verified badge.\n"
-        "• <b>Privacy:</b> Sensitive filters are private and never shown on profiles.\n"
-        "• <b>Terms:</b> Required before Bio.\n\n"
-        "<i>Profile, preferences, and matches are flow steps inside the bot.</i>",
-        "❓ <b>አጋር — እገዛ (Help)</b>\n\n"
-        "<b>ትዕዛዞች (5 ብቻ):</b>\n"
-        "• /start — ጀምር እና ቋንቋ ምረጥ\n"
-        "• /explore — ፕሮፋይሎችን አስስ\n"
-        "• /verify — ፎቶ በመላክ አረጋግጥ\n"
-        "• /terms — ውሎች እና መመሪያዎች\n"
-        "• /help — ይህንን እገዛ አሳይ\n\n"
-        "<b>ደንቦች:</b>\n"
-        "• <b>18+ ብቻ:</b> የዕድሜ ማረጋገጫ አስገዳጅ ነው።\n"
-        "• <b>ማረጋገጫ:</b> ፎቶዎችን ይከፍታል።\n"
-        "• <b>ግላዊነት:</b> Sensitive ማጣሪያዎች በፕሮፋይል ላይ አይታዩም።\n"
-        "• <b>ውሎች:</b> ከBio በፊት መስማማት ያስፈልጋል።",
+def format_info_how_it_works() -> str:
+    """Section 2 / Information: How It Works."""
+    return (
+        f"{pe('ℹ️')} <b>How Agar Works</b>\n\n"
+        "<b>1. Explore Available Information</b>\n"
+        "Browse our community guidelines, membership tiers, safety principles, and FAQs freely without registration.\n\n"
+        "<b>2. Fayda Identity Verification</b>\n"
+        "To protect our community from fake accounts and impersonation, identity verification with your Fayda National ID is required before accessing or interacting with other members' profiles.\n\n"
+        "<b>3. Guided Matchmaking Profile</b>\n"
+        "Create an organized profile detailing your values, relationship goals, lifestyle, and photo privacy choices.\n\n"
+        "<b>4. Explore & Express Interest</b>\n"
+        "Browse compatible partners of the opposite gender. Click <b>Interested</b> to send a private connection request.\n\n"
+        "<b>5. Mutual Consent & Secure Unlocking</b>\n"
+        "The other person decides whether to Accept. Only after mutual acceptance is a transparent payment requested to unlock contact details."
     )
+
+
+def format_info_about_us() -> str:
+    """Section 2 / Information: About Us."""
+    return (
+        f"{pe('📖')} <b>About Agar</b> {pe('🇪🇹')}\n\n"
+        "Agar is Ethiopia's premier identity-verified matchmaking platform, built exclusively for adult men and women seeking serious, marriage-oriented, and lasting relationships.\n\n"
+        "<b>Our Mission:</b>\n"
+        "• Eradicate fake profiles, catfishing, and impersonation through official Fayda National ID verification.\n"
+        "• Create a respectful, culturally aligned environment upholding mutual consent and privacy.\n"
+        "• Offer transparent matchmaking where both parties must agree before contact details are exchanged."
+    )
+
+
+def format_info_pricing() -> str:
+    """Section 2 & 9: Membership & Transparent Pricing Policy."""
+    return (
+        f"{pe('💎')} <b>Membership &amp; Pricing Policy</b>\n\n"
+        "<b>Free to Explore:</b>\n"
+        "• Free exploration of all community guides, terms, and platform features.\n"
+        "• Free identity verification with your Fayda National ID.\n"
+        "• Free profile creation and profile browsing.\n\n"
+        "<b>Transparent Connection Fee:</b>\n"
+        "• <b>150 ETB</b> per mutually accepted connection.\n"
+        "• <b>Zero Fee</b> for sending interest or browsing.\n"
+        "• <b>No Payment</b> is ever requested before the other person explicitly accepts your request.\n"
+        "• <b>Declined Requests:</b> You are NEVER charged if the other person declines.\n\n"
+        "<b>Supported Payment Providers:</b>\n"
+        "• Telebirr • CBE Birr • Commercial Bank of Ethiopia"
+    )
+
+
+def format_info_privacy() -> str:
+    """Section 2 & 14: Privacy and Security."""
+    return (
+        f"{pe('🔒')} <b>Privacy &amp; Security Architecture</b>\n\n"
+        "<b>Identity Protection:</b>\n"
+        "• Your Fayda ID number, national registry data, and full address are strictly protected and never shared with other users.\n"
+        "• Only verified eligibility (18+) and your chosen display name are shown.\n\n"
+        "<b>Photo Privacy:</b>\n"
+        "• Choose between <b>Public</b> and <b>Private</b> photo display at any time.\n"
+        "• Private photos remain locked and inaccessible on our servers until you explicitly grant permission to a specific connection.\n\n"
+        "<b>Mutual Consent:</b>\n"
+        "• Contact details (phone / Telegram handle) are never visible until both parties mutually agree and complete connection unlocking."
+    )
+
+
+def format_info_terms() -> str:
+    """Section 2 & 15: Terms and Conditions."""
+    return (
+        f"{pe('📜')} <b>Terms &amp; Conditions</b>\n\n"
+        "<b>1. Age Eligibility:</b> You must be at least 18 years old and legally eligible.\n"
+        "<b>2. Real Identity:</b> Only genuine personal accounts verified by Fayda National ID are permitted.\n"
+        "<b>3. Mutual Respect:</b> Harassment, vulgarity, hate speech, and fraudulent behavior lead to permanent termination.\n"
+        "<b>4. Consent &amp; Contact:</b> Contact details are exchanged solely with mutual consent.\n"
+        "<b>5. Payments &amp; Refunds:</b> The 150 ETB connection fee unlocks the agreed contact exchange. Payment becomes final upon contact delivery. Platform errors are refunded.\n"
+        "<b>6. Account Deletion:</b> You may delete your profile and personal data at any time from My Account."
+    )
+
+
+def format_info_help() -> str:
+    """Section 2: Help and Support."""
+    return (
+        f"{pe('💬')} <b>Help &amp; Support Desk</b>\n\n"
+        "Need assistance or have a safety concern?\n\n"
+        "• <b>Frequently Asked Questions:</b> Check <i>How It Works</i> above.\n"
+        "• <b>Safety &amp; Harassment:</b> Tap <i>Report Profile</i> on any card to alert our moderators.\n"
+        "• <b>Admin Support:</b> Contact @habtemariamD or @surafeldelelew.\n"
+        "• <b>Fayda ID Help:</b> Ensure your back-of-card QR photo is sharp and taken in good lighting."
+    )
+
+
+def format_my_account_hub(profile: dict[str, Any], user: dict[str, Any], photo_privacy: str = "PUBLIC") -> str:
+    """Section 10: My Account overview."""
+    name = escape(str(profile.get("firstName") or profile.get("fullName") or "Member"))
+    age = profile.get("age") or calculate_age(str(profile.get("dateOfBirth") or "")) or "24"
+    status = f"{pe('✅')} Fayda Verified" if user.get("isVerified") else f"{pe('🪪')} Unverified"
+    privacy_badge = "🔒 Private" if photo_privacy.upper() == "PRIVATE" else "🌐 Public"
+
+    return (
+        f"{pe('👤')} <b>My Account — Control Desk</b>\n\n"
+        f"• <b>Name:</b> {name}\n"
+        f"• <b>Age:</b> {age}\n"
+        f"• <b>Verification:</b> {status}\n"
+        f"• <b>Photo Visibility:</b> {privacy_badge}\n\n"
+        "<i>Select an option below to manage your profile, photos, requests, and connections:</i>"
+    )
+

@@ -1,45 +1,52 @@
-"""FSM states strictly following the Agar dating bot flowchart."""
+"""aiogram FSM state groups replacing multi-screen navigation flows."""
 
 from aiogram.fsm.state import State, StatesGroup
 
 
-class FlowStates(StatesGroup):
-    # 1. Start (welcome, language)
-    choosing_language = State()
+class AuthStates(StatesGroup):
+    waiting_for_phone = State()
+    waiting_for_otp = State()
 
-    # 2. Explore (top 5 photos, locked during onboarding)
-    exploring_onboarding = State()
 
-    # 3. Verify (upload photo -> Verified)
-    verifying_photo = State()
+class VerificationStates(StatesGroup):
+    waiting_for_fayda_qr = State()
 
-    # 4. Profile questions (basic, religion, work, salary, location, skin, height, goal)
-    profile_name = State()
-    profile_age = State()
-    profile_gender = State()
-    profile_religion = State()
-    profile_work = State()
-    profile_work_custom = State()
-    profile_salary = State()
-    profile_salary_custom = State()
-    profile_location = State()
-    profile_skin = State()
-    profile_height = State()
-    profile_height_custom = State()
-    profile_body = State()
-    profile_goal = State()
 
-    # 5. Match preferences (6 type screens + optional 7th sensitive off by default)
-    pref_age = State()
-    pref_physical = State()
-    pref_work_money = State()
-    pref_location = State()
-    pref_goal = State()
-    pref_religion = State()
-    pref_sensitive = State()
+class OnboardingStates(StatesGroup):
+    waiting_for_first_name = State()
+    waiting_for_dob = State()
+    waiting_for_gender = State()
+    waiting_for_city = State()
+    waiting_for_bio = State()
+    waiting_for_goal = State()
+    waiting_for_pref_min_age = State()
+    waiting_for_pref_max_age = State()
+    waiting_for_pref_gender = State()
+    waiting_for_pref_city = State()
+    waiting_for_pref_goal = State()
+    selecting_interests = State()
+    waiting_for_photo = State()
 
-    # 6. Terms (agree continues, disagree goes home)
-    terms = State()
 
-    # 7. Bio (optional, then Next or Skip)
-    bio = State()
+class ChatStates(StatesGroup):
+    in_conversation = State()
+
+
+class PaymentStates(StatesGroup):
+    waiting_for_phone = State()
+    waiting_for_manual_ref = State()
+
+
+class PostStates(StatesGroup):
+    choosing_category = State()
+    waiting_for_content = State()
+    waiting_for_photo = State()
+
+
+class SafetyStates(StatesGroup):
+    choosing_reason = State()
+    waiting_for_description = State()
+
+
+class AdminStates(StatesGroup):
+    waiting_for_pin = State()
