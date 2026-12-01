@@ -1,4 +1,4 @@
-"""SQLite-backed per-Telegram-user session persistence."""
+"""SQLite-backed per-Telegram-user session & profile persistence."""
 
 from __future__ import annotations
 
@@ -9,35 +9,96 @@ from typing import Any, Optional
 
 import aiosqlite
 
+from .constants import STATE_NEW, STATE_PROFILE_COMPLETE, STATE_VERIFIED
+
+
+def default_profile() -> dict[str, Any]:
+    return {
+        "name": "",
+        "age": None,
+        "gender": "",
+        "religion": "",
+        "work_status": "",  # "Student", "No work", "Has work"
+        "work": "",         # "Student", "No work", or custom job name
+        "salary": None,     # numeric ETB
+        "location": "",
+        "skin": "",
+        "height": None,     # float meters
+        "body": "",         # "Skinny", "Average", "Fat"
+        "goal": "",
+        "bio": "",
+        # Private sensitive attribute — NEVER displayed on profiles
+        "sensitive_status": "",  # "", "Virgin", "Not virgin"
+    }
+
+
+def default_preferences() -> dict[str, Any]:
+    return {
+        "age": "",                  # pick one: "Above my age", "Under my age", "Any", ""
+        "physical": [],             # pick many
+        "work_and_money": [],       # pick many
+        "location": [],             # pick many
+        "relationship_goal": [],    # pick many
+        "religion": [],             # pick many
+        "sensitive_enabled": False, # off by default
+        "sensitive": [],            # private: ["Virgin"], ["Not virgin"]
+    }
+
 
 @dataclass
 class UserSession:
     telegram_id: int
-    access_token: str = ""
-    refresh_token: str = ""
     user_id: str = ""
-    phone_number: str = ""
-    verification_status: str = "UNVERIFIED"
-    has_profile: bool = False
-    fayda_gender: str = ""  # "", "MALE", "FEMALE"
-    portal: str = ""  # "", "MEN", "WOMEN", "ADMIN"
-    admin_token: str = ""
-    is_admin: bool = False
-    active_conversation_id: Optional[str] = None
-    discovery_profiles: list[dict[str, Any]] = field(default_factory=list)
-    discovery_index: int = 0
-    discovery_photo_index: int = 0
-    posts_cache: list[dict[str, Any]] = field(default_factory=list)
-    posts_index: int = 0
-    posts_category: str = "All"
+    language: str = "en"
+    state: str = STATE_NEW  # "new" | "verified" | "profile_complete"
+    is_verified: bool = False
+    verification_photo_file_id: str = ""
+    verification_photo_url: str = ""
+    terms_accepted: bool = False
+    profile: dict[str, Any] = field(default_factory=default_profile)
+    preferences: dict[str, Any] = field(default_factory=default_preferences)
+    # Ephemeral browse cursors
+    explore_profiles: list[dict[str, Any]] = field(default_factory=list)
+    explore_index: int = 0
+    matches_profiles: list[dict[str, Any]] = field(default_factory=list)
+    matches_index: int = 0
 
-    @property
-    def is_authenticated(self) -> bool:
-        return bool(self.access_token)
+    def __post_init__(self) -> None:
+        if not self.user_id:
+            self.user_id = f"tg-{self.telegram_id}"
+        merged_profile = default_profile()
+        if isinstance(self.profile, dict):
+            merged_profile.update(self.profile)
+        self.profile = merged_profile
 
-    @property
-    def is_verified(self) -> bool:
-        return self.verification_status.upper() == "VERIFIED"
+        merged_prefs = default_preferences()
+        if isinstance(self.preferences, dict):
+            merged_prefs.update(self.preferences)
+        self.preferences = merged_prefs
+
+    def mark_verified(self, *, file_id: str = "", photo_url: str = "") -> None:
+        self.is_verified = True
+        if file_id:
+            self.verification_photo_file_id = file_id
+        if photo_url:
+            self.verification_photo_url = photo_url
+        if self.state == STATE_NEW:
+            self.state = STATE_VERIFIED
+
+    def mark_profile_complete(self) -> None:
+        self.state = STATE_PROFILE_COMPLETE
+
+    def to_candidate_dict(self) -> dict[str, Any]:
+        """Build internal candidate record (includes private sensitive_status for matching only)."""
+        return {
+            "user_id": self.user_id,
+            "telegram_id": self.telegram_id,
+            "is_verified": self.is_verified,
+            "state": self.state,
+            "photo_file_id": self.verification_photo_file_id,
+            "photo_url": self.verification_photo_url,
+            **self.profile,
+        }
 
 
 class SessionStore:
@@ -82,7 +143,7 @@ class SessionStore:
         if not row:
             return UserSession(telegram_id=telegram_id)
         data = json.loads(row[0])
-        valid_fields = {f for f in UserSession.__dataclass_fields__}
+        valid_fields = set(UserSession.__dataclass_fields__)
         filtered = {k: v for k, v in data.items() if k in valid_fields}
         return UserSession(**filtered)
 
@@ -107,15 +168,14 @@ class SessionStore:
         )
         await self._conn().commit()
 
-    async def list_authenticated(self) -> list[UserSession]:
+    async def list_all(self) -> list[UserSession]:
         cursor = await self._conn().execute("SELECT payload FROM user_sessions")
         rows = await cursor.fetchall()
         await cursor.close()
+        valid_fields = set(UserSession.__dataclass_fields__)
         sessions: list[UserSession] = []
-        valid_fields = {f for f in UserSession.__dataclass_fields__}
         for (raw,) in rows:
             data = json.loads(raw)
-            sess = UserSession(**{k: v for k, v in data.items() if k in valid_fields})
-            if sess.is_authenticated:
-                sessions.append(sess)
+            filtered = {k: v for k, v in data.items() if k in valid_fields}
+            sessions.append(UserSession(**filtered))
         return sessions

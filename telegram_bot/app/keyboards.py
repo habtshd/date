@@ -1,809 +1,365 @@
-"""Inline keyboard builders with Telegram Bot API 9.4 button styles, custom emojis, and swipe controls."""
+"""Inline keyboards strictly matching the Agar dating bot flowchart."""
 
 from __future__ import annotations
 
-from typing import Any
-
-from aiogram.types import (
-    CopyTextButton,
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
-    KeyboardButton,
-    ReplyKeyboardMarkup,
-)
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from .constants import (
-    CUSTOM_EMOJI_IDS,
-    ETHIOPIAN_CITIES,
+    AGE_QUICK_CHOICES,
+    BODY_TYPES,
     GENDERS,
-    PAYMENT_PROVIDERS,
-    PHOTO_PRESETS,
-    POST_CATEGORIES,
-    POST_CATEGORY_ICONS,
-    PREFERRED_GENDERS,
+    HEIGHT_PRESETS,
+    LANGUAGES,
+    LOCATIONS,
+    PREF_AGE_OPTIONS,
+    PREF_GOAL_OPTIONS,
+    PREF_LOCATION_OPTIONS,
+    PREF_PHYSICAL_OPTIONS,
+    PREF_RELIGION_OPTIONS,
+    PREF_SENSITIVE_OPTIONS,
+    PREF_WORK_MONEY_OPTIONS,
     RELATIONSHIP_GOALS,
-    REPORT_REASONS,
+    RELIGIONS,
+    SALARY_PRESETS,
+    SKIN_TONES,
 )
 
 
-def ibtn(
-    text: str,
-    callback_data: str | None = None,
+def _btn(text: str, callback_data: str) -> InlineKeyboardButton:
+    return InlineKeyboardButton(text=text, callback_data=callback_data)
+
+
+def _chunk(buttons: list[InlineKeyboardButton], size: int) -> list[list[InlineKeyboardButton]]:
+    return [buttons[i : i + size] for i in range(0, len(buttons), size)]
+
+
+# ------------------------------------------------------------------
+# 1. Start (Language)
+# ------------------------------------------------------------------
+def language_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [_btn(label, f"lang:{code}") for code, label in LANGUAGES.items()]
+        ]
+    )
+
+
+# ------------------------------------------------------------------
+# 2. Explore (Top 5 locked during onboarding / browse from home)
+# ------------------------------------------------------------------
+def explore_keyboard(
     *,
-    emoji: str | None = None,
-    style: str | None = None,
-    copy_text: str | None = None,
-    url: str | None = None,
-) -> InlineKeyboardButton:
-    """Create a styled InlineKeyboardButton with optional custom emoji icon and CopyText."""
-    icon_id = CUSTOM_EMOJI_IDS.get(emoji) if emoji else None
-    kwargs: dict[str, Any] = {"text": text}
-    if callback_data is not None:
-        kwargs["callback_data"] = callback_data
-    if icon_id:
-        kwargs["icon_custom_emoji_id"] = icon_id
-    if style in ("primary", "success", "danger"):
-        kwargs["style"] = style
-    if copy_text:
-        kwargs["copy_text"] = CopyTextButton(text=copy_text)
-    if url:
-        kwargs["url"] = url
-    return InlineKeyboardButton(**kwargs)
-
-
-def portal_selector_keyboard(show_admin: bool = False) -> InlineKeyboardMarkup:
-    """Portal entry selector: Men, Women, and Admin button shown only for authorized admin IDs."""
-    rows: list[list[InlineKeyboardButton]] = [
-        [
-            ibtn(
-                "Men's Portal (Looking for Women)",
-                "portal:select:MEN",
-                emoji="👑",
-                style="primary",
-            )
-        ],
-        [
-            ibtn(
-                "Women's Portal (Looking for Men)",
-                "portal:select:WOMEN",
-                emoji="💖",
-                style="success",
-            )
-        ],
-    ]
-    if show_admin:
-        rows.append(
-            [
-                ibtn(
-                    "Admin Command Portal",
-                    "portal:select:ADMIN",
-                    emoji="🛡",
-                )
-            ]
-        )
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def admin_dashboard_keyboard() -> InlineKeyboardMarkup:
-    """Admin Command Desk controls."""
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                ibtn("Refresh Metrics", "admin:metrics", emoji="🔄", style="primary"),
-                ibtn("Verification Queue", "admin:verifications", emoji="🪪", style="success"),
-            ],
-            [
-                ibtn("Safety Reports", "admin:reports", emoji="🛡", style="danger"),
-                ibtn("Payments Ledger", "admin:payments", emoji="💰", style="primary"),
-            ],
-            [
-                ibtn("Members List", "admin:users", emoji="👥"),
-                ibtn("Reset Test Chats", "admin:reset_chats", emoji="🔄", style="danger"),
-            ],
-            [
-                ibtn("Switch Portal", "nav:portals", emoji="🌐"),
-                ibtn("Admin Log Out", "admin:logout", emoji="👋", style="danger"),
-            ],
-        ]
-    )
-
-
-def main_menu_inline_keyboard(
-    is_verified: bool = True,
-    is_authenticated: bool = True,
-    portal: str = "",
-) -> InlineKeyboardMarkup:
-    """Styled 2-column premium inline hub tailored to Men, Women, Guest, and Verified states."""
-    explore_label = (
-        "Explore Women" if portal == "MEN" else "Explore Men" if portal == "WOMEN" else "Explore Profiles"
-    )
-    swipe_label = (
-        "Swipe Women" if portal == "MEN" else "Swipe Men" if portal == "WOMEN" else "Discover Swipe"
-    )
-
-    if not is_authenticated:
-        return InlineKeyboardMarkup(
-            inline_keyboard=[
-                [
-                    ibtn(f"{explore_label} (Preview)", "nav:discover", emoji="🔍", style="primary"),
-                    ibtn("Community Posts", "nav:posts", emoji="💡", style="primary"),
-                ],
-                [
-                    ibtn("How It Works", "nav:features", emoji="❓"),
-                    ibtn("Start Chatting", "nav:chats", emoji="💬"),
-                ],
-                [
-                    ibtn("Verify with Fayda ID", "verify:gate_start", emoji="🪪", style="success"),
-                    ibtn("Dating Games", "nav:games", emoji="🎮", style="primary"),
-                ],
-                [ibtn("Switch Portal", "nav:portals", emoji="🌐")],
-            ]
-        )
-
-    rows: list[list[InlineKeyboardButton]] = [
-        [
-            ibtn(
-                swipe_label if is_verified else f"{explore_label} (Preview)",
-                "nav:discover",
-                emoji="🔍",
-                style="primary",
-            ),
-            ibtn("Posts & Ideas", "nav:posts", emoji="💡", style="primary"),
-        ],
-        [
-            ibtn("New Post", "post:create", emoji="➕", style="success" if is_verified else None),
-            ibtn("Matches", "nav:matches", emoji="💖"),
-        ],
-        [
-            ibtn("Open Chats", "nav:chats", emoji="💬", style="success" if is_verified else None),
-            ibtn("My Profile", "nav:profile", emoji="👤"),
-        ],
-        [
-            ibtn("Notifications", "nav:notifications", emoji="🔔", style="primary"),
-            ibtn("Dating Games", "nav:games", emoji="🎮", style="success"),
-        ],
-        [
-            ibtn("How It Works", "nav:features", emoji="❓"),
-            ibtn("Settings & Safety", "nav:settings", emoji="⚙️"),
-        ],
-        [
-            ibtn(
-                "Fayda Verified" if is_verified else "Verify Fayda Now",
-                "verify:status" if is_verified else "verify:start",
-                emoji="✅" if is_verified else "🪪",
-                style="success" if is_verified else "danger",
-            ),
-        ],
-    ]
-    if not is_verified:
-        rows.append([ibtn("Switch Portal", "nav:portals", emoji="🌐")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def fayda_gate_keyboard(is_authenticated: bool) -> InlineKeyboardMarkup:
-    """Keyboard shown when an unverified user attempts an action requiring Fayda verification."""
-    verify_cb = "verify:start" if is_authenticated else "verify:gate_start"
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [ibtn("Verify with Fayda ID", verify_cb, emoji="🪪", style="success")],
-            [
-                ibtn("Preview Profiles", "nav:discover", emoji="🔍", style="primary"),
-                ibtn("Read Posts", "nav:posts", emoji="💡"),
-            ],
-            [ibtn("Home Hub", "nav:menu", emoji="🏠")],
-        ]
-    )
-
-
-def back_to_menu_row() -> list[InlineKeyboardButton]:
-    """Compact footer navigation row for sub-screens."""
-    return [
-        ibtn("Home Hub", "nav:menu", emoji="🏠", style="primary"),
-        ibtn("Discover", "nav:discover", emoji="🔍"),
-        ibtn("Chats", "nav:chats", emoji="💬"),
-    ]
-
-
-def auth_welcome_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [ibtn("Get Started with Phone", "auth:start", emoji="📱", style="primary")]
-        ]
-    )
-
-
-def share_phone_keyboard() -> ReplyKeyboardMarkup:
-    """Temporary one-time keyboard solely for Telegram Contact sharing."""
-    return ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text="📲 Share My Phone Number", request_contact=True)],
-            [KeyboardButton(text="❌ Cancel")],
-        ],
-        resize_keyboard=True,
-        one_time_keyboard=True,
-    )
-
-
-def otp_helper_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[[ibtn("Cancel", "nav:cancel", emoji="❌", style="danger")]]
-    )
-
-
-def gender_keyboard(prefix: str = "ob_gender", include_any: bool = False) -> InlineKeyboardMarkup:
-    source = PREFERRED_GENDERS if include_any else GENDERS
-    buttons = [ibtn(label, f"{prefix}:{code}", style="primary") for code, label in source.items()]
-    return InlineKeyboardMarkup(inline_keyboard=[buttons])
-
-
-def city_keyboard(prefix: str = "ob_city") -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    for idx in range(0, len(ETHIOPIAN_CITIES), 3):
-        chunk = ETHIOPIAN_CITIES[idx : idx + 3]
-        rows.append([ibtn(c, f"{prefix}:{c}") for c in chunk])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def relationship_goal_keyboard(prefix: str = "ob_goal") -> InlineKeyboardMarkup:
-    rows = [
-        [ibtn(label, f"{prefix}:{code}", emoji="🎯", style="primary")]
-        for code, label in RELATIONSHIP_GOALS.items()
-    ]
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def interests_keyboard(
-    available: list[dict[str, str]],
-    selected_ids: set[str],
-) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    for idx in range(0, len(available), 2):
-        row: list[InlineKeyboardButton] = []
-        for item in available[idx : idx + 2]:
-            iid = str(item["id"])
-            is_sel = iid in selected_ids
-            row.append(
-                ibtn(
-                    item["name"],
-                    f"ob_int:toggle:{iid}",
-                    emoji="✅" if is_sel else None,
-                    style="success" if is_sel else None,
-                )
-            )
-        rows.append(row)
-    count = len(selected_ids)
-    done_text = f"Continue ({count} selected)" if count >= 3 else f"Select at least 3 ({count}/3)"
-    rows.append(
-        [
-            ibtn(
-                done_text,
-                "ob_int:done",
-                emoji="✨" if count >= 3 else None,
-                style="primary" if count >= 3 else None,
-            )
-        ]
-    )
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def onboarding_photo_keyboard() -> InlineKeyboardMarkup:
-    """Keyboard for photo upload step — uploading personal photo is mandatory."""
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            back_to_menu_row()
-        ]
-    )
-
-
-def verification_prompt_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [ibtn("Start Fayda Verification", "verify:start", emoji="🪪", style="success")],
-            [ibtn("Check Status", "verify:status", emoji="🔄", style="primary")],
-            [ibtn("Preview Feed (Blurred)", "verify:preview", emoji="🔍")],
-            back_to_menu_row(),
-        ]
-    )
-
-
-def discovery_card_keyboard(
-    target_user_id: str,
-    *,
-    is_preview: bool = False,
-    photo_index: int = 0,
-    photo_total: int = 1,
-    is_authenticated: bool = True,
-) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    if is_preview:
-        verify_cb = "verify:start" if is_authenticated else "verify:gate_start"
-        rows.append(
-            [
-                ibtn("◀ Prev", f"disc:pass:{target_user_id}", emoji="👎"),
-                ibtn("Next ▶", f"disc:pass:{target_user_id}", emoji="🔍", style="primary"),
-            ]
-        )
-        rows.append(
-            [
-                ibtn("Unblur Photos & Chat (Verify Fayda)", verify_cb, emoji="🪪", style="success"),
-            ]
-        )
-        rows.append(
-            [
-                ibtn("Like & Match", f"disc:like:{target_user_id}", emoji="❤️", style="primary"),
-                ibtn("Photo Pack", f"disc:pack:{target_user_id}", emoji="🖼"),
-            ]
-        )
-        rows.append(back_to_menu_row())
-        return InlineKeyboardMarkup(inline_keyboard=rows)
-
-    if photo_total > 1:
-        rows.append(
-            [
-                ibtn("◀ Prev Photo", f"disc:photo:{photo_index - 1}", emoji="🔄"),
-                ibtn(
-                    f"Photo Pack ({photo_total})",
-                    f"disc:pack:{target_user_id}",
-                    emoji="🖼",
-                    style="primary",
-                ),
-                ibtn("Next Photo ▶", f"disc:photo:{photo_index + 1}", emoji="🔄"),
-            ]
-        )
-    else:
-        rows.append(
-            [
-                ibtn(
-                    "Profile Article & Photo",
-                    f"disc:pack:{target_user_id}",
-                    emoji="🖼",
-                    style="primary",
-                )
-            ]
-        )
-
-    rows.extend(
-        [
-            [
-                ibtn("Pass", f"disc:pass:{target_user_id}", emoji="👎", style="danger"),
-                ibtn("Like", f"disc:like:{target_user_id}", emoji="❤️", style="success"),
-            ],
-            [
-                ibtn("Report", f"safety:report:{target_user_id}", emoji="🛡"),
-                ibtn("Block", f"safety:block:{target_user_id}", emoji="❌", style="danger"),
-                ibtn("Refresh", "disc:refresh", emoji="🔄"),
-            ],
-            back_to_menu_row(),
-        ]
-    )
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def match_celebration_keyboard(conversation_id: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [ibtn("Open / Unlock Chat", f"chat:open:{conversation_id}", emoji="💬", style="success")],
-            [ibtn("Keep Swiping", "disc:next", emoji="🔍", style="primary")],
-            back_to_menu_row(),
-        ]
-    )
-
-
-def matches_list_keyboard(matches: list[dict[str, Any]]) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    for m in matches[:12]:
-        name = str(m.get("matchedUserName") or m.get("firstName") or "Match")
-        conv_id = str(m.get("conversationId") or "")
-        match_id = str(m.get("id") or "")
-        convo = m.get("conversation") if isinstance(m.get("conversation"), dict) else {}
-        unlocked = bool(
-            m.get("isConversationUnlocked")
-            or m.get("isConversationActive")
-            or convo.get("isUnlocked")
-        )
-        row: list[InlineKeyboardButton] = []
-        if conv_id:
-            row.append(
-                ibtn(
-                    name,
-                    f"chat:open:{conv_id}",
-                    emoji="💬" if unlocked else "💰",
-                    style="success" if unlocked else "primary",
-                )
-            )
-        if match_id:
-            row.append(ibtn("Unmatch", f"match:unmatch:{match_id}", emoji="❌", style="danger"))
-        if row:
-            rows.append(row)
-    rows.append([ibtn("Refresh Matches", "match:refresh", emoji="🔄", style="primary")])
-    rows.append(back_to_menu_row())
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def conversations_list_keyboard(conversations: list[dict[str, Any]]) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    for c in conversations[:12]:
-        cid = str(c.get("id") or "")
-        name = str(c.get("otherUserName") or "Match")
-        unlocked = bool(c.get("isUnlocked")) or str(c.get("status") or "").upper() == "ACTIVE"
-        rows.append(
-            [
-                ibtn(
-                    f"{name}" + (" (Unlocked)" if unlocked else " (150 ETB)"),
-                    f"chat:open:{cid}",
-                    emoji="💬" if unlocked else "💰",
-                    style="success" if unlocked else "primary",
-                )
-            ]
-        )
-    rows.append([ibtn("Refresh Chats", "chat:list", emoji="🔄", style="primary")])
-    rows.append(back_to_menu_row())
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def locked_conversation_keyboard(conversation_id: str, amount_etb: float = 150.0) -> InlineKeyboardMarkup:
-    rows = [
-        [
-            ibtn(
-                f"Pay {amount_etb:.0f} ETB — {label}",
-                f"pay:method:{conversation_id}:{code}",
-                emoji="🏦" if code == "MANUAL" else "💰",
-                style="success" if code in ("CHAPA", "TELEBIRR") else "primary",
-            )
-        ]
-        for code, label in PAYMENT_PROVIDERS.items()
-    ]
-    rows.append([ibtn("Check Unlock Status", f"chat:open:{conversation_id}", emoji="🔄")])
-    rows.append(
-        [
-            ibtn("Back to Chats", "chat:list", emoji="💬"),
-            ibtn("Home Hub", "nav:menu", emoji="🌟", style="primary"),
-        ]
-    )
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def manual_accounts_keyboard(accounts: list[dict[str, Any]]) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    for acc in accounts[:4]:
-        bank = str(acc.get("bank") or "Account").split("(")[0].strip()
-        num = str(acc.get("accountNumber") or "")
-        if num:
-            rows.append([ibtn(f"Copy {bank}: {num}", copy_text=num, emoji="🏦", style="primary")])
-    rows.append([ibtn("Confirm Payment Now", "pay:manual_quick", emoji="✅", style="success")])
-    rows.append([ibtn("Cancel", "nav:chats", emoji="❌", style="danger")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def active_chat_keyboard(conversation_id: str, other_user_id: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                ibtn("Refresh", f"chat:open:{conversation_id}", emoji="🔄", style="primary"),
-                ibtn("Exit Chat", "chat:exit", emoji="👋"),
-            ],
-            [
-                ibtn("Report", f"safety:report:{other_user_id}:{conversation_id}", emoji="🛡"),
-                ibtn("Block", f"safety:block:{other_user_id}", emoji="❌", style="danger"),
-            ],
-        ]
-    )
-
-
-def posts_keyboard(
-    post_id: str,
-    is_liked: bool,
-    likes_count: int,
     index: int,
     total: int,
-    active_category: str,
+    onboarding: bool,
+    is_verified: bool,
 ) -> InlineKeyboardMarkup:
-    like_label = f"Like ({likes_count})"
-    nav_row: list[InlineKeyboardButton] = []
-    if index > 0:
-        nav_row.append(ibtn("◀ Prev", f"post:nav:{index - 1}", style="primary"))
-    nav_row.append(
-        ibtn(
-            like_label,
-            f"post:like:{post_id}:{index}",
-            emoji="❤️" if is_liked else "💖",
-            style="danger" if is_liked else "success",
-        )
-    )
-    if index + 1 < total:
-        nav_row.append(ibtn("Next ▶", f"post:nav:{index + 1}", style="primary"))
-
-    filter_rows: list[list[InlineKeyboardButton]] = []
-    cats = ["All", *POST_CATEGORIES]
-    for i in range(0, len(cats), 3):
-        filter_rows.append(
-            [
-                ibtn(
-                    c,
-                    f"post:cat:{c}",
-                    emoji="✅" if c == active_category else None,
-                    style="primary" if c == active_category else None,
-                )
-                for c in cats[i : i + 3]
-            ]
-        )
-
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            nav_row,
-            [ibtn("Create New Post", "post:create", emoji="➕", style="success")],
-            *filter_rows,
-            back_to_menu_row(),
-        ]
-    )
-
-
-def post_category_keyboard() -> InlineKeyboardMarkup:
-    rows = [
-        [
-            ibtn(
-                c,
-                f"post_new:cat:{c}",
-                emoji=POST_CATEGORY_ICONS.get(c, "💡"),
-                style="primary",
-            )
-        ]
-        for c in POST_CATEGORIES
-    ]
-    rows.append([ibtn("Cancel", "nav:posts", emoji="❌", style="danger")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def post_photo_keyboard() -> InlineKeyboardMarkup:
-    rows = [
-        [ibtn(p["label"], f"post_new:preset:{p['id']}")]
-        for p in PHOTO_PRESETS
-    ]
-    rows.append([ibtn("Publish Without Photo", "post_new:publish", emoji="🔥", style="success")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def profile_actions_keyboard(is_verified: bool = False) -> InlineKeyboardMarkup:
-    edit_label = "Edit Bio & Goal" if is_verified else "Edit Profile"
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                ibtn(edit_label, "ob:edit_profile", emoji="✏️", style="primary"),
-                ibtn("Preferences", "ob:edit_prefs", emoji="🎯", style="primary"),
-            ],
-            [
-                ibtn("Interests", "ob:edit_interests", emoji="✨", style="success"),
-                ibtn("Upload Photo", "ob:edit_photo", emoji="📸", style="success"),
-            ],
-            [ibtn("Fayda Verification", "verify:status", emoji="🪪", style="primary")],
-        ]
-    )
-
-
-def report_reasons_keyboard(target_user_id: str, conversation_id: str = "") -> InlineKeyboardMarkup:
-    rows = [
-        [ibtn(label, f"safety:reason:{code}")]
-        for code, label in REPORT_REASONS.items()
-    ]
-    rows.append([ibtn("Cancel", "safety:cancel", emoji="❌", style="danger")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def notifications_keyboard(has_unread: bool) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
-    if has_unread:
-        rows.append([ibtn("Mark All Read", "notif:read_all", emoji="✅", style="success")])
-    rows.append([ibtn("Refresh Alerts", "notif:refresh", emoji="🔄", style="primary")])
-    rows.append(back_to_menu_row())
+    if total > 1:
+        nav: list[InlineKeyboardButton] = []
+        if index > 0:
+            nav.append(_btn("◀ Prev", f"explore:nav:{'ob' if onboarding else 'home'}:{index - 1}"))
+        if index + 1 < total:
+            nav.append(_btn("Next ▶", f"explore:nav:{'ob' if onboarding else 'home'}:{index + 1}"))
+        if nav:
+            rows.append(nav)
+
+    if onboarding:
+        rows.append([_btn("📸 Verify (Upload Photo)", "flow:verify")])
+        rows.append([_btn("⏭ Skip", "flow:skip_explore")])
+    else:
+        if not is_verified:
+            rows.append([_btn("📸 Verify to Unlock Photos", "menu:verify")])
+        rows.append([_btn("🏠 Main Menu", "menu:home")])
+
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def settings_keyboard() -> InlineKeyboardMarkup:
+# ------------------------------------------------------------------
+# 3. Verify (Upload photo)
+# ------------------------------------------------------------------
+def verify_keyboard(*, onboarding: bool) -> InlineKeyboardMarkup:
+    if onboarding:
+        return InlineKeyboardMarkup(
+            inline_keyboard=[[_btn("⏭ Skip", "verify:skip")]]
+        )
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[_btn("🏠 Main Menu", "menu:home")]]
+    )
+
+
+# ------------------------------------------------------------------
+# 4. Profile Questions (inline buttons + Skip on each; Age 18+ hard check)
+# ------------------------------------------------------------------
+def profile_name_keyboard(suggested_name: str = "") -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    if suggested_name:
+        rows.append([_btn(f"Use {suggested_name}", "prof:name:use_tg")])
+    rows.append([_btn("⏭ Skip", "prof:name:skip")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def profile_age_keyboard() -> InlineKeyboardMarkup:
+    """18+ age buttons — hard 18+ check (no under-18 option)."""
+    btns = [_btn(str(a), f"prof:age:{a}") for a in AGE_QUICK_CHOICES]
+    return InlineKeyboardMarkup(inline_keyboard=_chunk(btns, 4))
+
+
+def profile_gender_keyboard() -> InlineKeyboardMarkup:
+    rows = [
+        [_btn(g, f"prof:gender:{g}") for g in GENDERS],
+        [_btn("⏭ Skip", "prof:gender:skip")],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def profile_religion_keyboard() -> InlineKeyboardMarkup:
+    rows = _chunk([_btn(r, f"prof:religion:{r}") for r in RELIGIONS], 2)
+    rows.append([_btn("⏭ Skip", "prof:religion:skip")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def profile_work_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [
-                ibtn("Identity Verification", "verify:status", emoji="🪪", style="success"),
-                ibtn("Blocked Users", "settings:blocks", emoji="🛡", style="primary"),
-            ],
-            [
-                ibtn("Privacy & Terms", "settings:legal", emoji="📖"),
-                ibtn("Log Out", "auth:logout_confirm", emoji="👋", style="primary"),
-            ],
-            [
-                ibtn("Unregister Me (Leave App)", "acc:delete_prompt", emoji="🚪", style="danger"),
-            ],
-            back_to_menu_row(),
+            [_btn("🎓 Student", "prof:work:Student"), _btn("No work", "prof:work:No work")],
+            [_btn("💼 Enter Job Name", "prof:work:custom")],
+            [_btn("⏭ Skip", "prof:work:skip")],
         ]
     )
 
 
-# =============================================================================
-# PROJECT SPECIFICATION KEYBOARDS
-# =============================================================================
+def profile_work_custom_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[_btn("⏭ Skip", "prof:work:skip")]]
+    )
 
 
-def standard_main_menu_keyboard(is_verified: bool = False) -> InlineKeyboardMarkup:
-    """The 8 main menu options defined in Section 2 of Project Spec."""
-    explore_btn_label = "Explore People" if is_verified else "Explore People (Verify 🪪)"
+def profile_salary_keyboard() -> InlineKeyboardMarkup:
+    btns = [_btn(f"{label} ETB", f"prof:salary:{val}") for label, val in SALARY_PRESETS]
+    rows = _chunk(btns, 2)
+    rows.append([_btn("✍️ Custom salary", "prof:salary:custom")])
+    rows.append([_btn("⏭ Skip", "prof:salary:skip")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def profile_salary_custom_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[_btn("⏭ Skip", "prof:salary:skip")]]
+    )
+
+
+def profile_location_keyboard() -> InlineKeyboardMarkup:
+    rows = _chunk([_btn(loc, f"prof:location:{loc}") for loc in LOCATIONS], 3)
+    rows.append([_btn("⏭ Skip", "prof:location:skip")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def profile_skin_keyboard() -> InlineKeyboardMarkup:
+    rows = _chunk([_btn(s, f"prof:skin:{s}") for s in SKIN_TONES], 2)
+    rows.append([_btn("⏭ Skip", "prof:skin:skip")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def profile_height_keyboard() -> InlineKeyboardMarkup:
+    btns = [_btn(f"{h:.1f} m", f"prof:height:{h:.1f}") for h in HEIGHT_PRESETS]
+    rows = _chunk(btns, 4)
+    rows.append([_btn("✍️ Custom height", "prof:height:custom")])
+    rows.append([_btn("⏭ Skip", "prof:height:skip")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def profile_height_custom_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[_btn("⏭ Skip", "prof:height:skip")]]
+    )
+
+
+def profile_body_keyboard() -> InlineKeyboardMarkup:
+    rows = [
+        [_btn(b, f"prof:body:{b}") for b in BODY_TYPES],
+        [_btn("⏭ Skip", "prof:body:skip")],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def profile_goal_keyboard() -> InlineKeyboardMarkup:
+    rows = _chunk([_btn(g, f"prof:goal:{g}") for g in RELATIONSHIP_GOALS], 2)
+    rows.append([_btn("⏭ Skip", "prof:goal:skip")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+# ------------------------------------------------------------------
+# 5. Match Preferences (6 type screens + 7th optional sensitive screen)
+# ------------------------------------------------------------------
+def pref_age_keyboard(selected: str = "") -> InlineKeyboardMarkup:
+    btns = [
+        _btn(f"{'✅ ' if selected == opt else ''}{opt}", f"pref:age:pick:{opt}")
+        for opt in PREF_AGE_OPTIONS
+    ]
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [ibtn(explore_btn_label, "nav:discover", emoji="🔍", style="primary")],
-            [
-                ibtn("How It Works", "info:how_it_works", emoji="ℹ️"),
-                ibtn("About Us", "info:about_us", emoji="📖"),
-            ],
-            [
-                ibtn("Membership & Pricing", "info:pricing", emoji="💎"),
-                ibtn("Privacy & Security", "info:privacy", emoji="🔒"),
-            ],
-            [
-                ibtn("Terms & Conditions", "info:terms", emoji="📜"),
-                ibtn("Help & Support", "info:help", emoji="💬"),
-            ],
-            [
-                ibtn("My Account", "nav:account", emoji="👤", style="success"),
-                ibtn("Dating Games", "nav:games", emoji="🎮", style="primary"),
-            ],
+            btns,
+            [_btn("Next ➡", "pref:age:next"), _btn("⏭ Skip", "pref:age:skip")],
         ]
     )
 
 
-def spec_discovery_card_keyboard(
-    target_user_id: str,
-    has_private_photos: bool = False,
-    has_photo_permission: bool = False,
+def _pref_multi_keyboard(
+    pref_key: str,
+    options: tuple[str, ...],
+    selected: list[str],
+    *,
+    columns: int = 2,
+    is_last: bool = False,
+    sensitive_enabled: bool = False,
 ) -> InlineKeyboardMarkup:
-    """Action bar for profile card specified in Section 6."""
+    sel_set = set(selected)
+    btns = [
+        _btn(f"{'✅ ' if opt in sel_set else ''}{opt}", f"pref:{pref_key}:toggle:{opt}")
+        for opt in options
+    ]
+    rows = _chunk(btns, columns)
+    if is_last:
+        sens_label = (
+            "🔒 Sensitive Filter (Optional: ON)"
+            if sensitive_enabled
+            else "🔒 Sensitive Filter (Optional: Off)"
+        )
+        rows.append([_btn(sens_label, "pref:sensitive:open")])
+        rows.append([_btn("✅ Done", f"pref:{pref_key}:done"), _btn("⏭ Skip", f"pref:{pref_key}:skip")])
+    else:
+        rows.append([_btn("Next ➡", f"pref:{pref_key}:next"), _btn("⏭ Skip", f"pref:{pref_key}:skip")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def pref_physical_keyboard(selected: list[str]) -> InlineKeyboardMarkup:
+    return _pref_multi_keyboard("physical", PREF_PHYSICAL_OPTIONS, selected, columns=2)
+
+
+def pref_work_money_keyboard(selected: list[str]) -> InlineKeyboardMarkup:
+    return _pref_multi_keyboard("work", PREF_WORK_MONEY_OPTIONS, selected, columns=2)
+
+
+def pref_location_keyboard(selected: list[str]) -> InlineKeyboardMarkup:
+    return _pref_multi_keyboard("location", PREF_LOCATION_OPTIONS, selected, columns=3)
+
+
+def pref_goal_keyboard(selected: list[str]) -> InlineKeyboardMarkup:
+    return _pref_multi_keyboard("goal", PREF_GOAL_OPTIONS, selected, columns=2)
+
+
+def pref_religion_keyboard(
+    selected: list[str], *, sensitive_enabled: bool = False
+) -> InlineKeyboardMarkup:
+    return _pref_multi_keyboard(
+        "religion",
+        PREF_RELIGION_OPTIONS,
+        selected,
+        columns=2,
+        is_last=True,
+        sensitive_enabled=sensitive_enabled,
+    )
+
+
+def pref_sensitive_keyboard(
+    *,
+    enabled: bool,
+    selected: list[str],
+    self_status: str = "",
+) -> InlineKeyboardMarkup:
+    toggle_label = "🔓 Sensitive Filter: ON (tap to turn Off)" if enabled else "🔒 Sensitive Filter: OFF (tap to enable)"
     rows: list[list[InlineKeyboardButton]] = [
-        [
-            ibtn("Interested", f"conn:req:{target_user_id}", emoji="❤️", style="primary"),
-            ibtn("View Details", f"disc:details:{target_user_id}", emoji="👤"),
-        ]
+        [_btn(toggle_label, "pref:sensitive:toggle_enable")]
     ]
-    if has_private_photos and not has_photo_permission:
+    if enabled:
+        sel_set = set(selected)
         rows.append(
-            [ibtn("Request Permission to View Photos", f"photo_perm:req:{target_user_id}", emoji="🔒")]
-        )
-    rows.append(
-        [
-            ibtn("Next Profile", "disc:next", emoji="➡️", style="primary"),
-            ibtn("Report", f"safety:report:{target_user_id}", emoji="🚩", style="danger"),
-        ]
-    )
-    rows.append(back_to_menu_row())
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def connection_request_recipient_keyboard(
-    request_id: str,
-    sender_id: str,
-) -> InlineKeyboardMarkup:
-    """Buttons presented to recipient when receiving interest (Section 7, Step 1)."""
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
             [
-                ibtn("View Profile", f"conn:view:{request_id}", emoji="👤", style="primary"),
-                ibtn("Accept", f"conn:accept:{request_id}", emoji="✅", style="success"),
-            ],
-            [
-                ibtn("Decline", f"conn:decline:{request_id}", emoji="❌", style="danger"),
-                ibtn("Block", f"conn:block:{sender_id}", emoji="🚫", style="danger"),
-            ],
-        ]
-    )
-
-
-def connection_payment_keyboard(request_id: str) -> InlineKeyboardMarkup:
-    """Payment buttons presented to requester once accepted (Section 7, Step 3 & 4)."""
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [ibtn("Continue to Payment", f"conn:pay:{request_id}", emoji="💳", style="success")],
-            [ibtn("Cancel", f"conn:cancel_pay:{request_id}", emoji="❌", style="danger")],
-        ]
-    )
-
-
-def photo_permission_ask_keyboard(owner_id: str) -> InlineKeyboardMarkup:
-    """Button to request permission to view private photographs (Section 8)."""
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [ibtn("Request Permission to View Photos", f"photo_perm:req:{owner_id}", emoji="🔒", style="primary")]
-        ]
-    )
-
-
-def photo_permission_respond_keyboard(permission_id: str) -> InlineKeyboardMarkup:
-    """Buttons sent to photo owner to allow or decline permission (Section 8)."""
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                ibtn("Allow", f"photo_perm:grant:{permission_id}", emoji="✅", style="success"),
-                ibtn("Decline", f"photo_perm:decline:{permission_id}", emoji="❌", style="danger"),
+                _btn(
+                    f"{'✅ ' if opt in sel_set else ''}Prefer: {opt}",
+                    f"pref:sensitive:toggle:{opt}",
+                )
+                for opt in PREF_SENSITIVE_OPTIONS
             ]
-        ]
-    )
-
-
-def photo_privacy_toggle_keyboard(current_visibility: str = "PUBLIC") -> InlineKeyboardMarkup:
-    """Toggle between Public and Private photos (Section 5)."""
-    is_pub = current_visibility.upper() == "PUBLIC"
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
+        )
+        rows.append(
             [
-                ibtn(
-                    f"{'✅ ' if is_pub else ''}Public Photos",
-                    "photo_privacy:set:PUBLIC",
-                    emoji="🌐",
-                    style="primary" if is_pub else None,
-                ),
-                ibtn(
-                    f"{'✅ ' if not is_pub else ''}Private Photos",
-                    "photo_privacy:set:PRIVATE",
-                    emoji="🔒",
-                    style="primary" if not is_pub else None,
-                ),
-            ],
-            back_to_menu_row(),
-        ]
-    )
-
-
-def my_account_keyboard(is_verified: bool = False, photo_privacy: str = "PUBLIC") -> InlineKeyboardMarkup:
-    """The 13 account management options defined in Section 10."""
-    privacy_label = "Private" if photo_privacy.upper() == "PRIVATE" else "Public"
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                ibtn("View My Profile", "acc:view_profile", emoji="👤", style="primary"),
-                ibtn("Edit My Profile", "acc:edit_profile", emoji="✏️"),
-            ],
-            [
-                ibtn("Manage Photos", "acc:manage_photos", emoji="📸"),
-                ibtn(f"Photo Privacy ({privacy_label})", "acc:photo_privacy", emoji="🔒"),
-            ],
-            [
-                ibtn("Update Preferences", "acc:preferences", emoji="⚙️"),
-                ibtn("My Interests", "acc:interests", emoji="🎯"),
-            ],
-            [
-                ibtn("Incoming Requests", "acc:incoming_requests", emoji="📥", style="primary"),
-                ibtn("Sent Requests", "acc:sent_requests", emoji="📤"),
-            ],
-            [
-                ibtn("My Connections", "acc:connections", emoji="💖", style="success"),
-                ibtn("Payment History", "acc:payments", emoji="💳"),
-            ],
-            [
-                ibtn("Privacy Settings", "acc:privacy", emoji="🛡"),
-                ibtn("Blocked Users", "settings:blocks", emoji="🚫"),
-            ],
-            [
-                ibtn("Unregister Me (Delete Account)", "acc:delete_prompt", emoji="🚪", style="danger"),
-            ],
-            back_to_menu_row(),
-        ]
-    )
-
-
-def profile_incomplete_keyboard(completeness: dict[str, Any]) -> InlineKeyboardMarkup:
-    """Buttons allowing the user to complete whichever items are missing to reach 100%."""
-    rows: list[list[InlineKeyboardButton]] = []
-    missing = completeness.get("missing", [])
-
-    action_btns: list[InlineKeyboardButton] = []
-    for it in missing:
-        cb = it.get("action_cb")
-        lbl = it.get("action_label")
-        if cb and lbl:
-            action_btns.append(ibtn(lbl, cb, style="primary"))
-
-    for i in range(0, len(action_btns), 2):
-        rows.append(action_btns[i : i + 2])
-
-    rows.append([
-        ibtn("View My Profile", "nav:profile", emoji="👤"),
-        ibtn("Home Hub", "nav:menu", emoji="🏠"),
-    ])
+                _btn(
+                    f"{'✅ ' if self_status == opt else ''}Mine: {opt}",
+                    f"pref:sensitive:self:{opt}",
+                )
+                for opt in PREF_SENSITIVE_OPTIONS
+            ]
+        )
+    rows.append([_btn("✅ Done", "pref:sensitive:done"), _btn("⏭ Skip", "pref:sensitive:skip")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+# ------------------------------------------------------------------
+# 6. Terms (Agree continues -> Bio, Disagree goes home)
+# ------------------------------------------------------------------
+def terms_keyboard(*, in_flow: bool = True) -> InlineKeyboardMarkup:
+    if in_flow:
+        return InlineKeyboardMarkup(
+            inline_keyboard=[
+                [_btn("✅ Agree", "terms:agree"), _btn("❌ Disagree", "terms:disagree")]
+            ]
+        )
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [_btn("✅ Agree", "terms:agree_standalone"), _btn("🏠 Main Menu", "menu:home")]
+        ]
+    )
+
+
+# ------------------------------------------------------------------
+# 7. Bio (optional, then Next or Skip)
+# ------------------------------------------------------------------
+def bio_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [_btn("Next ➡", "bio:next"), _btn("⏭ Skip", "bio:skip")]
+        ]
+    )
+
+
+# ------------------------------------------------------------------
+# 8. Main Menu (Home) & Matches (Top 5) & Help
+# ------------------------------------------------------------------
+def main_menu_keyboard(*, is_verified: bool) -> InlineKeyboardMarkup:
+    verify_label = "✅ Verify (Verified)" if is_verified else "📸 Verify"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [_btn("💖 Matches (Top 5)", "menu:matches"), _btn("🔍 Explore", "menu:explore")],
+            [_btn(verify_label, "menu:verify"), _btn("✏️ Edit Profile", "menu:edit_profile")],
+            [_btn("❓ Help", "menu:help"), _btn("📜 Terms", "menu:terms")],
+        ]
+    )
+
+
+def matches_keyboard(
+    *,
+    index: int,
+    total: int,
+    is_verified: bool,
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    if total > 1:
+        nav: list[InlineKeyboardButton] = []
+        if index > 0:
+            nav.append(_btn("◀ Prev", f"matches:nav:{index - 1}"))
+        if index + 1 < total:
+            nav.append(_btn("Next ▶", f"matches:nav:{index + 1}"))
+        if nav:
+            rows.append(nav)
+    if not is_verified:
+        rows.append([_btn("📸 Verify to Unlock Photos", "menu:verify")])
+    rows.append([_btn("🏠 Main Menu", "menu:home")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def back_home_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[_btn("🏠 Main Menu", "menu:home")]]
+    )

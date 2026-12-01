@@ -1,174 +1,149 @@
-"""Domain constants, Telegram custom emoji IDs, and message effect IDs."""
+"""Exact domain constants for the Agar dating bot flowchart."""
 
-ETHIOPIAN_CITIES: list[str] = [
+from __future__ import annotations
+
+# 5 commands only — Profile, preferences and matches are flow steps, not commands.
+BOT_COMMANDS: tuple[tuple[str, str], ...] = (
+    ("start", "Start & choose language"),
+    ("explore", "Browse profiles"),
+    ("verify", "Upload photo to verify"),
+    ("terms", "View Terms & Conditions"),
+    ("help", "Help & instructions"),
+)
+
+# User lifecycle states
+STATE_NEW = "new"
+STATE_VERIFIED = "verified"
+STATE_PROFILE_COMPLETE = "profile_complete"
+
+# Languages
+LANGUAGES: dict[str, str] = {
+    "en": "🇬🇧 English",
+    "am": "🇪🇹 አማርኛ",
+}
+
+# Hard age rule
+MIN_AGE = 18
+MAX_AGE = 99
+
+# Profile basic options
+GENDERS: tuple[str, ...] = ("Male", "Female")
+
+# Religion options (Profile & Match Preferences #6)
+RELIGIONS: tuple[str, ...] = (
+    "Orthodox",
+    "Protestant",
+    "Muslim",
+    "Catholic",
+    "None",
+    "Other",
+)
+
+# Work status options
+WORK_STATUS_STUDENT = "Student"
+WORK_STATUS_NO_WORK = "No work"
+WORK_STATUS_HAS_WORK = "Has work"
+
+# Salary presets (1,000+ up to 100,000, or custom)
+SALARY_PRESETS: tuple[tuple[str, int], ...] = (
+    ("1,000+", 1000),
+    ("5,000+", 5000),
+    ("10,000+", 10000),
+    ("25,000+", 25000),
+    ("50,000+", 50000),
+    ("100,000", 100000),
+)
+
+# Location options (Profile & Match Preferences #4)
+ETHIOPIAN_CITIES: tuple[str, ...] = (
     "Addis Ababa",
-    "Hawassa",
-    "Bahir Dar",
-    "Dire Dawa",
-    "Gondar",
-    "Mekelle",
     "Adama",
-    "Bishoftu",
+    "Bahir Dar",
+    "Gondar",
     "Jimma",
-]
+    "Hawassa",
+    "Harar",
+    "Dire Dawa",
+    "Tigray",
+)
 
-GENDERS: dict[str, str] = {
-    "FEMALE": "Female",
-    "MALE": "Male",
-    "OTHER": "Other",
-}
+LOCATIONS: tuple[str, ...] = (
+    *ETHIOPIAN_CITIES,
+    "All Ethiopia",
+    "Not Ethiopia",
+)
 
-PREFERRED_GENDERS: dict[str, str] = {
-    "FEMALE": "Women",
-    "MALE": "Men",
-    "ANY": "Everyone",
-}
+# Skin options (Profile & Match Preferences #2)
+SKIN_TONES: tuple[str, ...] = (
+    "Dark",
+    "Light",
+    "Intermediate",
+    "White",
+)
 
-RELATIONSHIP_GOALS: dict[str, str] = {
-    "MARRIAGE": "Marriage / Long-term",
-    "SERIOUS_RELATIONSHIP": "Serious Relationship",
-    "DATING": "Dating",
-    "GETTING_TO_KNOW": "Getting to Know Someone",
-    "FRIENDSHIP": "Friendship",
-}
+# Height presets in meters (1.5 to 2.1 m, or custom)
+HEIGHT_PRESETS: tuple[float, ...] = (1.5, 1.6, 1.7, 1.8, 1.9, 2.0, 2.1)
+MIN_HEIGHT_M = 1.0
+MAX_HEIGHT_M = 2.5
 
-DEFAULT_INTERESTS: list[dict[str, str]] = [
-    {"id": "1", "name": "☕ Coffee Ceremony", "category": "Culture"},
-    {"id": "2", "name": "🏔️ Simien Mountains", "category": "Travel"},
-    {"id": "3", "name": "🎵 Ethio-Jazz & Music", "category": "Art"},
-    {"id": "4", "name": "💻 Tech & Startups", "category": "Professional"},
-    {"id": "5", "name": "📚 Ethiopian History", "category": "Education"},
-    {"id": "6", "name": "🍲 Traditional Cooking", "category": "Lifestyle"},
-    {"id": "7", "name": "🏃 Athletics & Running", "category": "Fitness"},
-    {"id": "8", "name": "🎨 Visual Art & Heritage", "category": "Culture"},
-    {"id": "9", "name": "✈️ World Travel", "category": "Lifestyle"},
-    {"id": "10", "name": "📖 Literature & Poetry", "category": "Education"},
-    {"id": "11", "name": "⚽ Football", "category": "Sports"},
-    {"id": "12", "name": "🌱 Social Impact", "category": "Community"},
-]
+# Body options (optional, supports Physical Fat/Skinny preference)
+BODY_TYPES: tuple[str, ...] = (
+    "Skinny",
+    "Average",
+    "Fat",
+)
 
-POST_CATEGORIES: list[str] = [
-    "Date Idea",
-    "Deep Thought",
-    "Coffee & Culture",
-    "Weekend Plan",
-    "Question",
-]
+# Relationship goal options (Profile & Match Preferences #5)
+RELATIONSHIP_GOALS: tuple[str, ...] = (
+    "Long term",
+    "Friends",
+    "Marriage",
+    "Partner",
+    "Available for all",
+)
 
-POST_CATEGORY_ICONS: dict[str, str] = {
-    "Date Idea": "💡",
-    "Deep Thought": "💭",
-    "Coffee & Culture": "☕",
-    "Weekend Plan": "🎯",
-    "Question": "✨",
-}
+# Match Preferences — exact 6 type screens + 7th optional sensitive screen
+PREF_AGE_OPTIONS: tuple[str, ...] = (
+    "Above my age",
+    "Under my age",
+    "Any",
+)
 
-PHOTO_PRESETS: list[dict[str, str]] = [
-    {
-        "id": "buna",
-        "label": "☕ Buna Ceremony",
-        "url": "https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?auto=format&fit=crop&w=1000&q=80",
-    },
-    {
-        "id": "entoto",
-        "label": "🌅 Entoto Sunrise",
-        "url": "https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=1000&q=80",
-    },
-    {
-        "id": "bishoftu",
-        "label": "🌊 Lake Bishoftu",
-        "url": "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1000&q=80",
-    },
-    {
-        "id": "fendika",
-        "label": "🎷 Fendika Jazz",
-        "url": "https://images.unsplash.com/photo-1511192336575-5a79af67a629?auto=format&fit=crop&w=1000&q=80",
-    },
-    {
-        "id": "addis",
-        "label": "🏙️ Addis Skyline",
-        "url": "https://images.unsplash.com/photo-1477959858617-67f30bc75b82?auto=format&fit=crop&w=1000&q=80",
-    },
-]
+PREF_PHYSICAL_OPTIONS: tuple[str, ...] = (
+    "Taller than me",
+    "Shorter than me",
+    "Dark",
+    "Light",
+    "Intermediate",
+    "White",
+    "Fat",
+    "Skinny",
+)
 
-REPORT_REASONS: dict[str, str] = {
-    "HARASSMENT": "Harassment or Offensive Behavior",
-    "INAPPROPRIATE_CONTENT": "Inappropriate Photos or Content",
-    "SPAM": "Spam, Commercial, or Bot Activity",
-    "FAKE_ACCOUNT": "Impersonation or Fake Account",
-    "UNDERAGE": "Suspected Underage Account",
-    "OTHER": "Other Safety Concern",
-}
+PREF_WORK_MONEY_OPTIONS: tuple[str, ...] = (
+    "Has work",
+    "No work",
+    "Student",
+    "Above my salary",
+    "Below my salary",
+)
 
-PAYMENT_PROVIDERS: dict[str, str] = {
-    "CHAPA": "Chapa (Telebirr / Cards)",
-    "TELEBIRR": "Telebirr Instant",
-    "CBE_BIRR": "CBE Birr",
-    "MANUAL": "Manual Bank Transfer",
-}
+PREF_LOCATION_OPTIONS: tuple[str, ...] = LOCATIONS
 
-# Hybrid high-end Telegram Premium custom emojis:
-# - PremiumBadges (animated verified checkmarks)
-# - Animated RestrictedEmoji (vibrant animated celebration/heart/crown/sparkle emojis)
-# - SFSymbols (animated adaptive UI icons, needs_repainting=True)
-CUSTOM_EMOJI_IDS: dict[str, str] = {
-    # Verified Badges (PremiumBadges — animated)
-    "✅": "5411309092427834175",
-    "☑️": "5361891404878479492",
-    "✔️": "5411592839442243387",
-    # Vibrant Animated Premium Emojis (RestrictedEmoji — animated)
-    "👑": "5467406098367521267",
-    "🔥": "5420315771991497307",
-    "💖": "5465540480538254161",
-    "❤️": "5449505950283078474",
-    "💘": "5452140079495518256",
-    "🎉": "5436040291507247633",
-    "✨": "5472164874886846699",
-    "🌟": "5458799228719472718",
-    "💎": "5471952986970267163",
-    "🇪🇹": "5269679685393989166",
-    # Adaptive Animated UI Icons (SFSymbols + TablerIcons + GlassIcons)
-    "🔍": "6021451978993834164",
-    "🔎": "6021451978993834164",
-    "💡": "6019364380074843443",
-    "➕": "6021659039367173797",
-    "💬": "6019107055699236857",
-    "👤": "6021437281615748449",
-    "👥": "6021642336239360403",
-    "🔔": "6021536113108196448",
-    "📷": "6021321527952153006",
-    "📸": "6021321527952153006",
-    "🖼": "6021686501388064714",
-    "🖼️": "6021686501388064714",
-    "⚙️": "6021637109264160908",
-    "⚙": "6021637109264160908",
-    "🪪": "6021367625836140615",
-    "🛡": "6019328362479097179",
-    "🛡️": "6019328362479097179",
-    "🔒": "6030789912205204974",
-    "🔓": "6039401794080087203",
-    "🏠": "6023896773162967617",
-    "⭐️": "6024111667556653374",
-    "⭐": "6024111667556653374",
-    "🎯": "6025879072368761539",
-    "💳": "6030602393933060595",
-    "💰": "5294399519989981899",
-    "🏦": "5300937164589124530",
-    "📱": "6021839011381778328",
-    "📍": "6023989024765516223",
-    "✏️": "6030591832608479858",
-    "🔄": "6030517456659814017",
-    "❌": "5807651380332076999",
-    "👎": "6021852682262682598",
-    "👍": "6023940002008799618",
-    "👋": "6023985511482268644",
-    "👀": "6021517988346206310",
-    "📖": "6021526054294788288",
-    "❓": "5807800879553715710",
-    "🌐": "6019205852831947754",
-}
+PREF_GOAL_OPTIONS: tuple[str, ...] = RELATIONSHIP_GOALS
 
-# Telegram Message Effects
-EFFECT_FIRE = "5104841245755180586"
-EFFECT_HEART = "5159385139981059251"
-EFFECT_CONFETTI = "5046509860389126442"
+PREF_RELIGION_OPTIONS: tuple[str, ...] = RELIGIONS
+
+PREF_SENSITIVE_OPTIONS: tuple[str, ...] = (
+    "Virgin",
+    "Not virgin",
+)
+
+# Quick age buttons (always 18+)
+AGE_QUICK_CHOICES: tuple[int, ...] = (
+    18, 19, 20, 21, 22, 23, 24, 25,
+    26, 27, 28, 29, 30, 32, 35, 40,
+)
+
+# Maximum top profiles for onboarding Explore & Matches
+TOP_LIMIT = 5
