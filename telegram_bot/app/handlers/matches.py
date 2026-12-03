@@ -10,7 +10,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..api_client import ApiError, BackendApiClient
-from ..formatters import format_match_list, format_spec_discovery_card, pe
+from ..formatters import extract_photo_url, format_match_list, format_spec_discovery_card, pe
 from ..keyboards import (
     back_to_menu_row,
     connection_payment_keyboard,
@@ -21,7 +21,15 @@ from ..keyboards import (
     photo_permission_respond_keyboard,
 )
 from ..storage import SessionStore
-from .helpers import ensure_user_ready, handle_api_error, require_fayda_verified, rich_answer
+from .helpers import (
+    ensure_user_ready,
+    handle_api_error,
+    notify_interest_accepted,
+    notify_photo_permission_request,
+    require_fayda_verified,
+    rich_answer,
+    send_or_swipe_card,
+)
 
 router = Router(name="matches")
 
@@ -104,6 +112,14 @@ async def cb_unmatch(
 # =============================================================================
 
 
+def _parse_conn_callback(data: str) -> tuple[str, int]:
+    """Parse conn:<action>:<req_id>[:<sender_tg_id>]."""
+    parts = (data or "").split(":")
+    req_id = parts[2] if len(parts) > 2 else ""
+    sender_tg_id = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0
+    return req_id, sender_tg_id
+
+
 @router.callback_query(F.data.startswith("conn:view:"))
 async def cb_conn_view_requester(
     callback: CallbackQuery,
@@ -111,23 +127,65 @@ async def cb_conn_view_requester(
     api: BackendApiClient,
 ) -> None:
     """Step 2: Show the requester's profile. Private photos remain locked."""
-    session = await ensure_user_ready(callback, store, api)
+    req_id, sender_tg_id = _parse_conn_callback(callback.data or "")
+    session = await store.get(callback.from_user.id) if callback.from_user else None
     if not session or not callback.message:
         return
+    if not session.is_authenticated and not sender_tg_id:
+        session = await ensure_user_ready(callback, store, api)
+        if not session:
+            return
 
-    req_id = callback.data.split(":", 2)[2]
-    incoming = await api.get_incoming_connection_requests(session)
-    conn_req = next((r for r in incoming if r.get("id") == req_id), None)
+    conn_req = None
+    if session.is_authenticated:
+        try:
+            incoming = await api.get_incoming_connection_requests(session)
+            conn_req = next((r for r in incoming if r.get("id") == req_id), None)
+        except ApiError:
+            conn_req = None
 
-    if not conn_req:
+    sender_prof: dict = {}
+    sender_id = ""
+    resolved_sender_tg = sender_tg_id
+
+    if conn_req:
+        sender_prof = conn_req.get("senderProfile") or {}
+        sender_id = str(conn_req.get("senderId") or "")
+        raw_tg = conn_req.get("senderTelegramId") or sender_prof.get("telegramId")
+        if raw_tg and str(raw_tg).isdigit():
+            resolved_sender_tg = int(str(raw_tg))
+    elif resolved_sender_tg:
+        sender_sess = await store.get(resolved_sender_tg)
+        if sender_sess.is_profile_complete or sender_sess.has_profile or sender_sess.profile_draft:
+            draft = sender_sess.profile_draft or {}
+            sender_id = sender_sess.user_id or f"usr-tg-{resolved_sender_tg}"
+            is_priv = (sender_sess.photo_visibility or "PUBLIC").upper() == "PRIVATE"
+            has_perm = (not is_priv) or (session.telegram_id in (sender_sess.photo_allowed_tg_ids or []))
+            sender_prof = {
+                "userId": sender_id,
+                "telegramId": str(resolved_sender_tg),
+                "firstName": draft.get("name") or "Member",
+                "age": draft.get("age") or "—",
+                "city": draft.get("location") or "Addis Ababa",
+                "bio": draft.get("bio") or "",
+                "relationshipGoal": draft.get("goal") or "Long term",
+                "religion": draft.get("religion") or "",
+                "profession": draft.get("work") or draft.get("work_status") or "",
+                "photoVisibility": "PRIVATE" if is_priv else "PUBLIC",
+                "isPrivatePhoto": is_priv and not has_perm,
+                "isVerified": sender_sess.is_verified,
+            }
+
+    if not sender_prof:
         await callback.answer("Request not found or already processed", show_alert=True)
         return
 
-    sender_prof = conn_req.get("senderProfile") or {}
-    sender_id = conn_req.get("senderId", "")
     is_private_photo = bool(
         sender_prof.get("isPrivatePhoto")
-        or str(sender_prof.get("photoVisibility") or "").upper() == "PRIVATE"
+        or (
+            str(sender_prof.get("photoVisibility") or "").upper() == "PRIVATE"
+            and not sender_prof.get("hasPhotoPermission")
+        )
     )
 
     card_text = format_spec_discovery_card(
@@ -137,7 +195,12 @@ async def cb_conn_view_requester(
         is_private_photo=is_private_photo,
     )
 
-    kb = connection_request_recipient_keyboard(req_id, sender_id)
+    kb = connection_request_recipient_keyboard(
+        req_id,
+        sender_id,
+        sender_tg_id=resolved_sender_tg,
+        lang=session.language or "en",
+    )
     await rich_answer(callback.message, card_text, reply_markup=kb)
     await callback.answer()
 
@@ -149,24 +212,68 @@ async def cb_conn_accept(
     api: BackendApiClient,
 ) -> None:
     """Step 3: Recipient accepts request. Notifies sender to complete payment."""
-    session = await ensure_user_ready(callback, store, api)
+    req_id, sender_tg_id = _parse_conn_callback(callback.data or "")
+    session = await store.get(callback.from_user.id) if callback.from_user else None
     if not session or not callback.message:
         return
+    if not session.is_authenticated and not sender_tg_id:
+        session = await ensure_user_ready(callback, store, api)
+        if not session:
+            return
 
-    req_id = callback.data.split(":", 2)[2]
-    try:
-        res = await api.respond_connection_request(session, req_id, "ACCEPT")
-        await rich_answer(
-            callback.message,
-            f"{pe('✅')} <b>Connection Request Accepted!</b>\n\n"
-            "You have agreed to connect with this verified member.\n\n"
-            "• The other person has been notified to complete the connection payment.\n"
-            "• Once verified, mutual contact details will unlock automatically in <b>My Connections</b>.",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
-        )
-        await callback.answer("Accepted! ✅", show_alert=False)
-    except ApiError as exc:
-        await handle_api_error(callback, exc, store)
+    res: dict = {}
+    if session.is_authenticated:
+        try:
+            res = await api.respond_connection_request(session, req_id, "ACCEPT")
+        except ApiError as exc:
+            is_local_fallback = (
+                exc.code == "BACKEND_UNAVAILABLE"
+                or (exc.status_code == 404 and req_id.startswith("cr-local-"))
+            )
+            if not (is_local_fallback and sender_tg_id):
+                await handle_api_error(callback, exc, store)
+                return
+
+    req_obj = res.get("request") if isinstance(res.get("request"), dict) else {}
+    sender_user_id = str(
+        req_obj.get("senderId") or (f"usr-tg-{sender_tg_id}" if sender_tg_id else "")
+    )
+    bot_obj = getattr(callback, "bot", None) or (
+        getattr(callback.message, "bot", None) if callback.message else None
+    )
+    accepter_display = (
+        getattr(callback.from_user, "first_name", "") if callback.from_user else ""
+    )
+    await notify_interest_accepted(
+        bot_obj,
+        store,
+        session,
+        sender_user_id,
+        request_id=req_id,
+        reference=str(req_obj.get("reference") or ""),
+        req_obj=req_obj,
+        sender_tg_id=sender_tg_id,
+        accepter_display_name=str(accepter_display or ""),
+    )
+
+    lang = session.language or "en"
+    accept_text = (
+        f"{pe('✅')} <b>የግንኙነት ጥያቄ ተቀብለዋል!</b>\n\n"
+        "ከዚህ የተረጋገጠ አባል ጋር ለመገናኘት ተስማምተዋል።\n\n"
+        "• ሌላው አባል የግንኙነት ክፍያውን እንዲያጠናቅቅ ማሳወቂያ ተልኮለታል።\n"
+        "• ክፍያው ሲረጋገጥ የመገናኛ መረጃ በራስ-ሰር ይከፈታል።"
+        if lang == "am"
+        else f"{pe('✅')} <b>Connection Request Accepted!</b>\n\n"
+        "You have agreed to connect with this verified member.\n\n"
+        "• The other person has been notified to complete the connection payment.\n"
+        "• Once verified, mutual contact details will unlock automatically in <b>My Connections</b>."
+    )
+    await rich_answer(
+        callback.message,
+        accept_text,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
+    )
+    await callback.answer("ተቀብለዋል! ✅" if lang == "am" else "Accepted! ✅", show_alert=False)
 
 
 @router.callback_query(F.data.startswith("conn:decline:"))
@@ -176,22 +283,41 @@ async def cb_conn_decline(
     api: BackendApiClient,
 ) -> None:
     """Step 3: Recipient declines. No payment requested, no contact info revealed."""
-    session = await ensure_user_ready(callback, store, api)
+    req_id, sender_tg_id = _parse_conn_callback(callback.data or "")
+    session = await store.get(callback.from_user.id) if callback.from_user else None
     if not session or not callback.message:
         return
+    if not session.is_authenticated and not sender_tg_id:
+        session = await ensure_user_ready(callback, store, api)
+        if not session:
+            return
 
-    req_id = callback.data.split(":", 2)[2]
-    try:
-        await api.respond_connection_request(session, req_id, "DECLINE")
-        await rich_answer(
-            callback.message,
-            "❌ <b>Request Declined</b>\n\n"
-            "The request was politely declined. No payment is requested and no contact information is shared.",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
-        )
-        await callback.answer("Declined")
-    except ApiError as exc:
-        await handle_api_error(callback, exc, store)
+    if session.is_authenticated:
+        try:
+            await api.respond_connection_request(session, req_id, "DECLINE")
+        except ApiError as exc:
+            is_local_fallback = (
+                exc.code == "BACKEND_UNAVAILABLE"
+                or (exc.status_code == 404 and req_id.startswith("cr-local-"))
+            )
+            if not (is_local_fallback and sender_tg_id):
+                await handle_api_error(callback, exc, store)
+                return
+
+    lang = session.language or "en"
+    decline_text = (
+        "❌ <b>ጥያቄው ተቀባይነት አላገኘም</b>\n\n"
+        "ጥያቄው በትህትና ውድቅ ተደርጓል። ምንም ክፍያ አይጠየቅም እና ምንም የመገናኛ መረጃ አይጋራም።"
+        if lang == "am"
+        else "❌ <b>Request Declined</b>\n\n"
+        "The request was politely declined. No payment is requested and no contact information is shared."
+    )
+    await rich_answer(
+        callback.message,
+        decline_text,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
+    )
+    await callback.answer("Declined")
 
 
 @router.callback_query(F.data.startswith("conn:block:"))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from html import escape
 from io import BytesIO
 from typing import Any, Awaitable, Callable, Optional
 
@@ -34,10 +35,15 @@ from ..constants import BOT_COMMANDS, BOT_COMMANDS_AM
 from ..formatters import (
     calculate_profile_completeness,
     format_profile_incomplete_message,
+    pe,
 )
 from ..keyboards import (
     auth_welcome_keyboard,
+    connection_payment_keyboard,
+    connection_request_recipient_keyboard,
     fayda_gate_keyboard,
+    flow_photo_permission_respond_keyboard,
+    photo_permission_respond_keyboard,
     profile_incomplete_keyboard,
 )
 from ..storage import SessionStore, UserSession
@@ -750,4 +756,367 @@ class AutoDeleteMenuMiddleware(BaseMiddleware):
         data: dict[str, Any],
     ) -> Any:
         return await _handle_callback_query(handler, event, data)
+
+
+async def send_bot_message_safe(
+    bot: Any,
+    chat_id: int | str,
+    text: str,
+    *,
+    reply_markup: Optional[InlineKeyboardMarkup] = None,
+) -> Optional[Message]:
+    """Send a rich Telegram message to another user, degrading custom emojis if rejected."""
+    global _PREMIUM_EMOJI_SUPPORTED
+    if bot is None or not hasattr(bot, "send_message"):
+        return None
+    send_text = text if _PREMIUM_EMOJI_SUPPORTED else strip_custom_emojis_html(text)
+    send_markup = (
+        reply_markup
+        if (_PREMIUM_EMOJI_SUPPORTED or not isinstance(reply_markup, InlineKeyboardMarkup))
+        else strip_button_custom_emojis(reply_markup)
+    )
+    try:
+        return await bot.send_message(chat_id=chat_id, text=send_text, reply_markup=send_markup)
+    except TelegramBadRequest as exc:
+        err = str(exc).lower()
+        if "custom_emoji" in err or "emoji" in err or "style" in err:
+            if "custom_emoji" in err or "emoji" in err:
+                _PREMIUM_EMOJI_SUPPORTED = False
+            return await bot.send_message(
+                chat_id=chat_id,
+                text=strip_custom_emojis_html(text),
+                reply_markup=strip_button_custom_emojis(reply_markup),
+            )
+        raise
+
+
+async def send_bot_photo_or_message(
+    bot: Any,
+    chat_id: int | str,
+    text: str,
+    *,
+    photo: Any = None,
+    reply_markup: Optional[InlineKeyboardMarkup] = None,
+) -> Optional[Message]:
+    """Send a photo with caption when a valid photo exists, falling back to text message."""
+    global _PREMIUM_EMOJI_SUPPORTED
+    if bot is None:
+        return None
+    if _is_sendable_photo(photo) and hasattr(bot, "send_photo"):
+        photo_arg = photo if isinstance(photo, InputFile) else str(photo)
+        send_text = (text if _PREMIUM_EMOJI_SUPPORTED else strip_custom_emojis_html(text))[:1024]
+        send_markup = (
+            reply_markup
+            if (_PREMIUM_EMOJI_SUPPORTED or not isinstance(reply_markup, InlineKeyboardMarkup))
+            else strip_button_custom_emojis(reply_markup)
+        )
+        try:
+            return await bot.send_photo(
+                chat_id=chat_id,
+                photo=photo_arg,
+                caption=send_text,
+                reply_markup=send_markup,
+            )
+        except TelegramBadRequest as exc:
+            err = str(exc).lower()
+            if "custom_emoji" in err or "emoji" in err or "style" in err:
+                if "custom_emoji" in err or "emoji" in err:
+                    _PREMIUM_EMOJI_SUPPORTED = False
+                try:
+                    return await bot.send_photo(
+                        chat_id=chat_id,
+                        photo=photo_arg,
+                        caption=strip_custom_emojis_html(text)[:1024],
+                        reply_markup=strip_button_custom_emojis(reply_markup),
+                    )
+                except Exception as inner_exc:
+                    logger.debug("send_photo fallback to send_message (%s): %s", chat_id, inner_exc)
+            else:
+                logger.debug("send_photo failed (%s), falling back to text: %s", chat_id, exc)
+        except Exception as exc:
+            logger.debug("send_photo error (%s), falling back to text: %s", chat_id, exc)
+
+    return await send_bot_message_safe(bot, chat_id, text, reply_markup=reply_markup)
+
+
+async def grant_reciprocal_photo_permission(
+    actor_session: UserSession,
+    target_user_id: str,
+    target_tg_id: Optional[int],
+    store: SessionStore,
+) -> None:
+    """Implicitly permit target user to view actor_session's photo when actor sends a request."""
+    changed = False
+    if target_tg_id and target_tg_id != actor_session.telegram_id:
+        if target_tg_id not in actor_session.photo_allowed_tg_ids:
+            actor_session.photo_allowed_tg_ids.append(target_tg_id)
+            changed = True
+        target_sess = await store.get(target_tg_id)
+        if target_sess.user_id and target_sess.user_id not in actor_session.photo_allowed_user_ids:
+            actor_session.photo_allowed_user_ids.append(target_sess.user_id)
+            changed = True
+    clean_uid = str(target_user_id or "").strip()
+    if clean_uid and clean_uid != actor_session.user_id:
+        if clean_uid not in actor_session.photo_allowed_user_ids:
+            actor_session.photo_allowed_user_ids.append(clean_uid)
+            changed = True
+    if changed:
+        await store.save(actor_session)
+
+
+async def resolve_target_telegram_id(
+    target_user_id: str,
+    store: SessionStore,
+    *extra_dicts: Optional[dict[str, Any]],
+    telegram_id_keys: tuple[str, ...] = (
+        "receiverTelegramId",
+        "targetTelegramId",
+        "senderTelegramId",
+        "ownerTelegramId",
+        "telegramId",
+        "telegram_id",
+    ),
+) -> Optional[int]:
+    """Resolve a target user's numeric Telegram ID from payloads, SessionStore, or usr-tg-* ID."""
+    for d in extra_dicts:
+        if not isinstance(d, dict):
+            continue
+        for key in telegram_id_keys:
+            raw = d.get(key)
+            if raw is not None and str(raw).strip().isdigit():
+                return int(str(raw).strip())
+
+    clean_uid = str(target_user_id or "").strip()
+    if clean_uid:
+        for sess in await store.list_all():
+            if (sess.user_id and sess.user_id == clean_uid) or (f"usr-tg-{sess.telegram_id}" == clean_uid):
+                return int(sess.telegram_id)
+
+        if clean_uid.startswith("usr-tg-") and clean_uid[7:].isdigit():
+            return int(clean_uid[7:])
+        if clean_uid.isdigit():
+            return int(clean_uid)
+    return None
+
+
+async def notify_interest_recipient(
+    bot: Any,
+    store: SessionStore,
+    sender_session: UserSession,
+    target_user_id: str,
+    *,
+    request_id: str = "",
+    reference: str = "",
+    req_obj: Optional[dict[str, Any]] = None,
+    cached_profile: Optional[dict[str, Any]] = None,
+    sender_display_name: str = "",
+) -> bool:
+    """Deliver a real-time Telegram interest notification with Accept/Decline/View buttons."""
+    if bot is None:
+        return False
+
+    target_tg_id = await resolve_target_telegram_id(
+        target_user_id,
+        store,
+        req_obj,
+        cached_profile,
+        telegram_id_keys=("receiverTelegramId", "targetTelegramId", "telegramId", "telegram_id"),
+    )
+    if not target_tg_id or target_tg_id == sender_session.telegram_id:
+        return False
+
+    recipient_sess = await store.get(target_tg_id)
+    recipient_lang = recipient_sess.language or "en"
+
+    await grant_reciprocal_photo_permission(sender_session, target_user_id, target_tg_id, store)
+
+    draft = sender_session.profile_draft or {}
+    raw_name = str(
+        draft.get("name")
+        or (req_obj or {}).get("senderName")
+        or sender_display_name
+        or "A verified member"
+    )
+    sender_name = escape(raw_name)
+    age = draft.get("age")
+    city = escape(str(draft.get("location") or draft.get("city") or "Ethiopia"))
+    bio = str(draft.get("bio") or "").strip()
+    age_str = f", {age}" if age else ""
+    bio_line = f"\n<i>\"{escape(bio[:140])}{'…' if len(bio) > 140 else ''}\"</i>\n" if bio else "\n"
+
+    req_id = request_id or f"cr-local-{sender_session.telegram_id}-{target_tg_id}"
+    ref = reference or f"CR-{str(sender_session.telegram_id)[-4:]}"
+    sender_id = sender_session.user_id or f"usr-tg-{sender_session.telegram_id}"
+
+    if recipient_lang == "am":
+        text = (
+            f"{pe('💖')} <b>አንድ አባል ለእርስዎ ፍላጎት አሳይቷል!</b>\n\n"
+            f"<b>{sender_name}</b>{age_str} • 📍 {city}\n"
+            f"{bio_line}"
+            f"• <b>መለያ ቁጥር:</b> <code>{escape(ref)}</code>\n\n"
+            "<blockquote>የተረጋገጠ አባል ከእርስዎ ጋር መገናኘት ይፈልጋል። መገለጫቸውን ይመልከቱ ወይም ለመቀጠል ይቀበሉ።</blockquote>"
+        )
+    else:
+        text = (
+            f"{pe('💖')} <b>Someone is Interested in You!</b>\n\n"
+            f"<b>{sender_name}</b>{age_str} • 📍 {city}\n"
+            f"{bio_line}"
+            f"• <b>Reference:</b> <code>{escape(ref)}</code>\n\n"
+            "<blockquote>A verified member would like to connect with you. Review their profile or accept to proceed.</blockquote>"
+        )
+
+    kb = connection_request_recipient_keyboard(
+        req_id,
+        sender_id,
+        sender_tg_id=sender_session.telegram_id,
+        lang=recipient_lang,
+    )
+    sender_photo = sender_session.photo_file_id or sender_session.photo_url or ""
+    try:
+        await send_bot_photo_or_message(
+            bot,
+            target_tg_id,
+            text,
+            photo=sender_photo,
+            reply_markup=kb,
+        )
+        return True
+    except Exception as exc:
+        logger.debug("Interest recipient Telegram notify skipped (%s): %s", target_tg_id, exc)
+        return False
+
+
+async def notify_photo_permission_request(
+    bot: Any,
+    store: SessionStore,
+    requester_session: UserSession,
+    owner_id: str,
+    *,
+    perm_id: str = "",
+    perm_obj: Optional[dict[str, Any]] = None,
+    cached_profile: Optional[dict[str, Any]] = None,
+    requester_display_name: str = "",
+    use_flow_keyboard: bool = True,
+) -> bool:
+    """Deliver a private-photo permission request showing the requester's own photo."""
+    owner_tg_id = await resolve_target_telegram_id(
+        owner_id,
+        store,
+        perm_obj,
+        cached_profile,
+        telegram_id_keys=("ownerTelegramId", "telegramId", "telegram_id"),
+    )
+    if not owner_tg_id or owner_tg_id == requester_session.telegram_id:
+        return False
+
+    # Asking to see someone else's photo implicitly permits them to see yours
+    await grant_reciprocal_photo_permission(requester_session, owner_id, owner_tg_id, store)
+
+    if bot is None:
+        return False
+
+    owner_sess = await store.get(owner_tg_id)
+    owner_lang = owner_sess.language or "en"
+    draft = requester_session.profile_draft or {}
+    req_name = str(draft.get("name") or requester_display_name or "A member")
+    req_age = draft.get("age")
+    req_loc = str(draft.get("location") or draft.get("city") or "")
+    who = escape(f"{req_name}{f', {req_age}' if req_age else ''}{f' ({req_loc})' if req_loc else ''}")
+
+    if owner_lang == "am":
+        owner_msg = (
+            f"🔒 <b>የፎቶ ፈቃድ ጥያቄ</b>\n\n"
+            f"<b>{who}</b> የእርስዎን ግላዊ ፎቶ ለማየት ፈቃድ ጠይቋል።"
+        )
+    else:
+        owner_msg = (
+            f"🔒 <b>Photo Permission Request</b>\n\n"
+            f"<b>{who}</b> wants permission to view your private photo."
+        )
+
+    effective_perm_id = perm_id or f"pp-{requester_session.telegram_id}-{owner_id}"
+    kb = (
+        flow_photo_permission_respond_keyboard(
+            effective_perm_id,
+            requester_tg_id=requester_session.telegram_id,
+            lang=owner_lang,
+        )
+        if use_flow_keyboard
+        else photo_permission_respond_keyboard(effective_perm_id)
+    )
+    requester_photo = requester_session.photo_file_id or requester_session.photo_url or ""
+    try:
+        await send_bot_photo_or_message(
+            bot,
+            owner_tg_id,
+            owner_msg,
+            photo=requester_photo,
+            reply_markup=kb,
+        )
+        return True
+    except Exception as exc:
+        logger.debug("Owner photo permission Telegram notify skipped (%s): %s", owner_tg_id, exc)
+        return False
+
+
+async def notify_interest_accepted(
+    bot: Any,
+    store: SessionStore,
+    accepter_session: UserSession,
+    sender_user_id: str,
+    *,
+    request_id: str,
+    reference: str = "",
+    req_obj: Optional[dict[str, Any]] = None,
+    sender_tg_id: int = 0,
+    accepter_display_name: str = "",
+) -> bool:
+    """Notify the original sender on Telegram when their interest is accepted."""
+    if bot is None:
+        return False
+
+    resolved_tg_id = sender_tg_id or await resolve_target_telegram_id(
+        sender_user_id,
+        store,
+        req_obj,
+        telegram_id_keys=("senderTelegramId", "telegramId", "telegram_id"),
+    )
+    if not resolved_tg_id or resolved_tg_id == accepter_session.telegram_id:
+        return False
+
+    sender_sess = await store.get(resolved_tg_id)
+    sender_lang = sender_sess.language or "en"
+    draft = accepter_session.profile_draft or {}
+    accepter_name = escape(
+        str(
+            draft.get("name")
+            or (req_obj or {}).get("targetName")
+            or accepter_display_name
+            or "A verified member"
+        )
+    )
+    ref = reference or (req_obj or {}).get("reference") or f"CR-{request_id.split('-')[-1].upper()}"
+
+    if sender_lang == "am":
+        text = (
+            f"{pe('🎉')} <b>ፍላጎትዎ ተቀባይነት አግኝቷል!</b>\n\n"
+            f"<b>{accepter_name}</b> የእርስዎን የግንኙነት ጥያቄ ተቀብለዋል።\n"
+            f"• <b>መለያ ቁጥር:</b> <code>{escape(str(ref))}</code>\n\n"
+            "<blockquote>የመገናኛ መረጃን (Telegram እና ስልክ) ለመክፈት ከታች ወደ ክፍያ ይቀጥሉ።</blockquote>"
+        )
+    else:
+        text = (
+            f"{pe('🎉')} <b>Your Interest Was Accepted!</b>\n\n"
+            f"<b>{accepter_name}</b> accepted your connection request.\n"
+            f"• <b>Reference:</b> <code>{escape(str(ref))}</code>\n\n"
+            "<blockquote>Continue to payment below to unlock mutual contact details.</blockquote>"
+        )
+
+    kb = connection_payment_keyboard(request_id, lang=sender_lang)
+    try:
+        await send_bot_message_safe(bot, resolved_tg_id, text, reply_markup=kb)
+        return True
+    except Exception as exc:
+        logger.debug("Interest accepted Telegram notify skipped (%s): %s", resolved_tg_id, exc)
+        return False
 

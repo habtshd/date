@@ -37,6 +37,7 @@ from .helpers import (
     check_or_require_100_percent_profile,
     ensure_user_ready,
     handle_api_error,
+    notify_interest_recipient,
     require_fayda_verified,
     rich_answer,
     send_or_swipe_card,
@@ -290,6 +291,32 @@ async def cb_conn_request(
         req = res.get("request") or {}
         ref = req.get("reference", "CR-000")
         target_name = req.get("targetName", "this member")
+        if not res.get("alreadyPending") and not res.get("alreadyAccepted"):
+            bot_obj = getattr(callback, "bot", None) or (
+                getattr(callback.message, "bot", None) if callback.message else None
+            )
+            cached_prof = next(
+                (
+                    p
+                    for p in session.discovery_profiles
+                    if str(p.get("userId") or p.get("id") or "") == target_user_id
+                ),
+                None,
+            )
+            sender_display = (
+                getattr(callback.from_user, "first_name", "") if callback.from_user else ""
+            )
+            await notify_interest_recipient(
+                bot_obj,
+                store,
+                session,
+                target_user_id,
+                request_id=str(req.get("id") or ""),
+                reference=str(ref),
+                req_obj=req,
+                cached_profile=cached_prof,
+                sender_display_name=str(sender_display or ""),
+            )
         await rich_answer(
             callback.message,
             f"{pe('❤️')} <b>Interest Sent to {target_name}!</b>\n\n"

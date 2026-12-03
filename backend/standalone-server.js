@@ -56,6 +56,7 @@ const state = {
   connectionRequests: new Map(),
   photoPermissions: new Map(),
   photoPrivacy: new Map(),
+  notifications: new Map(),
 };
 
 function calculateAgeFromDob(dobStr) {
@@ -96,6 +97,40 @@ function getAuthUserId(req) {
   return token ? token.replace(/^token-/, '') : '';
 }
 
+function resolveUserTelegramId(userId) {
+  if (!userId) return null;
+  const u = state.users.get(userId);
+  if (u?.telegramId) return String(u.telegramId);
+  if (u?.telegramUserId) return String(u.telegramUserId);
+  const p = state.profiles.get(userId);
+  if (p?.telegramId) return String(p.telegramId);
+  if (String(userId).startsWith('usr-tg-')) {
+    const suffix = String(userId).slice(7);
+    if (/^\d+$/.test(suffix)) return suffix;
+  }
+  return null;
+}
+
+function addNotification(userId, { type = 'INFO', title = 'Notification', body = '', data = {} } = {}) {
+  if (!userId) return null;
+  const list = state.notifications.get(userId) || [];
+  const notif = {
+    id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    userId,
+    type,
+    title,
+    body,
+    data,
+    readAt: null,
+    createdAt: new Date().toISOString(),
+  };
+  list.unshift(notif);
+  if (list.length > 50) list.length = 50;
+  state.notifications.set(userId, list);
+  scheduleLocalDbSave();
+  return notif;
+}
+
 let neonHydrated = false;
 const LOCAL_DB_PATH = path.resolve(__dirname, 'data', 'db.json');
 let localSaveTimer = null;
@@ -114,6 +149,7 @@ function saveLocalDbNow() {
       messages: Array.from(state.messages.entries()),
       connectionRequests: Array.from(state.connectionRequests.entries()),
       payments: Array.from(state.payments.entries()),
+      notifications: Array.from(state.notifications.entries()),
       blocks: Array.from(state.blocks.entries()).map(([k, s]) => [k, Array.from(s)]),
       reports: state.reports,
       likes: Array.from(state.likes),
@@ -158,6 +194,7 @@ function loadLocalDb() {
     loadMap(data.messages, state.messages);
     loadMap(data.connectionRequests, state.connectionRequests);
     loadMap(data.payments, state.payments);
+    loadMap(data.notifications, state.notifications);
     if (Array.isArray(data.blocks)) {
       for (const [k, list] of data.blocks) {
         if (k !== undefined) state.blocks.set(k, new Set(Array.isArray(list) ? list : []));
@@ -1128,6 +1165,33 @@ function hasPhotoPermission(ownerId, requesterId) {
   return Boolean(latest && latest.status === 'GRANTED');
 }
 
+function grantPhotoPermission(ownerId, requesterId) {
+  if (!ownerId || !requesterId || ownerId === requesterId) return null;
+  const nowIso = new Date().toISOString();
+  for (const existing of state.photoPermissions.values()) {
+    if (existing.ownerId === ownerId && existing.requesterId === requesterId) {
+      existing.status = 'GRANTED';
+      existing.respondedAt = nowIso;
+      scheduleLocalDbSave();
+      neonDb.upsertPhotoPermission(existing).catch(() => {});
+      return existing;
+    }
+  }
+  const permId = `pp-auto-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const perm = {
+    id: permId,
+    ownerId,
+    requesterId,
+    status: 'GRANTED',
+    createdAt: nowIso,
+    respondedAt: nowIso,
+  };
+  state.photoPermissions.set(permId, perm);
+  scheduleLocalDbSave();
+  neonDb.upsertPhotoPermission(perm).catch(() => {});
+  return perm;
+}
+
 function hasDeclinedRequest(userA, userB) {
   for (const req of state.connectionRequests.values()) {
     if (
@@ -1164,8 +1228,10 @@ function sanitizeProfilePhotos(profile, viewerId) {
   const permitted = viewerIsVerified && (isPrivate ? hasPhotoPermission(profile.userId, viewerId) : true);
   const clean = stripSensitiveFields(profile);
   const photosLocked = !viewerIsVerified || (isPrivate && !permitted);
+  const telegramId = clean.telegramId || resolveUserTelegramId(profile.userId) || null;
   return {
     ...clean,
+    telegramId,
     photoVisibility: isPrivate ? 'PRIVATE' : 'PUBLIC',
     hasPhotoPermission: Boolean(permitted),
     has_photo_permission: Boolean(permitted),
@@ -1449,10 +1515,12 @@ app.post('/api/v1/likes/:userId', (req, res) => {
 
   const targetId = req.params.userId;
   const targetProfile = state.profiles.get(targetId);
+  const senderProfile = state.profiles.get(actorId);
+  const senderName = senderProfile?.firstName || 'A verified member';
   const targetName = targetProfile?.firstName || 'Member';
   const targetPhoto = targetProfile?.photos?.[0]?.url || '';
 
-  console.log(`[LIKE] Liked target user: ${targetId}`);
+  console.log(`[LIKE] ${actorId} liked target user: ${targetId}`);
 
   // Create intentional locked conversation requiring 150 ETB payment to unlock
   const conversationId = `conv-${Date.now()}`;
@@ -1472,9 +1540,18 @@ app.post('/api/v1/likes/:userId', (req, res) => {
   state.conversations.set(conversationId, conversation);
   neonDb.upsertConversation(conversation).catch(() => {});
 
+  addNotification(targetId, {
+    type: 'NEW_MATCH',
+    title: 'New Interest Received',
+    body: `${senderName} sent you an interest!`,
+    data: { senderId: actorId, conversationId },
+  });
+
   res.json({
     matched: true,
     conversationId,
+    senderTelegramId: resolveUserTelegramId(actorId),
+    targetTelegramId: resolveUserTelegramId(targetId),
   });
 });
 
@@ -1515,11 +1592,16 @@ app.post('/api/v1/connections/request/:targetUserId', async (req, res) => {
   // Check if existing pending or accepted request exists
   for (const r of state.connectionRequests.values()) {
     if (r.senderId === senderId && r.receiverId === targetUserId) {
+      const enriched = {
+        ...r,
+        senderTelegramId: r.senderTelegramId || resolveUserTelegramId(senderId),
+        receiverTelegramId: r.receiverTelegramId || resolveUserTelegramId(targetUserId),
+      };
       if (r.status === 'PENDING') {
-        return res.json({ success: true, message: 'Request already pending.', request: r });
+        return res.json({ success: true, alreadyPending: true, message: 'Request already pending.', request: enriched });
       }
       if (r.status === 'ACCEPTED') {
-        return res.json({ success: true, message: 'Interest already accepted! Complete payment to unlock contact.', request: r });
+        return res.json({ success: true, alreadyAccepted: true, message: 'Interest already accepted! Complete payment to unlock contact.', request: enriched });
       }
       if (r.status === 'DECLINED') {
         return res.status(400).json({ success: false, error: 'REQUEST_DECLINED', message: 'This user previously declined.' });
@@ -1537,6 +1619,8 @@ app.post('/api/v1/connections/request/:targetUserId', async (req, res) => {
     reference,
     senderId,
     receiverId: targetUserId,
+    senderTelegramId: resolveUserTelegramId(senderId),
+    receiverTelegramId: resolveUserTelegramId(targetUserId),
     senderName: senderProfile.firstName || 'Verified Member',
     targetName: targetProfile.firstName || 'Verified Member',
     status: 'PENDING', // PENDING -> ACCEPTED -> PAID -> DECLINED
@@ -1545,6 +1629,15 @@ app.post('/api/v1/connections/request/:targetUserId', async (req, res) => {
     amountEtb: 150.0,
   };
   state.connectionRequests.set(reqId, connReq);
+  // Sending interest implicitly permits the recipient to see the sender's photo
+  grantPhotoPermission(senderId, targetUserId);
+  addNotification(targetUserId, {
+    type: 'CONNECTION_REQUEST',
+    title: 'New Interest Received',
+    body: `${connReq.senderName} is interested in connecting with you (Ref: ${reference}).`,
+    data: { requestId: reqId, senderId, reference },
+  });
+  scheduleLocalDbSave();
   await neonDb.upsertConnectionRequest(connReq).catch(() => {});
 
   console.log(`[CONNECTION REQUEST] ${senderId} -> ${targetUserId} (ref: ${reference})`);
@@ -1567,6 +1660,8 @@ app.get('/api/v1/connections/incoming', (req, res) => {
       const sanitized = sanitizeProfilePhotos(senderProf, userId);
       return {
         ...r,
+        senderTelegramId: r.senderTelegramId || resolveUserTelegramId(r.senderId),
+        receiverTelegramId: r.receiverTelegramId || resolveUserTelegramId(r.receiverId),
         senderProfile: sanitized,
       };
     });
@@ -1605,9 +1700,18 @@ app.post('/api/v1/connections/:id/respond', async (req, res) => {
 
   const action = String(req.body?.action || '').toUpperCase();
   connReq.respondedAt = new Date().toISOString();
+  connReq.senderTelegramId = connReq.senderTelegramId || resolveUserTelegramId(connReq.senderId);
+  connReq.receiverTelegramId = connReq.receiverTelegramId || resolveUserTelegramId(connReq.receiverId);
 
   if (action === 'ACCEPT') {
     connReq.status = 'ACCEPTED';
+    addNotification(connReq.senderId, {
+      type: 'NEW_MATCH',
+      title: 'Interest Accepted!',
+      body: `${connReq.targetName || 'A verified member'} accepted your interest! Complete payment to unlock contact.`,
+      data: { requestId: connReq.id, receiverId: connReq.receiverId },
+    });
+    scheduleLocalDbSave();
     await neonDb.upsertConnectionRequest(connReq).catch(() => {});
     console.log(`[CONNECTION ACCEPTED] ${connReq.id} by ${userId}`);
     return res.json({
@@ -1618,6 +1722,7 @@ app.post('/api/v1/connections/:id/respond', async (req, res) => {
     });
   } else if (action === 'DECLINE') {
     connReq.status = 'DECLINED';
+    scheduleLocalDbSave();
     await neonDb.upsertConnectionRequest(connReq).catch(() => {});
     console.log(`[CONNECTION DECLINED] ${connReq.id} by ${userId}`);
     return res.json({
@@ -1635,6 +1740,7 @@ app.post('/api/v1/connections/:id/respond', async (req, res) => {
       state.blocks.set(userId, userBlocks);
     }
     userBlocks.add(connReq.senderId);
+    scheduleLocalDbSave();
     await neonDb.upsertBlock(userId, connReq.senderId, connReq.senderName).catch(() => {});
     return res.json({
       success: true,
@@ -1706,6 +1812,13 @@ app.post('/api/v1/connections/:id/pay', async (req, res) => {
     unlockedContact,
   };
   state.conversations.set(convId, conv);
+  addNotification(connReq.receiverId, {
+    type: 'PAYMENT_SUCCESS',
+    title: 'Connection Unlocked!',
+    body: `${senderProf.firstName || 'A verified member'} completed connection payment. Contact details are now unlocked.`,
+    data: { requestId: connReq.id, conversationId: convId },
+  });
+  scheduleLocalDbSave();
   await neonDb.upsertConnectionRequest(connReq).catch(() => {});
   await neonDb.upsertConversation(conv).catch(() => {});
 
@@ -1784,6 +1897,8 @@ app.post('/api/v1/photos/permissions/request/:ownerId', async (req, res) => {
     createdAt: new Date().toISOString(),
   };
   state.photoPermissions.set(permId, perm);
+  // Requesting to see owner's photo implicitly permits the owner to see the requester's photo
+  grantPhotoPermission(requesterId, ownerId);
   scheduleLocalDbSave();
   await neonDb.upsertPhotoPermission(perm).catch(() => {});
   const ownerUser = state.users.get(ownerId);
@@ -2019,6 +2134,13 @@ app.post(
       ? 'Payment confirmed (150 ETB via Manual Bank Transfer). Chat unlocked!'
       : 'Payment confirmed (150 ETB via Chapa). Chat unlocked!';
     state.conversations.set(convId, conv);
+  addNotification(connReq.receiverId, {
+    type: 'PAYMENT_SUCCESS',
+    title: 'Connection Unlocked!',
+    body: `${senderProf.firstName || 'A verified member'} completed connection payment. Contact details are now unlocked.`,
+    data: { requestId: connReq.id, conversationId: convId },
+  });
+  scheduleLocalDbSave();
   await neonDb.upsertConnectionRequest(connReq).catch(() => {});
   await neonDb.upsertConversation(conv).catch(() => {});
     await neonDb.upsertConversation(conv).catch(() => {});
@@ -2127,9 +2249,24 @@ app.get('/api/v1/payments/:id/status', (req, res) => {
 
 // Notifications
 app.get('/api/v1/notifications', (req, res) => {
+  const userId = getAuthUserId(req);
+  const notifications = userId ? state.notifications.get(userId) || [] : [];
   res.json({
-    notifications: [],
+    notifications,
   });
+});
+
+app.post('/api/v1/notifications/read-all', (req, res) => {
+  const userId = getAuthUserId(req);
+  if (userId) {
+    const list = state.notifications.get(userId) || [];
+    const now = new Date().toISOString();
+    for (const item of list) {
+      if (!item.readAt) item.readAt = now;
+    }
+    scheduleLocalDbSave();
+  }
+  res.json({ success: true });
 });
 
 // Community Posts / Ideas API

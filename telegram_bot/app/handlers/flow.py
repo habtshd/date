@@ -110,7 +110,10 @@ from .helpers import (
     _is_valid_remote_photo,
     _schedule_background,
     get_private_spoiler_photo,
+    notify_interest_recipient,
+    notify_photo_permission_request,
     register_chat_commands,
+    resolve_target_telegram_id,
     rich_answer,
     send_or_swipe_card,
 )
@@ -2293,6 +2296,29 @@ async def cb_match_nav(callback: CallbackQuery, store: SessionStore) -> None:
         await store.save(session)
 
 
+def _mark_interest_sent_keyboard(
+    markup: Optional[InlineKeyboardMarkup],
+    target_id: str,
+    lang: str,
+) -> Optional[InlineKeyboardMarkup]:
+    """Replace the Send Interest button on a card with an 'Interest Sent' indicator."""
+    if not isinstance(markup, InlineKeyboardMarkup):
+        return None
+    changed = False
+    new_rows = []
+    target_cb = f"flow:like:{target_id}"
+    for row in markup.inline_keyboard:
+        new_row = []
+        for btn in row:
+            if btn.callback_data == target_cb:
+                new_row.append(ibtn(tr_label("Interest Sent 💖", lang), "flow:noop", style="success"))
+                changed = True
+            else:
+                new_row.append(btn)
+        new_rows.append(new_row)
+    return InlineKeyboardMarkup(inline_keyboard=new_rows) if changed else None
+
+
 @router.callback_query(F.data.startswith("flow:like:"))
 async def cb_flow_like(
     callback: CallbackQuery,
@@ -2310,13 +2336,116 @@ async def cb_flow_like(
             show_alert=True,
         )
         return
+
+    if session.telegram_id not in _SYNCED_THIS_RUN:
+        await _ensure_synced_to_backend(session, api)
+
+    res: dict[str, Any] = {}
+    offline_fallback = False
     try:
-        await api.like_user(session, target_id)
-        await callback.answer("ፍላጎት ተልኳል 💖" if lang == "am" else "Interest sent 💖")
+        res = await api.create_connection_request(session, target_id)
     except ApiError as exc:
-        await callback.answer(exc.message[:180], show_alert=True)
-    except Exception:
-        await callback.answer("ፍላጎት ተመዝግቧል 💖" if lang == "am" else "Interest recorded 💖")
+        if exc.is_verification_required and session.is_verified:
+            await _ensure_synced_to_backend(session, api)
+            try:
+                res = await api.create_connection_request(session, target_id)
+            except ApiError as retry_exc:
+                if retry_exc.code == "BACKEND_UNAVAILABLE":
+                    offline_fallback = True
+                else:
+                    setattr(callback, "_failed", True)
+                    await callback.answer(retry_exc.message[:180], show_alert=True)
+                    return
+        elif exc.code == "BACKEND_UNAVAILABLE":
+            offline_fallback = True
+        else:
+            setattr(callback, "_failed", True)
+            await callback.answer(exc.message[:180], show_alert=True)
+            return
+    except Exception as exc:
+        logger.debug("create_connection_request fallback: %s", exc)
+        offline_fallback = True
+
+    req_obj = res.get("request") if isinstance(res.get("request"), dict) else {}
+    req_id = str(req_obj.get("id") or "")
+    ref = str(req_obj.get("reference") or "")
+
+    if res.get("alreadyAccepted"):
+        setattr(callback, "_failed", True)
+        await callback.answer(
+            "ቀድሞውኑ ተቀብለዋል! ክፍያውን ያጠናቅቁ።"
+            if lang == "am"
+            else "Already accepted! Complete payment to unlock contact.",
+            show_alert=True,
+        )
+        if callback.message and req_id:
+            from ..keyboards import connection_payment_keyboard
+
+            await rich_answer(
+                callback.message,
+                f"{pe('🎉')} <b>Already Accepted!</b>\n\n"
+                f"• <b>Reference:</b> <code>{escape(ref or req_id)}</code>\n\n"
+                "Continue to payment to unlock mutual contact details.",
+                reply_markup=connection_payment_keyboard(req_id, lang=lang),
+            )
+        return
+
+    already_pending = bool(res.get("alreadyPending"))
+    if not already_pending:
+        bot_obj = getattr(callback, "bot", None) or (
+            getattr(callback.message, "bot", None) if callback.message else None
+        )
+        cached_prof = _find_cached_profile(session, target_id)
+        sender_display = (
+            getattr(callback.from_user, "first_name", "") if callback.from_user else ""
+        )
+        await notify_interest_recipient(
+            bot_obj,
+            store,
+            session,
+            target_id,
+            request_id=req_id,
+            reference=ref,
+            req_obj=req_obj,
+            cached_profile=cached_prof,
+            sender_display_name=str(sender_display or ""),
+        )
+        rec_tg_id = await resolve_target_telegram_id(
+            target_id,
+            store,
+            req_obj,
+            cached_prof,
+            telegram_id_keys=("receiverTelegramId", "targetTelegramId", "telegramId", "telegram_id"),
+        )
+        if rec_tg_id and rec_tg_id != session.telegram_id:
+            rec_sess = await store.get(rec_tg_id)
+            if _sync_viewer_cached_photo_permission(rec_sess, session, granted=True):
+                await store.save(rec_sess)
+
+    if callback.message:
+        setattr(callback.message, "_edited_in_place", True)
+        updated_kb = _mark_interest_sent_keyboard(
+            getattr(callback.message, "reply_markup", None),
+            target_id,
+            lang,
+        )
+        if updated_kb is not None and hasattr(callback.message, "edit_reply_markup"):
+            try:
+                await callback.message.edit_reply_markup(reply_markup=updated_kb)
+            except Exception:
+                pass
+
+    if already_pending:
+        toast = (
+            "ፍላጎት ቀድሞውኑ ተልኳል — ምላሽ በመጠባበቅ ላይ ⏳"
+            if lang == "am"
+            else "Interest already sent — awaiting response ⏳"
+        )
+    elif offline_fallback:
+        toast = "ፍላጎት ተመዝግቧል 💖" if lang == "am" else "Interest sent 💖"
+    else:
+        toast = "ፍላጎት ተልኳል 💖" if lang == "am" else "Interest sent 💖"
+    await callback.answer(toast)
 
 
 def _find_cached_profile(session: UserSession, owner_id: str) -> dict[str, Any]:
@@ -2356,36 +2485,34 @@ async def cb_flow_photo_perm_request(
     perm_obj = res.get("permission") if isinstance(res.get("permission"), dict) else {}
     perm_id = str(perm_obj.get("id") or f"pp-{session.telegram_id}-{owner_id}")
     cached_prof = _find_cached_profile(session, owner_id)
-    owner_tg_raw = perm_obj.get("ownerTelegramId") or cached_prof.get("telegram_id") or cached_prof.get("telegramId")
     bot_obj = getattr(callback, "bot", None) or (
         getattr(callback.message, "bot", None) if callback.message else None
     )
-
-    if bot_obj is not None and owner_tg_raw:
-        try:
-            owner_tg_id = int(owner_tg_raw)
-            owner_sess = await store.get(owner_tg_id)
-            owner_lang = owner_sess.language or "en"
-            req_name = str((session.profile_draft or {}).get("name") or callback.from_user.first_name or "A member")
-            req_age = (session.profile_draft or {}).get("age")
-            req_loc = str((session.profile_draft or {}).get("location") or "")
-            who = escape(f"{req_name}{f', {req_age}' if req_age else ''}{f' ({req_loc})' if req_loc else ''}")
-            owner_msg = (
-                f"🔒 <b>የፎቶ ፈቃድ ጥያቄ</b>\n\n<b>{who}</b> የእርስዎን ግላዊ ፎቶ ለማየት ፈቃድ ጠይቋል።"
-                if owner_lang == "am"
-                else f"🔒 <b>Photo Permission Request</b>\n\n<b>{who}</b> wants permission to view your private photo."
-            )
-            await bot_obj.send_message(
-                chat_id=owner_tg_id,
-                text=owner_msg,
-                reply_markup=flow_photo_permission_respond_keyboard(
-                    perm_id,
-                    requester_tg_id=session.telegram_id,
-                    lang=owner_lang,
-                ),
-            )
-        except Exception as exc:
-            logger.debug("Owner photo permission Telegram notify skipped: %s", exc)
+    requester_display = (
+        getattr(callback.from_user, "first_name", "") if callback.from_user else ""
+    )
+    await notify_photo_permission_request(
+        bot_obj,
+        store,
+        session,
+        owner_id,
+        perm_id=perm_id,
+        perm_obj=perm_obj,
+        cached_profile=cached_prof,
+        requester_display_name=str(requester_display or ""),
+        use_flow_keyboard=True,
+    )
+    owner_tg_id = await resolve_target_telegram_id(
+        owner_id,
+        store,
+        perm_obj,
+        cached_prof,
+        telegram_id_keys=("ownerTelegramId", "telegramId", "telegram_id"),
+    )
+    if owner_tg_id and owner_tg_id != session.telegram_id:
+        owner_sess = await store.get(owner_tg_id)
+        if _sync_viewer_cached_photo_permission(owner_sess, session, granted=True):
+            await store.save(owner_sess)
 
     await callback.answer(
         "🔒 የፎቶ ፈቃድ ጥያቄ ተልኳል!" if lang == "am" else "🔒 Photo permission requested!",

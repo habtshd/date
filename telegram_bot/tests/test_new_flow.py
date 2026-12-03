@@ -45,12 +45,14 @@ from app.formatters import (
     pe,
 )
 from app.fayda_qr import FaydaQrData, FaydaQrError
+from app.handlers.discovery import cb_conn_request
 from app.handlers.flow import (
     _build_profile_payload,
     _fetch_explore_profiles,
     _show_explore_card,
     cb_flow_delete_confirm,
     cb_flow_delete_prompt,
+    cb_flow_like,
     cb_flow_photo_perm_decline,
     cb_flow_photo_perm_grant,
     cb_flow_photo_perm_request,
@@ -73,6 +75,7 @@ from app.handlers.flow import (
     msg_prof_job,
     sync_all_sessions_to_backend,
 )
+from app.handlers.matches import cb_conn_accept, cb_conn_view_requester
 from app.keyboards import (
     flow_age_keyboard,
     flow_bio_keyboard,
@@ -83,6 +86,7 @@ from app.keyboards import (
     flow_job_name_keyboard,
     flow_location_keyboard,
     flow_main_menu_keyboard,
+    flow_matches_keyboard,
     flow_name_keyboard,
     flow_photo_privacy_keyboard,
     flow_pref_age_keyboard,
@@ -1150,4 +1154,267 @@ async def test_sync_all_sessions_to_backend_restores_multiple_accounts() -> None
     assert [p["name"] for p in profs_for_811] == ["Sara"]
 
     await api.close()
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_send_interest_notifies_recipient_and_accept_notifies_sender() -> None:
+    store = SessionStore(":memory:")
+    await store.init()
+
+    sender = await store.get(901)
+    sender.access_token = "tok-901"
+    sender.user_id = "usr-tg-901"
+    sender.verification_status = "VERIFIED"
+    sender.user_state = STATE_PROFILE_COMPLETE
+    sender.has_profile = True
+    sender.photo_visibility = "PRIVATE"
+    sender.profile_draft = {
+        "name": "Dawit",
+        "age": 27,
+        "gender": "Male",
+        "location": "Addis Ababa",
+        "bio": "Looking for a genuine match",
+    }
+    sender.discovery_profiles = [
+        {
+            "userId": "usr-tg-902",
+            "telegramId": "902",
+            "name": "Sara",
+            "age": 24,
+            "gender": "Female",
+        }
+    ]
+    await store.save(sender)
+
+    recipient = await store.get(902)
+    recipient.access_token = "tok-902"
+    recipient.user_id = "usr-tg-902"
+    recipient.verification_status = "VERIFIED"
+    recipient.user_state = STATE_PROFILE_COMPLETE
+    recipient.has_profile = True
+    recipient.language = "en"
+    recipient.profile_draft = {"name": "Sara", "age": 24, "gender": "Female", "location": "Addis Ababa"}
+    await store.save(recipient)
+
+    api = MagicMock(spec=BackendApiClient)
+    api.telegram_init = AsyncMock(return_value={})
+    api.save_profile = AsyncMock(return_value={})
+    api.save_preferences = AsyncMock(return_value={})
+    api.set_photo_privacy = AsyncMock(return_value={})
+    api.verify_with_photo = AsyncMock(return_value={})
+    api.create_connection_request = AsyncMock(
+        return_value={
+            "success": True,
+            "request": {
+                "id": "cr-901-902",
+                "reference": "CR-901902",
+                "senderId": "usr-tg-901",
+                "receiverId": "usr-tg-902",
+                "senderTelegramId": "901",
+                "receiverTelegramId": "902",
+                "senderName": "Dawit",
+                "targetName": "Sara",
+                "status": "PENDING",
+            },
+        }
+    )
+    api.get_incoming_connection_requests = AsyncMock(
+        return_value=[
+            {
+                "id": "cr-901-902",
+                "reference": "CR-901902",
+                "senderId": "usr-tg-901",
+                "receiverId": "usr-tg-902",
+                "senderTelegramId": "901",
+                "senderProfile": {
+                    "userId": "usr-tg-901",
+                    "firstName": "Dawit",
+                    "age": 27,
+                    "city": "Addis Ababa",
+                    "photoVisibility": "PRIVATE",
+                    "isPrivatePhoto": True,
+                },
+            }
+        ]
+    )
+    api.respond_connection_request = AsyncMock(
+        return_value={
+            "success": True,
+            "status": "ACCEPTED",
+            "request": {
+                "id": "cr-901-902",
+                "reference": "CR-901902",
+                "senderId": "usr-tg-901",
+                "receiverId": "usr-tg-902",
+                "senderTelegramId": "901",
+                "receiverTelegramId": "902",
+                "targetName": "Sara",
+                "status": "ACCEPTED",
+            },
+        }
+    )
+
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+
+    card_msg = MagicMock()
+    card_msg.from_user = SimpleNamespace(id=901, username="dawit", first_name="Dawit")
+    card_msg.chat = SimpleNamespace(id=901)
+    card_msg.reply_markup = flow_matches_keyboard(
+        0, 1, viewer_verified=True, target_user_id="usr-tg-902"
+    )
+    card_msg.edit_reply_markup = AsyncMock()
+    card_msg.answer = AsyncMock(return_value=card_msg)
+
+    cb_like = MagicMock()
+    cb_like.from_user = card_msg.from_user
+    cb_like.bot = bot
+    cb_like.data = "flow:like:usr-tg-902"
+    cb_like.message = card_msg
+    cb_like.answer = AsyncMock()
+
+    await cb_flow_like(cb_like, store, api)
+
+    # 1. Backend connection request was created & recipient got Telegram notification
+    api.create_connection_request.assert_awaited_once_with(sender, "usr-tg-902")
+    bot.send_message.assert_awaited_once()
+    notify_kwargs = bot.send_message.await_args.kwargs
+    assert notify_kwargs["chat_id"] == 902
+    assert "Dawit" in notify_kwargs["text"]
+    assert "CR-901902" in notify_kwargs["text"]
+    recipient_cbs = [
+        b.callback_data for row in notify_kwargs["reply_markup"].inline_keyboard for b in row
+    ]
+    assert "conn:view:cr-901-902:901" in recipient_cbs
+    assert "conn:accept:cr-901-902:901" in recipient_cbs
+    assert "conn:decline:cr-901-902:901" in recipient_cbs
+
+    # Sender's card was updated in-place to "Interest Sent 💖"
+    card_msg.edit_reply_markup.assert_awaited_once()
+    updated_cbs = [
+        b.callback_data
+        for row in card_msg.edit_reply_markup.await_args.kwargs["reply_markup"].inline_keyboard
+        for b in row
+    ]
+    assert "flow:noop" in updated_cbs
+    assert "flow:like:usr-tg-902" not in updated_cbs
+
+    # 2. Recipient clicks "View Profile" -> sees sender profile with private photo locked
+    rec_msg = MagicMock()
+    rec_msg.answer = AsyncMock(return_value=rec_msg)
+    cb_view = MagicMock()
+    cb_view.from_user = SimpleNamespace(id=902, username="sara", first_name="Sara")
+    cb_view.bot = bot
+    cb_view.data = "conn:view:cr-901-902:901"
+    cb_view.message = rec_msg
+    cb_view.answer = AsyncMock()
+    await cb_conn_view_requester(cb_view, store, api)
+    assert "Dawit" in rec_msg.answer.call_args[0][0]
+    assert "Private" in rec_msg.answer.call_args[0][0]
+
+    # 3. Recipient clicks "Accept" -> sender gets Telegram notification with payment button
+    bot.send_message.reset_mock()
+    cb_accept = MagicMock()
+    cb_accept.from_user = SimpleNamespace(id=902, username="sara", first_name="Sara")
+    cb_accept.bot = bot
+    cb_accept.data = "conn:accept:cr-901-902:901"
+    cb_accept.message = rec_msg
+    cb_accept.answer = AsyncMock()
+    await cb_conn_accept(cb_accept, store, api)
+
+    api.respond_connection_request.assert_awaited_once_with(recipient, "cr-901-902", "ACCEPT")
+    bot.send_message.assert_awaited_once()
+    accept_kwargs = bot.send_message.await_args.kwargs
+    assert accept_kwargs["chat_id"] == 901
+    assert "Sara" in accept_kwargs["text"]
+    pay_cbs = [
+        b.callback_data for row in accept_kwargs["reply_markup"].inline_keyboard for b in row
+    ]
+    assert "conn:pay:cr-901-902" in pay_cbs
+
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_send_interest_offline_fallback_and_discovery_conn_request_notify() -> None:
+    store = SessionStore(":memory:")
+    await store.init()
+
+    sender = await store.get(951)
+    sender.access_token = "tok-951"
+    sender.user_id = "usr-951"
+    sender.verification_status = "VERIFIED"
+    sender.user_state = STATE_PROFILE_COMPLETE
+    sender.has_profile = True
+    sender.profile_draft = {"name": "Abebe", "age": 28, "gender": "Male", "location": "Adama"}
+    await store.save(sender)
+
+    recipient = await store.get(952)
+    recipient.access_token = "tok-952"
+    recipient.user_id = "usr-952"
+    recipient.verification_status = "VERIFIED"
+    recipient.user_state = STATE_PROFILE_COMPLETE
+    recipient.has_profile = True
+    recipient.language = "am"
+    recipient.profile_draft = {"name": "Tigist", "age": 25, "gender": "Female", "location": "Adama"}
+    await store.save(recipient)
+
+    api = MagicMock(spec=BackendApiClient)
+    api.save_profile = AsyncMock(return_value={})
+    api.save_preferences = AsyncMock(return_value={})
+    api.set_photo_privacy = AsyncMock(return_value={})
+    api.verify_with_photo = AsyncMock(return_value={})
+    api.create_connection_request = AsyncMock(
+        side_effect=ApiError("Backend offline", status_code=503, code="BACKEND_UNAVAILABLE")
+    )
+
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+
+    msg = MagicMock()
+    msg.answer = AsyncMock(return_value=msg)
+    msg.edit_reply_markup = AsyncMock()
+    cb_like = MagicMock()
+    cb_like.from_user = SimpleNamespace(id=951, username="abebe", first_name="Abebe")
+    cb_like.bot = bot
+    cb_like.data = "flow:like:usr-952"
+    cb_like.message = msg
+    cb_like.answer = AsyncMock()
+
+    # Even when backend is unavailable, store lookup resolves usr-952 -> tg 952 and notifies in Amharic
+    await cb_flow_like(cb_like, store, api)
+    bot.send_message.assert_awaited_once()
+    am_kwargs = bot.send_message.await_args.kwargs
+    assert am_kwargs["chat_id"] == 952
+    assert "Abebe" in am_kwargs["text"]
+    assert "ፍላጎት" in am_kwargs["text"]
+
+    # Also test discovery.py cb_conn_request notifies the recipient when backend succeeds
+    bot.send_message.reset_mock()
+    api.create_connection_request = AsyncMock(
+        return_value={
+            "success": True,
+            "request": {
+                "id": "cr-951-952",
+                "reference": "CR-951952",
+                "senderId": "usr-951",
+                "receiverId": "usr-952",
+                "receiverTelegramId": "952",
+                "senderName": "Abebe",
+                "targetName": "Tigist",
+                "status": "PENDING",
+            },
+        }
+    )
+    cb_req = MagicMock()
+    cb_req.from_user = SimpleNamespace(id=951, username="abebe", first_name="Abebe")
+    cb_req.bot = bot
+    cb_req.data = "conn:req:usr-952"
+    cb_req.message = msg
+    cb_req.answer = AsyncMock()
+    await cb_conn_request(cb_req, store, api)
+    bot.send_message.assert_awaited_once()
+    assert bot.send_message.await_args.kwargs["chat_id"] == 952
+
     await store.close()

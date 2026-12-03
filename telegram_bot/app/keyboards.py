@@ -695,28 +695,32 @@ def spec_discovery_card_keyboard(
 def connection_request_recipient_keyboard(
     request_id: str,
     sender_id: str,
+    *,
+    sender_tg_id: int = 0,
+    lang: str = "en",
 ) -> InlineKeyboardMarkup:
     """Buttons presented to recipient when receiving interest (Section 7, Step 1)."""
+    suffix = f":{sender_tg_id}" if sender_tg_id else ""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                ibtn("View Profile", f"conn:view:{request_id}", emoji="👤", style="primary"),
-                ibtn("Accept", f"conn:accept:{request_id}", emoji="✅", style="success"),
+                ibtn(tr_label("View Profile", lang), f"conn:view:{request_id}{suffix}", emoji="👤", style="primary"),
+                ibtn(tr_label("Accept", lang), f"conn:accept:{request_id}{suffix}", emoji="✅", style="success"),
             ],
             [
-                ibtn("Decline", f"conn:decline:{request_id}", emoji="❌", style="danger"),
-                ibtn("Block", f"conn:block:{sender_id}", emoji="🚫", style="danger"),
+                ibtn(tr_label("Decline", lang), f"conn:decline:{request_id}{suffix}", emoji="❌", style="danger"),
+                ibtn(tr_label("Block", lang), f"conn:block:{sender_id}", emoji="🚫", style="danger"),
             ],
         ]
     )
 
 
-def connection_payment_keyboard(request_id: str) -> InlineKeyboardMarkup:
+def connection_payment_keyboard(request_id: str, *, lang: str = "en") -> InlineKeyboardMarkup:
     """Payment buttons presented to requester once accepted (Section 7, Step 3 & 4)."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [ibtn("Continue to Payment", f"conn:pay:{request_id}", emoji="💳", style="success")],
-            [ibtn("Cancel", f"conn:cancel_pay:{request_id}", emoji="❌", style="danger")],
+            [ibtn(tr_label("Continue to Payment", lang), f"conn:pay:{request_id}", emoji="💳", style="success")],
+            [ibtn(tr_label("Cancel", lang), f"conn:cancel_pay:{request_id}", emoji="❌", style="danger")],
         ]
     )
 
