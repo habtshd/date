@@ -54,6 +54,7 @@ def _hub_text(has_webapp: bool = False) -> str:
     )
 
 
+@router.message(Command("game", "games"))
 async def cmd_games(message: Message, settings: Settings) -> None:
     url = settings.game_webapp_url.strip()
     await rich_answer(

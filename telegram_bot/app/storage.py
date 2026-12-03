@@ -30,16 +30,6 @@ class UserSession:
     posts_cache: list[dict[str, Any]] = field(default_factory=list)
     posts_index: int = 0
     posts_category: str = "All"
-    # Brand-new demonstration flow state
-    language: str = "en"
-    user_state: str = "new"  # new | verified | profile_complete
-    terms_accepted: bool = False
-    photo_file_id: str = ""
-    photo_url: str = ""
-    profile_draft: dict[str, Any] = field(default_factory=dict)
-    preferences_draft: dict[str, Any] = field(default_factory=dict)
-    matches_cache: list[dict[str, Any]] = field(default_factory=list)
-    matches_index: int = 0
 
     @property
     def is_authenticated(self) -> bool:
@@ -47,11 +37,7 @@ class UserSession:
 
     @property
     def is_verified(self) -> bool:
-        return self.verification_status.upper() == "VERIFIED" or self.user_state == "verified"
-
-    @property
-    def is_profile_complete(self) -> bool:
-        return self.user_state == "profile_complete"
+        return self.verification_status.upper() == "VERIFIED"
 
 
 class SessionStore:

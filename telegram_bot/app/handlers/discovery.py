@@ -164,6 +164,7 @@ async def load_and_show_feed(
     )
 
 
+@router.message(Command("discover"))
 async def cmd_discover(
     message: Message,
     state: FSMContext,

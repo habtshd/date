@@ -88,6 +88,7 @@ async def render_my_profile(
     await rich_answer(target, text, reply_markup=profile_actions_keyboard(is_verified=session.is_verified))
 
 
+@router.message(Command("profile"))
 async def show_my_profile(
     message: Message,
     state: FSMContext,

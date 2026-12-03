@@ -13,7 +13,6 @@ from aiogram.types import BotCommand
 
 from .api_client import BackendApiClient
 from .config import Settings, get_settings
-from .constants import BOT_COMMANDS
 from .handlers import register_routers
 from .handlers.helpers import _delete_message_best_effort, _handle_callback_query
 from .storage import SessionStore
@@ -22,9 +21,24 @@ from .ws_listener import WebSocketManager
 
 
 async def register_bot_commands(bot: Bot) -> None:
-    """Register the exact 5 slash commands (/start, /explore, /verify, /terms, /help)."""
+    """Register slash commands shown in the Telegram client command menu."""
     await bot.set_my_commands(
-        [BotCommand(command=cmd, description=desc) for cmd, desc in BOT_COMMANDS]
+        [
+            BotCommand(command="start", description="Welcome & Main Menu"),
+            BotCommand(command="menu", description="Open Main Menu"),
+            BotCommand(command="discover", description="Explore People"),
+            BotCommand(command="game", description="Play Dating Games & Icebreakers"),
+            BotCommand(command="matches", description="Incoming Requests & Connections"),
+            BotCommand(command="chats", description="Open Private Chats"),
+            BotCommand(command="profile", description="My Account & Profile"),
+            BotCommand(command="verify", description="Fayda National ID Verification"),
+            BotCommand(command="myid", description="Show your Telegram ID"),
+            BotCommand(command="notifications", description="View alerts"),
+            BotCommand(command="settings", description="Privacy, blocks & settings"),
+            BotCommand(command="cancel", description="Cancel current action"),
+            BotCommand(command="unregister", description="Leave Agar & Delete Account"),
+            BotCommand(command="help", description="Help & Information Guides"),
+        ]
     )
 
 

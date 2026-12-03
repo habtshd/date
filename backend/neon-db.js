@@ -162,11 +162,9 @@ async function ensureSchema() {
       max_age          INT DEFAULT 35,
       preferred_city   TEXT,
       preferred_gender TEXT,
-      preferences_json JSONB DEFAULT '{}'::jsonb,
       updated_at       TIMESTAMPTZ DEFAULT NOW()
     )
   `);
-  await safeQuery(`ALTER TABLE user_preferences_data ADD COLUMN IF NOT EXISTS preferences_json JSONB DEFAULT '{}'::jsonb`);
 
   await query(`
     CREATE TABLE IF NOT EXISTS photo_data (
@@ -489,7 +487,7 @@ async function upsertProfile(profileData) {
       bio                    = COALESCE(EXCLUDED.bio, profile_data.bio),
       relationship_goal      = COALESCE(EXCLUDED.relationship_goal, profile_data.relationship_goal),
       fayda_locked           = EXCLUDED.fayda_locked OR profile_data.fayda_locked,
-      extra_details          = COALESCE(profile_data.extra_details, '{}'::jsonb) || EXCLUDED.extra_details,
+      extra_details          = profile_data.extra_details || EXCLUDED.extra_details,
       updated_at             = NOW()
   `,
     [
@@ -536,17 +534,15 @@ async function setUserInterests(userId, interests) {
 // ─── Preferences ─────────────────────────────────────────────────────────────
 async function upsertPreferences(userId, prefs) {
   if (!pool || !userId) return;
-  const jsonPayload = { ...(prefs || {}) };
   await query(
     `
-    INSERT INTO user_preferences_data (user_id, min_age, max_age, preferred_city, preferred_gender, preferences_json, updated_at)
-    VALUES ($1,$2,$3,$4,$5,$6,NOW())
+    INSERT INTO user_preferences_data (user_id, min_age, max_age, preferred_city, preferred_gender, updated_at)
+    VALUES ($1,$2,$3,$4,$5,NOW())
     ON CONFLICT (user_id) DO UPDATE SET
       min_age          = COALESCE(EXCLUDED.min_age, user_preferences_data.min_age),
       max_age          = COALESCE(EXCLUDED.max_age, user_preferences_data.max_age),
       preferred_city   = COALESCE(EXCLUDED.preferred_city, user_preferences_data.preferred_city),
       preferred_gender = COALESCE(EXCLUDED.preferred_gender, user_preferences_data.preferred_gender),
-      preferences_json = COALESCE(user_preferences_data.preferences_json, '{}'::jsonb) || EXCLUDED.preferences_json,
       updated_at       = NOW()
   `,
     [
@@ -555,7 +551,6 @@ async function upsertPreferences(userId, prefs) {
       prefs.maxAge ?? 35,
       prefs.preferredCity ?? null,
       prefs.preferredGender ?? null,
-      JSON.stringify(jsonPayload),
     ]
   );
 }
@@ -957,9 +952,7 @@ async function hydrateStateFromNeon(state, postsArr) {
 
     const prefsRes = await query('SELECT * FROM user_preferences_data');
     for (const row of prefsRes.rows) {
-      const extraPrefs = row.preferences_json && typeof row.preferences_json === 'object' ? row.preferences_json : {};
       state.preferences.set(row.user_id, {
-        ...extraPrefs,
         minAge: row.min_age ?? 18,
         maxAge: row.max_age ?? 35,
         preferredCity: row.preferred_city || 'Addis Ababa',
