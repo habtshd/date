@@ -7,6 +7,7 @@ from .auth import router as auth_router
 from .chat import router as chat_router
 from .common import router as common_router
 from .discovery import router as discovery_router
+from .flow import router as flow_router
 from .games import router as games_router
 from .matches import router as matches_router
 from .notifications import router as notifications_router
@@ -26,7 +27,8 @@ from .helpers import (
 
 
 def register_routers(dp: Dispatcher) -> None:
-    """Register all feature routers in priority order."""
+    """Register all feature routers in priority order (new flow router first)."""
+    dp.include_router(flow_router)
     dp.include_router(common_router)
     dp.include_router(admin_router)
     dp.include_router(auth_router)

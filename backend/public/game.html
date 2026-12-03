@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Agar Sparks — Mini Game</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #0f0a1a;
+      --card: #1b132e;
+      --card-border: rgba(255, 255, 255, 0.1);
+      --accent: #ff4d8d;
+      --accent2: #ffb703;
+      --text: #f8f7ff;
+      --muted: #a69ec4;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    body {
+      margin: 0;
+      padding: 12px 14px 28px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #241442 0%, var(--bg) 70%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .brand { font-size: 18px; font-weight: 800; letter-spacing: 0.3px; }
+    .brand span { color: var(--accent); }
+    .pill {
+      background: rgba(255, 77, 141, 0.18);
+      border: 1px solid rgba(255, 77, 141, 0.45);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #ffd1e3;
+    }
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .tab {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      color: var(--muted);
+      padding: 9px 4px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 700;
+      text-align: center;
+      cursor: pointer;
+    }
+    .tab.active {
+      background: linear-gradient(135deg, #ff4d8d, #c9184a);
+      color: #fff;
+      border-color: transparent;
+      box-shadow: 0 4px 14px rgba(255, 77, 141, 0.35);
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 18px;
+      padding: 14px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+    }
+    .stats-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 10px;
+      color: #e4ddf7;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      border-radius: 14px;
+      background: linear-gradient(180deg, #160e29 0%, #26143d 100%);
+      touch-action: none;
+    }
+    .btn {
+      width: 100%;
+      margin-top: 10px;
+      padding: 12px;
+      border: none;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #ff4d8d, #ff758f);
+      color: #fff;
+      font-size: 15px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .btn:disabled { opacity: 0.55; }
+    /* Memory Grid */
+    .mem-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .mem-cell {
+      aspect-ratio: 1;
+      border-radius: 12px;
+      background: #2b1e4a;
+      border: 1px solid rgba(255,255,255,0.12);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 26px;
+      cursor: pointer;
+      transition: transform 0.15s ease, background 0.2s ease;
+    }
+    .mem-cell.flipped, .mem-cell.matched {
+      background: linear-gradient(135deg, #3c1e5c, #5b2375);
+      border-color: var(--accent);
+      transform: scale(1.03);
+    }
+    .mem-cell.matched { opacity: 0.72; border-color: #38b000; }
+    /* Wheel */
+    .wheel-wrap { text-align: center; padding: 6px 0; }
+    .pointer { font-size: 24px; line-height: 1; margin-bottom: -6px; position: relative; z-index: 2; }
+    .wheel-result { margin-top: 10px; font-size: 15px; font-weight: 700; min-height: 22px; color: var(--accent2); }
+    /* Leaderboard */
+    .lb-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 12px;
+      background: rgba(255,255,255,0.04);
+      border-radius: 12px;
+      margin-bottom: 8px;
+      font-size: 14px;
+    }
+    .lb-rank { font-weight: 800; color: var(--accent2); margin-right: 8px; }
+    .lb-score { font-weight: 800; color: #ff85b3; }
+    .hint { font-size: 12px; color: var(--muted); text-align: center; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">💖 <span>Agar</span> Sparks</div>
+    <div class="pill" id="totalSparks">✨ 0 Sparks</div>
+  </div>
+
+  <div class="tabs">
+    <div class="tab active" data-tab="catcher">💖 Catcher</div>
+    <div class="tab" data-tab="memory">🃏 Memory</div>
+    <div class="tab" data-tab="wheel">🎡 Wheel</div>
+    <div class="tab" data-tab="leaders">🏆 Top</div>
+  </div>
+
+  <!-- Game 1: Heart Catcher -->
+  <div class="panel active" id="panel-catcher">
+    <div class="card">
+      <div class="stats-row">
+        <span id="catchScore">Score: 0</span>
+        <span id="catchCombo">Combo: x1</span>
+        <span id="catchLives">❤️❤️❤️</span>
+      </div>
+      <canvas id="catchCanvas" width="340" height="360"></canvas>
+      <button class="btn" id="catchStartBtn">▶ Start Heart Catcher</button>
+      <div class="hint">Drag anywhere on the game board to catch 💖 ☕ 👑 and dodge 💔!</div>
+    </div>
+  </div>
+
+  <!-- Game 2: Memory Match -->
+  <div class="panel" id="panel-memory">
+    <div class="card">
+      <div class="stats-row">
+        <span id="memMoves">Moves: 0</span>
+        <span id="memPairs">Pairs: 0 / 8</span>
+      </div>
+      <div class="mem-grid" id="memGrid"></div>
+      <button class="btn" id="memResetBtn">🔄 New Memory Board</button>
+    </div>
+  </div>
+
+  <!-- Game 3: Spin Wheel -->
+  <div class="panel" id="panel-wheel">
+    <div class="card wheel-wrap">
+      <div class="pointer">🔻</div>
+      <canvas id="wheelCanvas" width="280" height="280" style="max-width:280px;margin:0 auto;background:transparent;"></canvas>
+      <div class="wheel-result" id="wheelResult">Tap Spin to win Sparks!</div>
+      <button class="btn" id="wheelSpinBtn">🎡 Spin the Spark Wheel</button>
+    </div>
+  </div>
+
+  <!-- Tab 4: Leaderboard -->
+  <div class="panel" id="panel-leaders">
+    <div class="card">
+      <div class="stats-row"><span>🏆 Neon Global Leaderboard</span><span id="lbPlayer">Player</span></div>
+      <div id="lbList"><div class="hint">Loading scores...</div></div>
+      <button class="btn" id="lbRefreshBtn">🔄 Refresh Leaderboard</button>
+    </div>
+  </div>
+
+  <script>
+    const tg = window.Telegram?.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+    }
+
+    const tgUser = tg?.initDataUnsafe?.user || {};
+    const playerId = String(tgUser.id || localStorage.getItem('agar_player_id') || ('guest-' + Math.random().toString(36).slice(2, 8)));
+    localStorage.setItem('agar_player_id', playerId);
+    const playerName = tgUser.first_name
+      ? (tgUser.first_name + (tgUser.username ? ' (@' + tgUser.username + ')' : ''))
+      : 'Guest Player';
+    document.getElementById('lbPlayer').textContent = tgUser.first_name || 'Guest';
+
+    let totalSparks = Number(localStorage.getItem('agar_sparks') || 0);
+    function updateTotalUI() {
+      document.getElementById('totalSparks').textContent = `✨ ${totalSparks} Sparks`;
+      localStorage.setItem('agar_sparks', String(totalSparks));
+    }
+    updateTotalUI();
+
+    async function saveScoreToNeon(game, points) {
+      if (points <= 0) return;
+      totalSparks += points;
+      updateTotalUI();
+      try {
+        await fetch('/api/v1/games/score', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            telegramId: tgUser.id ? String(tgUser.id) : null,
+            playerId,
+            playerName,
+            game,
+            points,
+          }),
+        });
+      } catch (e) {
+        // Offline / local preview fallback
+      }
+    }
+
+    function haptic(type = 'light') {
+      try { tg?.HapticFeedback?.impactOccurred(type); } catch {}
+    }
+
+    // Tabs
+    document.querySelectorAll('.tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
+        tab.classList.add('active');
+        document.getElementById('panel-' + tab.dataset.tab).classList.add('active');
+        if (tab.dataset.tab === 'leaders') loadLeaderboard();
+      });
+    });
+
+    // ================= GAME 1: HEART CATCHER =================
+    const catchCanvas = document.getElementById('catchCanvas');
+    const cctx = catchCanvas.getContext('2d');
+    let catcherRunning = false;
+    let basketX = 170;
+    let catchScore = 0;
+    let catchCombo = 1;
+    let catchLives = 3;
+    let items = [];
+    let particles = [];
+    let spawnTimer = 0;
+    let animId = null;
+
+    const ITEM_TYPES = [
+      { emoji: '💖', pts: 10, weight: 45 },
+      { emoji: '☕', pts: 15, weight: 30 },
+      { emoji: '👑', pts: 30, weight: 10 },
+      { emoji: '💔', pts: -1, weight: 22 },
+    ];
+
+    function pickItemType() {
+      const sum = ITEM_TYPES.reduce((a, b) => a + b.weight, 0);
+      let r = Math.random() * sum;
+      for (const it of ITEM_TYPES) {
+        if ((r -= it.weight) <= 0) return it;
+      }
+      return ITEM_TYPES[0];
+    }
+
+    function updateCatchHUD() {
+      document.getElementById('catchScore').textContent = `Score: ${catchScore}`;
+      document.getElementById('catchCombo').textContent = `Combo: x${catchCombo}`;
+      document.getElementById('catchLives').textContent = '❤️'.repeat(Math.max(0, catchLives)) || '💀';
+    }
+
+    function moveBasket(clientX) {
+      const rect = catchCanvas.getBoundingClientRect();
+      const scaleX = catchCanvas.width / rect.width;
+      basketX = Math.max(32, Math.min(catchCanvas.width - 32, (clientX - rect.left) * scaleX));
+    }
+    catchCanvas.addEventListener('pointerdown', (e) => moveBasket(e.clientX));
+    catchCanvas.addEventListener('pointermove', (e) => { if (e.buttons || e.pointerType === 'touch') moveBasket(e.clientX); });
+    catchCanvas.addEventListener('touchmove', (e) => { e.preventDefault(); moveBasket(e.touches[0].clientX); }, { passive: false });
+
+    function drawCatchFrame() {
+      cctx.clearRect(0, 0, catchCanvas.width, catchCanvas.height);
+
+      // Basket
+      cctx.fillStyle = '#ff4d8d';
+      cctx.beginPath();
+      cctx.roundRect(basketX - 34, catchCanvas.height - 34, 68, 20, 10);
+      cctx.fill();
+      cctx.font = '16px sans-serif';
+      cctx.textAlign = 'center';
+      cctx.fillText('🫶', basketX, catchCanvas.height - 19);
+
+      // Items
+      spawnTimer++;
+      if (spawnTimer > 28) {
+        spawnTimer = 0;
+        const t = pickItemType();
+        items.push({
+          x: 24 + Math.random() * (catchCanvas.width - 48),
+          y: -15,
+          vy: 2.3 + Math.min(3.0, catchScore / 150) + Math.random() * 1.2,
+          emoji: t.emoji,
+          pts: t.pts,
+        });
+      }
+
+      cctx.font = '26px sans-serif';
+      for (let i = items.length - 1; i >= 0; i--) {
+        const it = items[i];
+        it.y += it.vy;
+        cctx.fillText(it.emoji, it.x, it.y);
+
+        // Catch collision
+        if (it.y >= catchCanvas.height - 38 && it.y <= catchCanvas.height - 10 && Math.abs(it.x - basketX) < 40) {
+          if (it.pts < 0) {
+            catchLives--;
+            catchCombo = 1;
+            haptic('heavy');
+          } else {
+            const gained = it.pts * catchCombo;
+            catchScore += gained;
+            catchCombo = Math.min(5, catchCombo + 1);
+            haptic('light');
+            for (let p = 0; p < 6; p++) {
+              particles.push({ x: it.x, y: it.y, vx: (Math.random() - 0.5) * 4, vy: -Math.random() * 3, life: 20 });
+            }
+          }
+          items.splice(i, 1);
+          updateCatchHUD();
+          continue;
+        }
+        if (it.y > catchCanvas.height + 20) {
+          if (it.pts > 0) catchCombo = 1;
+          items.splice(i, 1);
+          updateCatchHUD();
+        }
+      }
+
+      // Particles
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life--;
+        cctx.fillStyle = `rgba(255, 183, 3, ${p.life / 20})`;
+        cctx.beginPath();
+        cctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+        cctx.fill();
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+
+      if (catchLives <= 0) {
+        catcherRunning = false;
+        cctx.fillStyle = 'rgba(15, 10, 26, 0.78)';
+        cctx.fillRect(0, 0, catchCanvas.width, catchCanvas.height);
+        cctx.fillStyle = '#fff';
+        cctx.font = 'bold 24px sans-serif';
+        cctx.fillText('Game Over!', catchCanvas.width / 2, 160);
+        cctx.font = 'bold 18px sans-serif';
+        cctx.fillStyle = '#ffb703';
+        cctx.fillText(`+${catchScore} Sparks Saved!`, catchCanvas.width / 2, 195);
+        document.getElementById('catchStartBtn').textContent = '🔄 Play Again';
+        document.getElementById('catchStartBtn').disabled = false;
+        saveScoreToNeon('catcher', catchScore);
+        return;
+      }
+
+      if (catcherRunning) animId = requestAnimationFrame(drawCatchFrame);
+    }
+
+    document.getElementById('catchStartBtn').addEventListener('click', () => {
+      if (animId) cancelAnimationFrame(animId);
+      catchScore = 0;
+      catchCombo = 1;
+      catchLives = 3;
+      items = [];
+      particles = [];
+      catcherRunning = true;
+      updateCatchHUD();
+      document.getElementById('catchStartBtn').textContent = 'Playing...';
+      document.getElementById('catchStartBtn').disabled = true;
+      drawCatchFrame();
+    });
+
+    // ================= GAME 2: MEMORY MATCH =================
+    const MEM_ICONS = ['☕', '🌹', '🏔️', '💎', '🎵', '🦁', '💖', '✨'];
+    let memFlipped = [];
+    let memMoves = 0;
+    let memPairs = 0;
+    let memLock = false;
+
+    function initMemory() {
+      const grid = document.getElementById('memGrid');
+      grid.innerHTML = '';
+      memFlipped = [];
+      memMoves = 0;
+      memPairs = 0;
+      memLock = false;
+      document.getElementById('memMoves').textContent = 'Moves: 0';
+      document.getElementById('memPairs').textContent = 'Pairs: 0 / 8';
+
+      const deck = [...MEM_ICONS, ...MEM_ICONS].sort(() => Math.random() - 0.5);
+      deck.forEach((icon) => {
+        const cell = document.createElement('div');
+        cell.className = 'mem-cell';
+        cell.dataset.icon = icon;
+        cell.textContent = '❓';
+        cell.addEventListener('click', () => onMemClick(cell));
+        grid.appendChild(cell);
+      });
+    }
+
+    function onMemClick(cell) {
+      if (memLock || cell.classList.contains('flipped') || cell.classList.contains('matched')) return;
+      haptic('light');
+      cell.classList.add('flipped');
+      cell.textContent = cell.dataset.icon;
+      memFlipped.push(cell);
+
+      if (memFlipped.length === 2) {
+        memMoves++;
+        document.getElementById('memMoves').textContent = `Moves: ${memMoves}`;
+        const [a, b] = memFlipped;
+        if (a.dataset.icon === b.dataset.icon) {
+          a.classList.add('matched');
+          b.classList.add('matched');
+          memFlipped = [];
+          memPairs++;
+          document.getElementById('memPairs').textContent = `Pairs: ${memPairs} / 8`;
+          haptic('medium');
+          if (memPairs === 8) {
+            const bonus = Math.max(20, 80 - memMoves * 2);
+            saveScoreToNeon('memory', bonus);
+            setTimeout(() => alert(`🎉 Matched all 8 pairs in ${memMoves} moves! +${bonus} Sparks!`), 200);
+          }
+        } else {
+          memLock = true;
+          setTimeout(() => {
+            a.classList.remove('flipped');
+            b.classList.remove('flipped');
+            a.textContent = '❓';
+            b.textContent = '❓';
+            memFlipped = [];
+            memLock = false;
+          }, 650);
+        }
+      }
+    }
+    document.getElementById('memResetBtn').addEventListener('click', initMemory);
+    initMemory();
+
+    // ================= GAME 3: SPIN WHEEL =================
+    const wheelCanvas = document.getElementById('wheelCanvas');
+    const wctx = wheelCanvas.getContext('2d');
+    const SEGMENTS = [
+      { label: '+10 ✨', pts: 10, color: '#ff4d8d' },
+      { label: '+25 ☕', pts: 25, color: '#7209b7' },
+      { label: '+5 💖', pts: 5, color: '#3a0ca3' },
+      { label: '+100 💎', pts: 100, color: '#f72585' },
+      { label: '+15 🌹', pts: 15, color: '#4361ee' },
+      { label: '+50 👑', pts: 50, color: '#ffb703' },
+    ];
+    let wheelAngle = 0;
+    let wheelSpinning = false;
+
+    function drawWheel(angle) {
+      const cx = wheelCanvas.width / 2;
+      const cy = wheelCanvas.height / 2;
+      const r = 128;
+      const arc = (Math.PI * 2) / SEGMENTS.length;
+      wctx.clearRect(0, 0, wheelCanvas.width, wheelCanvas.height);
+
+      SEGMENTS.forEach((seg, i) => {
+        const start = angle + i * arc;
+        wctx.beginPath();
+        wctx.moveTo(cx, cy);
+        wctx.arc(cx, cy, r, start, start + arc);
+        wctx.fillStyle = seg.color;
+        wctx.fill();
+        wctx.strokeStyle = '#0f0a1a';
+        wctx.lineWidth = 3;
+        wctx.stroke();
+
+        wctx.save();
+        wctx.translate(cx, cy);
+        wctx.rotate(start + arc / 2);
+        wctx.fillStyle = '#fff';
+        wctx.font = 'bold 14px sans-serif';
+        wctx.textAlign = 'right';
+        wctx.fillText(seg.label, r - 14, 5);
+        wctx.restore();
+      });
+    }
+    drawWheel(wheelAngle);
+
+    document.getElementById('wheelSpinBtn').addEventListener('click', () => {
+      if (wheelSpinning) return;
+      wheelSpinning = true;
+      haptic('medium');
+      document.getElementById('wheelResult').textContent = 'Spinning...';
+      const spinAmount = Math.PI * 8 + Math.random() * Math.PI * 4;
+      const startAngle = wheelAngle;
+      const duration = 2600;
+      const startTime = performance.now();
+
+      function tick(now) {
+        const t = Math.min(1, (now - startTime) / duration);
+        const ease = 1 - Math.pow(1 - t, 3);
+        wheelAngle = startAngle + spinAmount * ease;
+        drawWheel(wheelAngle);
+        if (t < 1) {
+          requestAnimationFrame(tick);
+        } else {
+          wheelSpinning = false;
+          const arc = (Math.PI * 2) / SEGMENTS.length;
+          // Pointer is at top (-Math.PI/2)
+          const norm = ((-Math.PI / 2 - wheelAngle) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+          const idx = Math.floor(norm / arc) % SEGMENTS.length;
+          const prize = SEGMENTS[idx];
+          document.getElementById('wheelResult').textContent = `🎉 Won ${prize.label}!`;
+          saveScoreToNeon('wheel', prize.pts);
+        }
+      }
+      requestAnimationFrame(tick);
+    });
+
+    // ================= TAB 4: LEADERBOARD =================
+    async function loadLeaderboard() {
+      const box = document.getElementById('lbList');
+      try {
+        const res = await fetch('/api/v1/games/leaderboard');
+        const data = await res.json();
+        const rows = data.leaderboard || [];
+        if (!rows.length) {
+          box.innerHTML = '<div class="hint">No scores yet — play a game to claim #1!</div>';
+          return;
+        }
+        box.innerHTML = rows.map((r, i) => `
+          <div class="lb-item">
+            <div><span class="lb-rank">#${i + 1}</span> ${String(r.playerName || 'Member').replace(/[<>&]/g, '')}</div>
+            <div class="lb-score">✨ ${r.totalScore}</div>
+          </div>
+        `).join('');
+      } catch {
+        box.innerHTML = '<div class="hint">Could not load leaderboard.</div>';
+      }
+    }
+    document.getElementById('lbRefreshBtn').addEventListener('click', loadLeaderboard);
+  </script>
+</body>
+</html>

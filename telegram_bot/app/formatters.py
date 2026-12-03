@@ -673,3 +673,215 @@ def format_my_account_hub(profile: dict[str, Any], user: dict[str, Any], photo_p
         "<i>Select an option below to manage your profile, photos, requests, and connections:</i>"
     )
 
+
+# ---------------------------------------------------------------------------
+# Brand-New Flowchart Formatters (using template pe() & rich HTML styling)
+# ---------------------------------------------------------------------------
+
+def format_flow_welcome(lang: str = "en") -> str:
+    if lang == "am":
+        return (
+            f"{pe('💖')} <b>እንኳን ወደ Agar Dating በደህና መጡ!</b> {pe('🇪🇹')}\n\n"
+            "• <b>እውነተኛ መገለጫዎች:—</b> 18+ የተረጋገጡ አባላት\n"
+            "• <b>ብልህ ማጣመር:—</b> በዕድሜ፣ ቦታ፣ ሃይማኖት፣ ሥራ እና ግብ\n"
+            "• <b>ግላዊነት:—</b> ሚስጥራዊ ምርጫዎች በመገለጫ ላይ አይታዩም\n\n"
+            f"{pe('🌐')} <i>ቋንቋዎን ይምረጡ:-</i>"
+        )
+    return (
+        f"{pe('💖')} <b>Welcome to Agar Dating</b> {pe('🇪🇹')}\n\n"
+        "• <b>Real Connections:—</b> 18+ Ethiopian dating &amp; serious matching\n"
+        "• <b>Smart Filters:—</b> Match by age, physical, work, location, goal &amp; religion\n"
+        "• <b>Photo Unlock:—</b> Verify with a photo to unlock clear profile photos\n\n"
+        f"{pe('🌐')} <i>Choose your language below to begin:-</i>"
+    )
+
+
+def format_flow_verify_prompt(lang: str = "en", onboarding_mode: bool = True) -> str:
+    if lang == "am":
+        skip_note = "\n• <b>Skip:—</b> ያለ ማረጋገጫ መቀጠል ይችላሉ (ፎቶዎች ተቆልፈዋል)" if onboarding_mode else ""
+        return (
+            f"{pe('🪪')} <b>መለያዎን ያረጋግጡ (Verify)</b>\n\n"
+            "እባክዎ የራስዎን ግልጽ ፎቶ ይላኩ።\n"
+            f"• {pe('✅')} <b>Verified:—</b> የማረጋገጫ ባጅ እና ፎቶዎች ይከፈታሉ{skip_note}"
+        )
+    skip_note = "\n• <b>Skip:—</b> Continue as Unverified (photos stay locked)" if onboarding_mode else ""
+    return (
+        f"{pe('🪪')} <b>Verify Your Account</b>\n\n"
+        "Upload a clear photo of yourself to become <b>Verified</b>.\n\n"
+        f"• {pe('✅')} <b>Verified:—</b> Unlocks badge &amp; clear photos across Explore &amp; Matches"
+        f"{skip_note}"
+    )
+
+
+def format_flow_profile_card(
+    profile: dict[str, Any],
+    idx: int,
+    total: int,
+    *,
+    viewer_is_verified: bool,
+    mode_label: str = "Explore",
+) -> str:
+    name = escape(str(profile.get("name") or profile.get("firstName") or "Member"))
+    age = profile.get("age")
+    age_text = f", {age}" if age else ""
+    loc = escape(str(profile.get("location") or profile.get("city") or "Ethiopia"))
+    cand_verified = bool(profile.get("is_verified") or profile.get("isVerified"))
+    badge = f" {pe('✅')}" if cand_verified else ""
+
+    lines = [
+        f"{pe('👑')} <b>{name}{age_text}</b>{badge}  •  📍 {loc}",
+    ]
+    details: list[str] = []
+    if profile.get("religion"):
+        details.append(f"⛪ <b>Religion:</b> {escape(str(profile['religion']))}")
+    work_status = str(profile.get("work_status") or profile.get("workStatus") or "")
+    work = str(profile.get("work") or profile.get("jobName") or "")
+    if work or work_status:
+        work_txt = work if work else work_status
+        details.append(f"💼 <b>Work:</b> {escape(work_txt)}")
+    if profile.get("salary"):
+        try:
+            sal = int(float(profile["salary"]))
+            details.append(f"💰 <b>Salary:</b> {sal:,}+ ETB")
+        except (TypeError, ValueError):
+            pass
+    phys_bits: list[str] = []
+    if profile.get("height"):
+        phys_bits.append(f"{profile['height']}m")
+    if profile.get("skin"):
+        phys_bits.append(str(profile["skin"]))
+    if profile.get("body"):
+        phys_bits.append(str(profile["body"]))
+    if phys_bits:
+        details.append(f"📏 <b>Physical:</b> {escape(' · '.join(phys_bits))}")
+    goal = profile.get("goal") or profile.get("relationshipGoal")
+    if goal:
+        details.append(f"{pe('🎯')} <b>Goal:</b> {escape(str(goal))}")
+
+    if details:
+        lines.append("\n".join(details))
+
+    bio = str(profile.get("bio") or "").strip()
+    if bio:
+        lines.append(f"\n<blockquote>{escape(bio)}</blockquote>")
+
+    if not viewer_is_verified:
+        lines.append(f"\n{pe('🔒')} <b>Photos Locked</b> — <i>Verify your account to unlock photos.</i>")
+    else:
+        lines.append(f"\n{pe('🔓')} <b>Photos Unlocked</b>")
+
+    lines.append(f"\n<code>{escape(mode_label)} {idx + 1} of {total}</code>")
+    return "\n".join(lines)
+
+
+def format_flow_terms(*, is_verified: bool, lang: str = "en") -> str:
+    status_line = (
+        f"{pe('✅')} <b>Status: Verified</b> — Badge active &amp; photos unlocked"
+        if is_verified
+        else f"{pe('🔒')} <b>Status: Unverified</b> — Photos locked until verified"
+    )
+    if lang == "am":
+        return (
+            f"{pe('📜')} <b>ውሎች እና ሁኔታዎች (Terms)</b>\n\n"
+            f"• {status_line}\n\n"
+            "1. <b>18+ ብቻ:—</b> አባል ለመሆን ቢያንስ 18 ዓመት መሆን አለብዎት።\n"
+            "2. <b>ማረጋገጫ:—</b> ፎቶ መላክ ፎቶዎችን ይከፍታል።\n"
+            "3. <b>ግላዊነት:—</b> ሚስጥራዊ ምርጫዎች በመገለጫ ላይ በፍጹም አይታዩም።\n"
+            "4. <b>አክብሮት:—</b> ማንኛውም ትንኮሳ ወይም የውሸት መረጃ ይታገዳል።\n\n"
+            "<i>ለመቀጠል <b>Agree</b> ይጫኑ ወይም ወደ መነሻ ለመመለስ <b>Disagree</b> ይጫኑ:-</i>"
+        )
+    return (
+        f"{pe('📜')} <b>Terms &amp; Conditions</b>\n\n"
+        f"• {status_line}\n\n"
+        "<b>1. 18+ Only:—</b> You confirm you are at least 18 years old.\n"
+        "<b>2. Verification:—</b> Uploading a verification photo unlocks profile photos.\n"
+        "<b>3. Privacy:—</b> Sensitive filters are strictly private and never shown on profiles.\n"
+        "<b>4. Respect:—</b> Harassment, fake accounts, or abuse result in permanent removal.\n\n"
+        "<blockquote>Agree to continue to Bio, or Disagree to go to the Main Menu.</blockquote>"
+    )
+
+
+def format_flow_bio_prompt(lang: str = "en") -> str:
+    if lang == "am":
+        return (
+            f"{pe('✏️')} <b>ስለራስዎ አጭር መግለጫ (Bio — አማራጭ)</b>\n\n"
+            "ስለራስዎ፣ ስለሚወዷቸው ነገሮች ወይም ስለሚፈልጉት ግንኙነት አጭር ጽሑፍ ይጻፉ፣ ወይም <b>Skip</b> ይጫኑ።"
+        )
+    return (
+        f"{pe('✏️')} <b>Bio (Optional)</b>\n\n"
+        "Write a short bio about yourself and what you are looking for, or tap <b>Skip</b>."
+    )
+
+
+def format_flow_congrats(is_verified: bool = False, lang: str = "en") -> str:
+    badge = f"{pe('✅')} Verified" if is_verified else f"{pe('🔒')} Unverified"
+    if lang == "am":
+        return (
+            f"{pe('🎉')} {pe('✨')} <b>እንኳን ደስ አለዎት!</b> {pe('💖')} {pe('🇪🇹')}\n\n"
+            f"የAgar መገለጫዎ ተጠናቋል! ({badge})"
+        )
+    return (
+        f"{pe('🎉')} {pe('✨')} <b>Congratulations! Your profile is complete!</b> {pe('💖')} {pe('🇪🇹')}\n\n"
+        f"Status: {badge} — Taking you to your Main Menu..."
+    )
+
+
+def format_flow_main_menu(
+    *,
+    is_verified: bool,
+    profile: dict[str, Any] | None = None,
+    lang: str = "en",
+) -> str:
+    prof = profile or {}
+    name = escape(str(prof.get("name") or prof.get("firstName") or "Member"))
+    status_label = (
+        f"{pe('✅')} <b>Verified</b> — Badge active · Photos unlocked"
+        if is_verified
+        else f"{pe('🔒')} <b>Unverified</b> — Photos locked (Tap Verify to unlock)"
+    )
+    if lang == "am":
+        return (
+            f"{pe('🏠')} <b>Agar — ዋና ማውጫ (Home)</b> {pe('🇪🇹')}\n\n"
+            f"• <b>ተጠቃሚ:—</b> {name}\n"
+            f"• <b>ሁኔታ:—</b> {status_label}\n\n"
+            f"{pe('✨')} <i>ከታች ያለውን አማራጭ ይምረጡ:-</i>"
+        )
+    return (
+        f"{pe('🏠')} <b>Agar — Main Menu</b> {pe('🇪🇹')}\n\n"
+        f"• <b>Member:—</b> {name}\n"
+        f"• <b>Status:—</b> {status_label}\n\n"
+        f"• {pe('💘')} <b>Matches:—</b> Top 5 tailored matches\n"
+        f"• {pe('🔍')} <b>Explore:—</b> Browse profiles\n"
+        f"• {pe('✏️')} <b>Edit Profile:—</b> Update your questions &amp; preferences\n\n"
+        f"{pe('✨')} <i>Choose an option below:-</i>"
+    )
+
+
+def format_flow_help(lang: str = "en") -> str:
+    if lang == "am":
+        return (
+            f"{pe('❓')} <b>የAgar መመሪያ (Help)</b>\n\n"
+            "<b>ትዕዛዞች (5 ብቻ):—</b>\n"
+            "• <code>/start</code> — ጀምር እና ቋንቋ ምረጥ\n"
+            "• <code>/explore</code> — መገለጫዎችን ይመልከቱ\n"
+            "• <code>/verify</code> — ፎቶ በመላክ ያረጋግጡ\n"
+            "• <code>/terms</code> — ውሎች እና ሁኔታዎች\n"
+            "• <code>/help</code> — እገዛ እና መመሪያ\n\n"
+            "<i>መገለጫ፣ ምርጫዎች እና Matches በሂደቱ ውስጥ ይገኛሉ።</i>"
+        )
+    return (
+        f"{pe('❓')} <b>Agar — Help &amp; Guide</b>\n\n"
+        "<b>Commands (5 only):—</b>\n"
+        "• <code>/start</code> — Welcome, language &amp; Main Menu\n"
+        "• <code>/explore</code> — Browse profiles\n"
+        "• <code>/verify</code> — Upload photo to verify &amp; unlock photos\n"
+        "• <code>/terms</code> — View Terms &amp; Conditions\n"
+        "• <code>/help</code> — Help &amp; rules\n\n"
+        "<b>Rules:—</b>\n"
+        "• <b>18+ Only:—</b> Hard age check enforced.\n"
+        "• <b>Matching:—</b> OR within each preference type, AND across types (skipped types ignored).\n"
+        "• <b>Privacy:—</b> Sensitive filters are off by default &amp; never shown on profiles.\n"
+        "• <b>Verification:—</b> Unlocks all profile photos."
+    )
+
+

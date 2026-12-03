@@ -10,9 +10,11 @@ class AuthStates(StatesGroup):
 
 class VerificationStates(StatesGroup):
     waiting_for_fayda_qr = State()
+    waiting_for_photo = State()
 
 
 class OnboardingStates(StatesGroup):
+    # Legacy / extended template states
     waiting_for_first_name = State()
     waiting_for_dob = State()
     waiting_for_gender = State()
@@ -26,6 +28,28 @@ class OnboardingStates(StatesGroup):
     waiting_for_pref_goal = State()
     selecting_interests = State()
     waiting_for_photo = State()
+    # Brand-new demonstration flow states
+    waiting_for_language = State()
+    exploring_preview = State()
+    waiting_for_name = State()
+    waiting_for_age = State()
+    waiting_for_religion = State()
+    waiting_for_work_status = State()
+    waiting_for_job_name = State()
+    waiting_for_salary = State()
+    waiting_for_salary_custom = State()
+    waiting_for_location = State()
+    waiting_for_skin = State()
+    waiting_for_height = State()
+    waiting_for_height_custom = State()
+    waiting_for_body = State()
+    waiting_for_pref_age = State()
+    waiting_for_pref_physical = State()
+    waiting_for_pref_work_money = State()
+    waiting_for_pref_location = State()
+    waiting_for_pref_religion = State()
+    waiting_for_pref_sensitive = State()
+    waiting_for_terms = State()
 
 
 class ChatStates(StatesGroup):
