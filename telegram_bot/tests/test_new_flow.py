@@ -6,16 +6,19 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import BotCommandScopeChat
 
-from app.api_client import BackendApiClient
+from app.api_client import ApiError, BackendApiClient
 from app.bot import create_dispatcher, register_bot_commands
 from app.config import Settings
 from app.constants import (
     BOT_COMMANDS,
+    BOT_COMMANDS_AM,
     MIN_AGE,
     PREF_AGE_OPTIONS,
     PREF_GOAL_OPTIONS,
@@ -35,21 +38,53 @@ from app.formatters import (
     format_flow_terms,
     pe,
 )
+from app.fayda_qr import FaydaQrData, FaydaQrError
 from app.handlers.flow import (
+    _build_profile_payload,
+    _show_explore_card,
+    cb_flow_delete_confirm,
+    cb_flow_delete_prompt,
+    cb_flow_photo_perm_grant,
+    cb_flow_photo_perm_request,
+    cb_flow_start_fresh,
+    cb_home_matches,
+    cb_photo_visibility,
     cb_pref_done,
+    cb_prof_goal,
+    cb_prof_job_custom,
     cb_select_language,
+    cb_skip_verify,
     cb_terms_agree,
     cb_terms_disagree,
     cmd_start,
+    handle_profile_photo,
     handle_verification_photo,
     msg_bio,
     msg_prof_age,
+    msg_prof_job,
 )
 from app.keyboards import (
+    flow_age_keyboard,
+    flow_bio_keyboard,
+    flow_body_keyboard,
+    flow_gender_keyboard,
+    flow_goal_keyboard,
+    flow_height_keyboard,
+    flow_job_name_keyboard,
+    flow_location_keyboard,
     flow_main_menu_keyboard,
+    flow_name_keyboard,
+    flow_photo_privacy_keyboard,
+    flow_pref_age_keyboard,
     flow_pref_religion_keyboard,
     flow_pref_sensitive_keyboard,
+    flow_profile_photo_keyboard,
+    flow_religion_keyboard,
+    flow_salary_keyboard,
+    flow_skin_keyboard,
     flow_terms_keyboard,
+    flow_verify_keyboard,
+    flow_work_keyboard,
     ibtn,
 )
 from app.matching import find_top_matches, sanitize_profile_for_viewer
@@ -76,7 +111,7 @@ def test_five_commands_only_and_constants() -> None:
     assert len(PREF_LOCATION_OPTIONS) == 11
     assert set(PREF_GOAL_OPTIONS) == {"Long term", "Friends", "Marriage", "Partner", "Available for all"}
     assert set(PREF_RELIGION_OPTIONS) == {"Orthodox", "Protestant", "Muslim", "Catholic", "None", "Other"}
-    assert PREF_SENSITIVE_OPTIONS == ("Virgin", "Not virgin")
+    assert PREF_SENSITIVE_OPTIONS == ("Virgin", "Not virgin", "Divorced", "Have baby")
 
 
 @pytest.mark.asyncio
@@ -201,11 +236,42 @@ def test_template_styling_and_keyboards_preserved() -> None:
 
     rel_kb = flow_pref_religion_keyboard(set())
     flat_cbs = [b.callback_data for row in rel_kb.inline_keyboard for b in row]
-    assert "flow:pref:done" in flat_cbs
-    assert "flow:pref:open_sens" in flat_cbs
+    assert "flow:pref:rel_next" in flat_cbs
+    assert "flow:pref:open_sens" not in flat_cbs
 
-    sens_kb = flow_pref_sensitive_keyboard(False, set())
-    assert "OFF (Default)" in sens_kb.inline_keyboard[0][0].text
+    # No Skip buttons on any profile/photo/preference/bio data keyboard
+    for kb in (
+        flow_profile_photo_keyboard(onboarding_mode=True, has_photo=False),
+        flow_name_keyboard("Abebe"),
+        flow_age_keyboard(),
+        flow_gender_keyboard(),
+        flow_religion_keyboard(),
+        flow_work_keyboard(),
+        flow_salary_keyboard(),
+        flow_location_keyboard(),
+        flow_skin_keyboard(),
+        flow_height_keyboard(),
+        flow_body_keyboard(),
+        flow_goal_keyboard(),
+        flow_pref_age_keyboard(),
+        rel_kb,
+        flow_pref_sensitive_keyboard(set()),
+        flow_bio_keyboard(has_bio=False),
+    ):
+        if kb is not None:
+            for row in kb.inline_keyboard:
+                for b in row:
+                    assert "Skip" not in b.text
+                    assert not (b.callback_data or "").startswith("flow:skip:")
+
+    sens_kb = flow_pref_sensitive_keyboard(set())
+    sens_labels = [b.text for row in sens_kb.inline_keyboard for b in row]
+    assert "OFF (Default)" not in " ".join(sens_labels)
+    assert "Virgin" in sens_labels
+    assert "Not virgin" in sens_labels
+    assert "Divorced" in sens_labels
+    assert "Have baby" in sens_labels
+    assert "Done ✅" in sens_labels
 
     menu_kb = flow_main_menu_keyboard(is_verified=False)
     menu_labels = [b.text for row in menu_kb.inline_keyboard for b in row]
@@ -215,6 +281,7 @@ def test_template_styling_and_keyboards_preserved() -> None:
     assert "Edit Profile" in menu_labels
     assert "Help" in menu_labels
     assert "Terms" in menu_labels
+    assert "Delete Account" in menu_labels
 
     card = format_flow_profile_card(
         {"name": "Sara", "age": 24, "location": "Addis Ababa", "sensitive_status": "Virgin"},
@@ -234,7 +301,7 @@ async def test_onboarding_flow_handlers_end_to_end() -> None:
     api.telegram_init = AsyncMock(return_value={})
     api.get_discovery = AsyncMock(return_value=[{"userId": "u1", "firstName": "Hanna", "age": 25, "gender": "FEMALE"}])
     api.upload_photo = AsyncMock(return_value={"url": "https://cdn.example.com/v.jpg"})
-    api.verify_with_photo = AsyncMock(return_value={"status": "VERIFIED", "isVerified": True})
+    api.start_verification = AsyncMock(return_value={"status": "VERIFIED", "isVerified": True, "faydaGender": "MALE"})
     api.save_profile = AsyncMock(return_value={})
     api.save_preferences = AsyncMock(return_value={})
 
@@ -271,19 +338,57 @@ async def test_onboarding_flow_handlers_end_to_end() -> None:
     assert await state.get_state() == OnboardingStates.exploring_preview.state
     assert "Photos Locked" in cb.message.answer.call_args[0][0]
 
-    # 3. Verify photo upload -> Verified
-    photo_msg = make_msg()
-    photo_msg.photo = [SimpleNamespace(file_id="tg-file-123")]
+    # 3a. Non-Fayda image is rejected during Fayda verification (not verified by random upload)
+    fayda_msg = make_msg()
+    fayda_msg.photo = [SimpleNamespace(file_id="tg-fayda-qr")]
     bot = MagicMock()
     bot.get_file = AsyncMock(return_value=SimpleNamespace(file_path="photos/1.jpg"))
     bot.download_file = AsyncMock()
-    await state.set_state(VerificationStates.waiting_for_photo)
-    await handle_verification_photo(photo_msg, state, store, api, bot)
+    await state.set_state(VerificationStates.waiting_for_fayda_qr)
+    with patch("app.handlers.flow.decode_fayda_qr_from_image", side_effect=FaydaQrError("No QR found")):
+        await handle_verification_photo(fayda_msg, state, store, api, bot)
+    sess = await store.get(100)
+    assert sess.is_verified is False
+
+    # 3b. Valid Fayda QR verifies user -> next step is Upload Profile Photo
+    fake_qr = FaydaQrData(
+        fayda_id="1234567890123456",
+        first_name="Abebe",
+        full_name="Abebe Bikila",
+        date_of_birth="1998-05-10",
+        age=28,
+        gender="MALE",
+        address="Addis Ababa",
+        city="Addis Ababa",
+        extracted_fields={"firstName": "Abebe", "fullName": "Abebe Bikila", "age": 28, "gender": "MALE"},
+    )
+    with patch("app.handlers.flow.decode_fayda_qr_from_image", return_value=fake_qr):
+        await handle_verification_photo(fayda_msg, state, store, api, bot)
     sess = await store.get(100)
     assert sess.is_verified is True
     assert sess.user_state == STATE_VERIFIED
+    assert await state.get_state() == OnboardingStates.waiting_for_photo.state
+    api.start_verification.assert_awaited_once()
 
-    # 4. Age < 18 hard check
+    # 3c. Next step: Upload Profile Photo -> asks Public or Private -> asks user's own profile questions first (Religion)
+    profile_photo_msg = make_msg()
+    profile_photo_msg.photo = [SimpleNamespace(file_id="tg-profile-pic")]
+    await handle_profile_photo(profile_photo_msg, state, store, api, bot)
+    sess = await store.get(100)
+    assert sess.photo_file_id == "tg-profile-pic"
+    assert await state.get_state() == OnboardingStates.waiting_for_photo_privacy.state
+
+    cb_vis = MagicMock()
+    cb_vis.from_user = msg.from_user
+    cb_vis.data = "flow:photo:vis:PUBLIC"
+    cb_vis.message = make_msg()
+    cb_vis.answer = AsyncMock()
+    await cb_photo_visibility(cb_vis, state, store, api)
+    sess = await store.get(100)
+    assert sess.photo_visibility == "PUBLIC"
+    assert await state.get_state() == OnboardingStates.waiting_for_religion.state
+
+    # 4. Age < 18 hard check & profile goal finishes user's own profile BEFORE Match Preferences
     underage_msg = make_msg("16")
     await state.set_state(OnboardingStates.waiting_for_age)
     await msg_prof_age(underage_msg, state, store)
@@ -294,7 +399,30 @@ async def test_onboarding_flow_handlers_end_to_end() -> None:
     await msg_prof_age(adult_msg, state, store)
     assert await state.get_state() == OnboardingStates.waiting_for_gender.state
 
-    # 5. Match preferences done -> Terms (shows Verified status) -> Disagree goes Home
+    cb_goal = MagicMock()
+    cb_goal.from_user = msg.from_user
+    cb_goal.data = "flow:prof:goal:Marriage"
+    cb_goal.message = make_msg()
+    cb_goal.answer = AsyncMock()
+    await state.set_state(OnboardingStates.waiting_for_goal)
+    await cb_prof_goal(cb_goal, state, store)
+    assert await state.get_state() == OnboardingStates.waiting_for_pref_age.state
+
+    # 5. Match preferences done requires selection -> then Terms (shows Verified status) -> Disagree goes Home
+    cb_done_empty = MagicMock()
+    cb_done_empty.from_user = msg.from_user
+    cb_done_empty.data = "flow:pref:done"
+    cb_done_empty.message = make_msg()
+    cb_done_empty.answer = AsyncMock()
+    await cb_pref_done(cb_done_empty, state, store, api)
+    cb_done_empty.answer.assert_awaited_once()
+    assert cb_done_empty.message.answer.call_count == 0
+
+    sess = await store.get(100)
+    sess.preferences_draft["religions"] = ["Orthodox"]
+    sess.preferences_draft["sensitive"] = ["Virgin"]
+    await store.save(sess)
+
     cb_done = MagicMock()
     cb_done.from_user = msg.from_user
     cb_done.data = "flow:pref:done"
@@ -331,4 +459,489 @@ async def test_onboarding_flow_handlers_end_to_end() -> None:
     assert final_sess.terms_accepted is True
     assert "Main Menu" in bio_msg.answer.call_args_list[-1][0][0]
 
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_skip_fayda_and_upload_photo_stays_unverified_and_asks_profile_first() -> None:
+    store = SessionStore(":memory:")
+    await store.init()
+    api = MagicMock(spec=BackendApiClient)
+    api.telegram_init = AsyncMock(return_value={})
+    api.upload_photo = AsyncMock(return_value={"url": "https://cdn.example.com/u.jpg"})
+
+    fsm_storage = MemoryStorage()
+    state = FSMContext(storage=fsm_storage, key=StorageKey(bot_id=1, chat_id=200, user_id=200))
+
+    msg_stub = MagicMock()
+    msg_stub.from_user = SimpleNamespace(id=200, username="unver", first_name="Kebede")
+    msg_stub.chat = SimpleNamespace(id=200)
+    msg_stub.answer = AsyncMock(return_value=msg_stub)
+
+    cb_skip = MagicMock()
+    cb_skip.from_user = msg_stub.from_user
+    cb_skip.data = "flow:skip:verify"
+    cb_skip.message = msg_stub
+    cb_skip.answer = AsyncMock()
+    await cb_skip_verify(cb_skip, state, store)
+    assert await state.get_state() == OnboardingStates.waiting_for_photo.state
+
+    # Uploading a profile photo does NOT verify the user (verification is Fayda only)
+    pic = MagicMock()
+    pic.from_user = msg_stub.from_user
+    pic.chat = SimpleNamespace(id=200)
+    pic.photo = [SimpleNamespace(file_id="tg-pic-200")]
+    pic.answer = AsyncMock(return_value=pic)
+    bot = MagicMock()
+    bot.get_file = AsyncMock(return_value=SimpleNamespace(file_path="photos/200.jpg"))
+    bot.download_file = AsyncMock()
+    await handle_profile_photo(pic, state, store, api, bot)
+
+    sess = await store.get(200)
+    assert sess.is_verified is False
+    assert sess.photo_file_id == "tg-pic-200"
+    assert await state.get_state() == OnboardingStates.waiting_for_photo_privacy.state
+
+    cb_vis = MagicMock()
+    cb_vis.from_user = msg_stub.from_user
+    cb_vis.data = "flow:photo:vis:PRIVATE"
+    cb_vis.message = msg_stub
+    cb_vis.answer = AsyncMock()
+    await cb_photo_visibility(cb_vis, state, store, api)
+    sess = await store.get(200)
+    assert sess.photo_visibility == "PRIVATE"
+    assert await state.get_state() == OnboardingStates.waiting_for_name.state
+
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_amharic_buttons_and_bot_commands_update() -> None:
+    store = SessionStore(":memory:")
+    await store.init()
+    api = MagicMock(spec=BackendApiClient)
+    api.telegram_init = AsyncMock(return_value={})
+    api.get_discovery = AsyncMock(return_value=[])
+
+    fsm_storage = MemoryStorage()
+    state = FSMContext(storage=fsm_storage, key=StorageKey(bot_id=1, chat_id=300, user_id=300))
+
+    bot = MagicMock()
+    bot.set_my_commands = AsyncMock()
+
+    msg_stub = MagicMock()
+    msg_stub.from_user = SimpleNamespace(id=300, username="amuser", first_name="Abebe")
+    msg_stub.chat = SimpleNamespace(id=300)
+    msg_stub.bot = bot
+    msg_stub.answer = AsyncMock(return_value=msg_stub)
+
+    cb_am = MagicMock()
+    cb_am.from_user = msg_stub.from_user
+    cb_am.bot = bot
+    cb_am.data = "flow:lang:am"
+    cb_am.message = msg_stub
+    cb_am.answer = AsyncMock()
+    await cb_select_language(cb_am, state, store, api)
+
+    sess = await store.get(300)
+    assert sess.language == "am"
+    bot.set_my_commands.assert_awaited_once()
+    call_args, call_kwargs = bot.set_my_commands.await_args
+    cmds = call_args[0]
+    assert [(c.command, c.description) for c in cmds] == list(BOT_COMMANDS_AM)
+    assert isinstance(call_kwargs["scope"], BotCommandScopeChat)
+    assert call_kwargs["scope"].chat_id == 300
+
+    # Verify Amharic inline keyboard button labels change while preserving callback_data
+    menu_am = flow_main_menu_keyboard(is_verified=False, lang="am")
+    menu_btns = {b.callback_data: b.text for row in menu_am.inline_keyboard for b in row}
+    assert menu_btns["flow:explore"] != "Explore"
+    assert menu_btns["flow:explore"] == "አጋር ፈልግ"
+    assert menu_btns["flow:matches"] == "የተመረጡ"
+    assert menu_btns["flow:edit_profile"] == "አካውንት ያስተካክሉ"
+    assert "አሁን ያረጋግጡ" in menu_btns["flow:step:verify"]
+
+    sens_am = flow_pref_sensitive_keyboard(set(), lang="am")
+    sens_am_btns = {b.callback_data: b.text for row in sens_am.inline_keyboard for b in row}
+    assert sens_am_btns["flow:pref:sens:0"] == "ድንግል"
+    assert sens_am_btns["flow:pref:sens:2"] == "የተፋታ/ች"
+    assert sens_am_btns["flow:pref:sens:3"] == "ልጅ ያለው/ላት"
+
+    verify_am = flow_verify_keyboard(onboarding_mode=True, lang="am")
+    verify_btns = {b.callback_data: b.text for row in verify_am.inline_keyboard for b in row}
+    assert "ያለ ማረጋገጫ ቀጥል" in verify_btns["flow:skip:verify"]
+
+    terms_am = flow_terms_keyboard(show_agree=True, lang="am")
+    terms_btns = {b.callback_data: b.text for row in terms_am.inline_keyboard for b in row}
+    assert "እስማማለሁ" in terms_btns["flow:terms:agree"]
+    assert "አልስማማም" in terms_btns["flow:terms:disagree"]
+
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_private_photo_spoiler_and_permission_flow() -> None:
+    store = SessionStore(":memory:")
+    await store.init()
+    api = MagicMock(spec=BackendApiClient)
+    api.telegram_init = AsyncMock(return_value={})
+    api.request_photo_permission = AsyncMock(
+        return_value={"permission": {"id": "perm-401", "ownerTelegramId": 402}}
+    )
+    api.respond_photo_permission = AsyncMock(return_value={"status": "GRANTED"})
+
+    # Privacy keyboard has Public and Private (Spoiler Locked)
+    vis_kb = flow_photo_privacy_keyboard("en")
+    vis_cbs = [b.callback_data for row in vis_kb.inline_keyboard for b in row]
+    assert vis_cbs == ["flow:photo:vis:PUBLIC", "flow:photo:vis:PRIVATE"]
+
+    # Viewer (verified) sees private owner's card locked with has_spoiler=True + Request Photo Permission button
+    viewer = await store.get(401)
+    viewer.verification_status = "VERIFIED"
+    viewer.profile_draft = {"name": "Dawit", "age": 27, "location": "Addis Ababa"}
+    private_candidate = sanitize_profile_for_viewer(
+        {
+            "userId": "owner-402",
+            "telegramId": 402,
+            "name": "Sara",
+            "age": 24,
+            "photoUrl": "https://example.com/sara.jpg",
+            "photoVisibility": "PRIVATE",
+            "isPrivatePhoto": True,
+        },
+        viewer_is_verified=True,
+    )
+    assert private_candidate["photoVisibility"] == "PRIVATE"
+    assert private_candidate["isPrivatePhoto"] is True
+    assert private_candidate["photos_locked"] is True
+    assert private_candidate["photo_url"] == ""
+    viewer.discovery_profiles = [private_candidate]
+    await store.save(viewer)
+
+    # Owner has their real photo saved
+    owner = await store.get(402)
+    owner.verification_status = "VERIFIED"
+    owner.photo_file_id = "tg-owner-real-photo"
+    owner.photo_visibility = "PRIVATE"
+    owner.profile_draft = {"name": "Sara"}
+    await store.save(owner)
+
+    target_msg = MagicMock()
+    target_msg.photo = None
+    target_msg.answer = AsyncMock(return_value=target_msg)
+    target_msg.answer_photo = AsyncMock(return_value=target_msg)
+    await _show_explore_card(target_msg, viewer, store, onboarding_mode=False)
+
+    target_msg.answer_photo.assert_awaited_once()
+    photo_kwargs = target_msg.answer_photo.await_args.kwargs
+    assert photo_kwargs["has_spoiler"] is True
+    assert "Private Photo (Spoiler Locked)" in photo_kwargs["caption"]
+    card_cbs = [b.callback_data for row in photo_kwargs["reply_markup"].inline_keyboard for b in row]
+    assert "flow:photo_perm:req:owner-402" in card_cbs
+
+    # Requester taps Request Photo Permission -> owner receives Allow/Decline prompt
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+    bot.send_photo = AsyncMock()
+
+    cb_req = MagicMock()
+    cb_req.from_user = SimpleNamespace(id=401, username="dawit", first_name="Dawit")
+    cb_req.bot = bot
+    cb_req.data = "flow:photo_perm:req:owner-402"
+    cb_req.message = target_msg
+    cb_req.answer = AsyncMock()
+    await cb_flow_photo_perm_request(cb_req, store, api)
+    bot.send_message.assert_awaited_once()
+    owner_prompt_kwargs = bot.send_message.await_args.kwargs
+    assert owner_prompt_kwargs["chat_id"] == 402
+    owner_cbs = [
+        b.callback_data for row in owner_prompt_kwargs["reply_markup"].inline_keyboard for b in row
+    ]
+    assert "flow:photo_perm:grant:perm-401:401" in owner_cbs
+
+    # Owner taps Allow -> requester receives the owner's real photo
+    owner_msg = MagicMock()
+    owner_msg.answer = AsyncMock(return_value=owner_msg)
+    cb_grant = MagicMock()
+    cb_grant.from_user = SimpleNamespace(id=402, username="sara", first_name="Sara")
+    cb_grant.bot = bot
+    cb_grant.data = "flow:photo_perm:grant:perm-401:401"
+    cb_grant.message = owner_msg
+    cb_grant.answer = AsyncMock()
+    await cb_flow_photo_perm_grant(cb_grant, store, api)
+    bot.send_photo.assert_awaited_once()
+    assert bot.send_photo.await_args.kwargs["chat_id"] == 401
+    assert bot.send_photo.await_args.kwargs["photo"] == "tg-owner-real-photo"
+
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_delete_account_flow() -> None:
+    store = SessionStore(":memory:")
+    await store.init()
+    api = MagicMock(spec=BackendApiClient)
+    api.telegram_init = AsyncMock(return_value={})
+    api.delete_account = AsyncMock(return_value={"success": True})
+
+    fsm_storage = MemoryStorage()
+    state = FSMContext(storage=fsm_storage, key=StorageKey(bot_id=1, chat_id=501, user_id=501))
+
+    sess = await store.get(501)
+    sess.access_token = "tok-501"
+    sess.user_id = "usr-501"
+    sess.verification_status = "VERIFIED"
+    sess.user_state = STATE_PROFILE_COMPLETE
+    sess.photo_file_id = "pic-501"
+    sess.profile_draft = {"name": "Mekdes", "age": 24}
+    await store.save(sess)
+
+    msg = MagicMock()
+    msg.from_user = SimpleNamespace(id=501, username="mekdes", first_name="Mekdes")
+    msg.chat = SimpleNamespace(id=501)
+    msg.answer = AsyncMock(return_value=msg)
+
+    cb_prompt = MagicMock()
+    cb_prompt.from_user = msg.from_user
+    cb_prompt.data = "flow:delete_prompt"
+    cb_prompt.message = msg
+    cb_prompt.answer = AsyncMock()
+    await cb_flow_delete_prompt(cb_prompt, store)
+    assert "Delete Account" in msg.answer.call_args[0][0]
+    prompt_cbs = [
+        b.callback_data
+        for row in msg.answer.call_args.kwargs["reply_markup"].inline_keyboard
+        for b in row
+    ]
+    assert "flow:delete_confirm" in prompt_cbs
+    assert "flow:home" in prompt_cbs
+
+    cb_confirm = MagicMock()
+    cb_confirm.from_user = msg.from_user
+    cb_confirm.data = "flow:delete_confirm"
+    cb_confirm.message = msg
+    cb_confirm.answer = AsyncMock()
+    await cb_flow_delete_confirm(cb_confirm, state, store, api)
+    api.delete_account.assert_awaited_once()
+    assert await state.get_state() is None
+    after = await store.get(501)
+    assert after.user_state == "new"
+    assert after.photo_file_id == ""
+    assert after.profile_draft == {}
+    confirm_cbs = [
+        b.callback_data
+        for row in msg.answer.call_args.kwargs["reply_markup"].inline_keyboard
+        for b in row
+    ]
+    assert "flow:start_fresh" in confirm_cbs
+
+    cb_fresh = MagicMock()
+    cb_fresh.from_user = msg.from_user
+    cb_fresh.data = "flow:start_fresh"
+    cb_fresh.message = msg
+    cb_fresh.answer = AsyncMock()
+    await cb_flow_start_fresh(cb_fresh, state, store, api)
+    assert await state.get_state() == OnboardingStates.waiting_for_language.state
+
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_api_client_circuit_breaker_fast_fails() -> None:
+    store = SessionStore(":memory:")
+    await store.init()
+    calls = 0
+
+    def failing_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        raise httpx.ConnectError("Connection refused", request=request)
+
+    client = BackendApiClient(
+        "http://127.0.0.1:3001/api/v1",
+        store,
+        transport=httpx.MockTransport(failing_handler),
+    )
+
+    with pytest.raises(ApiError) as exc1:
+        await client._send_raw("POST", "/auth/telegram-init")
+    assert exc1.value.code == "BACKEND_UNAVAILABLE"
+    assert calls == 1
+
+    # Second call during cooldown short-circuits immediately without hitting transport again
+    with pytest.raises(ApiError) as exc2:
+        await client._send_raw("GET", "/discovery/preview")
+    assert exc2.value.code == "BACKEND_UNAVAILABLE"
+    assert calls == 1
+
+    await client.close()
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_custom_work_option_flow() -> None:
+    work_cbs = [b.callback_data for row in flow_work_keyboard().inline_keyboard for b in row]
+    job_cbs = [b.callback_data for row in flow_job_name_keyboard().inline_keyboard for b in row]
+    assert "flow:prof:job_custom" in work_cbs
+    assert "flow:prof:job_custom" in job_cbs
+
+    store = SessionStore(":memory:")
+    await store.init()
+    fsm_storage = MemoryStorage()
+    state = FSMContext(storage=fsm_storage, key=StorageKey(bot_id=1, chat_id=601, user_id=601))
+
+    msg = MagicMock()
+    msg.from_user = SimpleNamespace(id=601, username="worker", first_name="Hanna")
+    msg.chat = SimpleNamespace(id=601)
+    msg.answer = AsyncMock(return_value=msg)
+
+    cb_custom = MagicMock()
+    cb_custom.from_user = msg.from_user
+    cb_custom.data = "flow:prof:job_custom"
+    cb_custom.message = msg
+    cb_custom.answer = AsyncMock()
+    await cb_prof_job_custom(cb_custom, state, store)
+    assert await state.get_state() == OnboardingStates.waiting_for_job_name.state
+
+    job_msg = MagicMock()
+    job_msg.from_user = msg.from_user
+    job_msg.chat = msg.chat
+    job_msg.text = "Pharmacist"
+    job_msg.answer = AsyncMock(return_value=job_msg)
+    await msg_prof_job(job_msg, state, store)
+
+    sess = await store.get(601)
+    assert sess.profile_draft["work"] == "Pharmacist"
+    assert await state.get_state() == OnboardingStates.waiting_for_salary.state
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_db_store_and_retrieve_for_explore_and_matches() -> None:
+    store = SessionStore(":memory:")
+    await store.init()
+
+    # 1. Verify _build_profile_payload includes photoFileId, telegramId, photoVisibility
+    sess = await store.get(701)
+    sess.photo_file_id = "AgACAgQAAxkBAAIBZrealTgFileId"
+    sess.photo_visibility = "PUBLIC"
+    sess.profile_draft = {
+        "name": "Dawit",
+        "age": 27,
+        "gender": "Male",
+        "religion": "Orthodox",
+        "location": "Addis Ababa",
+        "bio": "Coffee & hiking",
+    }
+    payload = _build_profile_payload(sess)
+    assert payload["telegramId"] == "701"
+    assert payload["photoFileId"] == "AgACAgQAAxkBAAIBZrealTgFileId"
+    assert payload["photoVisibility"] == "PUBLIC"
+
+    # 2. Verify telegram_init hydrates a fresh session cleanly from DB response
+    def db_init_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/auth/telegram-init"):
+            return httpx.Response(
+                200,
+                json={
+                    "accessToken": "token-usr-tg-702",
+                    "refreshToken": "refresh-usr-tg-702",
+                    "user": {
+                        "id": "usr-tg-702",
+                        "phoneNumber": "+tg-702",
+                        "isVerified": True,
+                        "verificationStatus": "VERIFIED",
+                        "hasProfile": True,
+                        "faydaGender": "MALE",
+                        "photoVisibility": "PUBLIC",
+                    },
+                    "profile": {
+                        "firstName": "Dawit",
+                        "age": 27,
+                        "gender": "MALE",
+                        "religion": "Orthodox",
+                        "workStatus": "Has work",
+                        "work": "Engineer",
+                        "salary": 40000,
+                        "city": "Addis Ababa",
+                        "skin": "Intermediate",
+                        "height": 1.80,
+                        "body": "Average",
+                        "goal": "Marriage",
+                        "bio": "Coffee & hiking",
+                        "photoFileId": "AgACAgQAAxkBAAIBZrealTgFileId",
+                        "photoVisibility": "PUBLIC",
+                        "termsAccepted": True,
+                        "state": "profile_complete",
+                    },
+                    "preferences": {
+                        "agePref": "Under my age",
+                        "physical": ["Intermediate"],
+                        "workMoney": ["Has work"],
+                        "locations": ["Addis Ababa"],
+                        "goals": ["Marriage"],
+                        "religions": ["Orthodox"],
+                        "sensitiveEnabled": True,
+                        "sensitive": ["Virgin"],
+                    },
+                },
+            )
+        if request.url.path.endswith("/matches/top5"):
+            return httpx.Response(
+                200,
+                json={
+                    "matches": [
+                        {
+                            "userId": "usr-tg-703",
+                            "firstName": "Rahel",
+                            "age": 24,
+                            "gender": "FEMALE",
+                            "religion": "Orthodox",
+                            "city": "Addis Ababa",
+                            "photoFileId": "AgACAgQAAxkBAAICMatchTgFileId",
+                            "photoVisibility": "PUBLIC",
+                            "isVerified": True,
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404, json={})
+
+    client = BackendApiClient(
+        "http://127.0.0.1:3001/api/v1",
+        store,
+        transport=httpx.MockTransport(db_init_handler),
+    )
+
+    fresh_sess = await store.get(702)
+    await client.telegram_init(fresh_sess, telegram_user_id=702, username="dawit", first_name="Dawit")
+    assert fresh_sess.is_profile_complete is True
+    assert fresh_sess.is_verified is True
+    assert fresh_sess.photo_file_id == "AgACAgQAAxkBAAIBZrealTgFileId"
+    assert fresh_sess.profile_draft["religion"] == "Orthodox"
+    assert fresh_sess.preferences_draft["religions"] == ["Orthodox"]
+    assert fresh_sess.preferences_draft["sensitive"] == ["Virgin"]
+
+    # 3. Verify Top 5 Matches retrieves from DB & sends matched user's Telegram photo_file_id
+    fsm_storage = MemoryStorage()
+    state = FSMContext(storage=fsm_storage, key=StorageKey(bot_id=1, chat_id=702, user_id=702))
+    msg = MagicMock()
+    msg.from_user = SimpleNamespace(id=702, username="dawit", first_name="Dawit")
+    msg.chat = SimpleNamespace(id=702)
+    msg.photo = None
+    msg.answer = AsyncMock(return_value=msg)
+    msg.answer_photo = AsyncMock(return_value=msg)
+
+    cb_matches = MagicMock()
+    cb_matches.from_user = msg.from_user
+    cb_matches.data = "flow:matches"
+    cb_matches.message = msg
+    cb_matches.answer = AsyncMock()
+    await cb_home_matches(cb_matches, state, store, client)
+
+    msg.answer_photo.assert_awaited_once()
+    assert msg.answer_photo.await_args.kwargs["photo"] == "AgACAgQAAxkBAAICMatchTgFileId"
+    assert "Rahel" in msg.answer_photo.await_args.kwargs["caption"]
+
+    await client.close()
     await store.close()

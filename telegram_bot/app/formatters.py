@@ -691,25 +691,49 @@ def format_flow_welcome(lang: str = "en") -> str:
         f"{pe('💖')} <b>Welcome to Agar Dating</b> {pe('🇪🇹')}\n\n"
         "• <b>Real Connections:—</b> 18+ Ethiopian dating &amp; serious matching\n"
         "• <b>Smart Filters:—</b> Match by age, physical, work, location, goal &amp; religion\n"
-        "• <b>Photo Unlock:—</b> Verify with a photo to unlock clear profile photos\n\n"
+        "• <b>Photo Unlock:—</b> Verify with Fayda National ID to unlock clear profile photos\n\n"
         f"{pe('🌐')} <i>Choose your language below to begin:-</i>"
     )
 
 
 def format_flow_verify_prompt(lang: str = "en", onboarding_mode: bool = True) -> str:
     if lang == "am":
-        skip_note = "\n• <b>Skip:—</b> ያለ ማረጋገጫ መቀጠል ይችላሉ (ፎቶዎች ተቆልፈዋል)" if onboarding_mode else ""
+        skip_note = "\n• <b>Continue Unverified:—</b> ያለ Fayda ማረጋገጫ መቀጠል ይችላሉ (ፎቶዎች ተቆልፈዋል)" if onboarding_mode else ""
+        next_note = "\n• <b>ቀጣይ እርምጃ:—</b> ከዚያ የራስዎን የመገለጫ ፎቶ ይጭናሉ" if onboarding_mode else ""
         return (
-            f"{pe('🪪')} <b>መለያዎን ያረጋግጡ (Verify)</b>\n\n"
-            "እባክዎ የራስዎን ግልጽ ፎቶ ይላኩ።\n"
-            f"• {pe('✅')} <b>Verified:—</b> የማረጋገጫ ባጅ እና ፎቶዎች ይከፈታሉ{skip_note}"
+            f"{pe('🪪')} <b>በFayda መታወቂያ ያረጋግጡ (Verify)</b>\n\n"
+            "እባክዎ የ<b>Fayda መታወቂያዎን ጀርባ (QR ኮድ ያለበትን)</b> ግልጽ ፎቶ ይላኩ።\n"
+            f"• {pe('✅')} <b>Verified:—</b> የማረጋገጫ ባጅ እና ፎቶዎች ይከፈታሉ"
+            f"{next_note}{skip_note}"
         )
-    skip_note = "\n• <b>Skip:—</b> Continue as Unverified (photos stay locked)" if onboarding_mode else ""
+    skip_note = "\n• <b>Continue Unverified:—</b> Stay Unverified for now (photos stay locked)" if onboarding_mode else ""
+    next_note = "\n• <b>Next step:—</b> Upload your own profile photo after Fayda verification" if onboarding_mode else ""
     return (
-        f"{pe('🪪')} <b>Verify Your Account</b>\n\n"
-        "Upload a clear photo of yourself to become <b>Verified</b>.\n\n"
+        f"{pe('🪪')} <b>Verify with Fayda National ID</b>\n\n"
+        "Send a clear photo of the <b>back of your Fayda card (QR code)</b> to become <b>Verified</b>.\n\n"
+        f"• {pe('🔒')} <b>Privacy:—</b> Checked instantly and never shown on your profile\n"
         f"• {pe('✅')} <b>Verified:—</b> Unlocks badge &amp; clear photos across Explore &amp; Matches"
-        f"{skip_note}"
+        f"{next_note}{skip_note}"
+    )
+
+
+def format_flow_upload_photo_prompt(lang: str = "en", *, is_verified: bool = False) -> str:
+    status_line = (
+        f"{pe('✅')} <b>Fayda Verified</b>"
+        if is_verified
+        else f"{pe('🔒')} <b>Unverified</b>"
+    )
+    if lang == "am":
+        return (
+            f"📸 <b>ቀጣይ እርምጃ — የመገለጫ ፎቶ ይጫኑ</b>\n\n"
+            f"• <b>ሁኔታ:—</b> {status_line}\n\n"
+            "ሌሎች ተጠቃሚዎች እንዲያዩዎት የራስዎን ግልጽ <b>የመገለጫ ፎቶ</b> ይላኩ (አስፈላጊ ነው)።"
+        )
+    return (
+        f"📸 <b>Next Step — Upload Your Profile Photo</b>\n\n"
+        f"• <b>Status:—</b> {status_line}\n\n"
+        "Send a clear <b>profile photo of yourself</b> (required) to continue.\n"
+        "<i>Next, we will build your profile first and then set your match preferences.</i>"
     )
 
 
@@ -720,6 +744,7 @@ def format_flow_profile_card(
     *,
     viewer_is_verified: bool,
     mode_label: str = "Explore",
+    lang: str = "en",
 ) -> str:
     name = escape(str(profile.get("name") or profile.get("firstName") or "Member"))
     age = profile.get("age")
@@ -765,10 +790,31 @@ def format_flow_profile_card(
     if bio:
         lines.append(f"\n<blockquote>{escape(bio)}</blockquote>")
 
+    is_private_locked = bool(
+        profile.get("isPrivatePhoto")
+        or profile.get("is_private_photo")
+        or (
+            str(profile.get("photoVisibility") or "").upper() == "PRIVATE"
+            and not profile.get("has_photo_permission")
+            and not profile.get("hasPhotoPermission")
+        )
+    )
     if not viewer_is_verified:
-        lines.append(f"\n{pe('🔒')} <b>Photos Locked</b> — <i>Verify your account to unlock photos.</i>")
+        lock_line = (
+            f"\n{pe('🔒')} <b>ፎቶዎች ተቆልፈዋል</b> — <i>ፎቶዎችን ለመክፈት አካውንትዎን ያረጋግጡ።</i>"
+            if lang == "am"
+            else f"\n{pe('🔒')} <b>Photos Locked</b> — <i>Verify your account to unlock photos.</i>"
+        )
+        lines.append(lock_line)
+    elif is_private_locked:
+        priv_line = (
+            f"\n{pe('🔒')} <b>ግላዊ ፎቶ (በSpoiler የተቆለፈ)</b> — <i>ለማየት የባለቤቱ ፈቃድ ያስፈልጋል።</i>"
+            if lang == "am"
+            else f"\n{pe('🔒')} <b>Private Photo (Spoiler Locked)</b> — <i>Needs owner permission to view.</i>"
+        )
+        lines.append(priv_line)
     else:
-        lines.append(f"\n{pe('🔓')} <b>Photos Unlocked</b>")
+        lines.append(f"\n{pe('🔓')} <b>ፎቶዎች ተከፍተዋል</b>" if lang == "am" else f"\n{pe('🔓')} <b>Photos Unlocked</b>")
 
     lines.append(f"\n<code>{escape(mode_label)} {idx + 1} of {total}</code>")
     return "\n".join(lines)
@@ -794,7 +840,7 @@ def format_flow_terms(*, is_verified: bool, lang: str = "en") -> str:
         f"{pe('📜')} <b>Terms &amp; Conditions</b>\n\n"
         f"• {status_line}\n\n"
         "<b>1. 18+ Only:—</b> You confirm you are at least 18 years old.\n"
-        "<b>2. Verification:—</b> Uploading a verification photo unlocks profile photos.\n"
+        "<b>2. Verification:—</b> Fayda National ID verification unlocks profile photos.\n"
         "<b>3. Privacy:—</b> Sensitive filters are strictly private and never shown on profiles.\n"
         "<b>4. Respect:—</b> Harassment, fake accounts, or abuse result in permanent removal.\n\n"
         "<blockquote>Agree to continue to Bio, or Disagree to go to the Main Menu.</blockquote>"
@@ -804,12 +850,12 @@ def format_flow_terms(*, is_verified: bool, lang: str = "en") -> str:
 def format_flow_bio_prompt(lang: str = "en") -> str:
     if lang == "am":
         return (
-            f"{pe('✏️')} <b>ስለራስዎ አጭር መግለጫ (Bio — አማራጭ)</b>\n\n"
-            "ስለራስዎ፣ ስለሚወዷቸው ነገሮች ወይም ስለሚፈልጉት ግንኙነት አጭር ጽሑፍ ይጻፉ፣ ወይም <b>Skip</b> ይጫኑ።"
+            f"{pe('✏️')} <b>ስለራስዎ አጭር መግለጫ (Bio)</b>\n\n"
+            "ስለራስዎ፣ ስለሚወዷቸው ነገሮች ወይም ስለሚፈልጉት ግንኙነት አጭር ጽሑፍ ይጻፉ (አስፈላጊ ነው)።"
         )
     return (
-        f"{pe('✏️')} <b>Bio (Optional)</b>\n\n"
-        "Write a short bio about yourself and what you are looking for, or tap <b>Skip</b>."
+        f"{pe('✏️')} <b>Bio (Required)</b>\n\n"
+        "Write a short bio about yourself and what you are looking for:"
     )
 
 
@@ -863,8 +909,8 @@ def format_flow_help(lang: str = "en") -> str:
             f"{pe('❓')} <b>የAgar መመሪያ (Help)</b>\n\n"
             "<b>ትዕዛዞች (5 ብቻ):—</b>\n"
             "• <code>/start</code> — ጀምር እና ቋንቋ ምረጥ\n"
-            "• <code>/explore</code> — መገለጫዎችን ይመልከቱ\n"
-            "• <code>/verify</code> — ፎቶ በመላክ ያረጋግጡ\n"
+            "• <code>/explore</code> — አጋር ፈልግ\n"
+            "• <code>/verify</code> — በFayda መታወቂያ QR ያረጋግጡ\n"
             "• <code>/terms</code> — ውሎች እና ሁኔታዎች\n"
             "• <code>/help</code> — እገዛ እና መመሪያ\n\n"
             "<i>መገለጫ፣ ምርጫዎች እና Matches በሂደቱ ውስጥ ይገኛሉ።</i>"
@@ -874,13 +920,13 @@ def format_flow_help(lang: str = "en") -> str:
         "<b>Commands (5 only):—</b>\n"
         "• <code>/start</code> — Welcome, language &amp; Main Menu\n"
         "• <code>/explore</code> — Browse profiles\n"
-        "• <code>/verify</code> — Upload photo to verify &amp; unlock photos\n"
+        "• <code>/verify</code> — Verify with Fayda ID QR to unlock photos\n"
         "• <code>/terms</code> — View Terms &amp; Conditions\n"
         "• <code>/help</code> — Help &amp; rules\n\n"
         "<b>Rules:—</b>\n"
         "• <b>18+ Only:—</b> Hard age check enforced.\n"
-        "• <b>Matching:—</b> OR within each preference type, AND across types (skipped types ignored).\n"
-        "• <b>Privacy:—</b> Sensitive filters are off by default &amp; never shown on profiles.\n"
+        "• <b>Matching:—</b> OR within each preference type, AND across types.\n"
+        "• <b>Privacy:—</b> Sensitive filters are strictly private &amp; never shown on profiles.\n"
         "• <b>Verification:—</b> Unlocks all profile photos."
     )
 

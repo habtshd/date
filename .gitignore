@@ -11,6 +11,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 telegram_bot/data/
+backend/data/
 
 # Environment files
 .env

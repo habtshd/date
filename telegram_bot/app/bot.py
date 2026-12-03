@@ -4,6 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
+import socket
+import subprocess
+import time
+from pathlib import Path
+from typing import Any, Optional
+from urllib.parse import urlparse
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -46,6 +53,53 @@ def create_dispatcher(
     return dp
 
 
+def _ensure_local_backend(api_base_url: str) -> Optional[subprocess.Popen[Any]]:
+    """Auto-start backend/standalone-server.js if targeting a local port that isn't listening."""
+    parsed = urlparse(api_base_url)
+    host = (parsed.hostname or "").lower()
+    if host not in {"127.0.0.1", "localhost"}:
+        return None
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+
+    def _port_open() -> bool:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.25):
+                return True
+        except OSError:
+            return False
+
+    if _port_open():
+        return None
+
+    repo_root = Path(__file__).resolve().parents[2]
+    server_js = repo_root / "backend" / "standalone-server.js"
+    node_bin = shutil.which("node")
+    if not server_js.exists() or not node_bin:
+        return None
+
+    log = logging.getLogger(__name__)
+    try:
+        proc = subprocess.Popen(
+            [node_bin, str(server_js)],
+            cwd=str(repo_root),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            if _port_open():
+                log.info("Auto-started local backend server at %s:%s (pid=%s)", host, port, proc.pid)
+                return proc
+            if proc.poll() is not None:
+                return None
+            time.sleep(0.1)
+        log.info("Started local backend process (pid=%s)", proc.pid)
+        return proc
+    except Exception as exc:
+        log.warning("Could not auto-start local backend: %s", exc)
+        return None
+
+
 async def main() -> None:
     settings = get_settings()
     logging.basicConfig(
@@ -57,6 +111,8 @@ async def main() -> None:
         raise RuntimeError(
             "BOT_TOKEN is not configured. Copy telegram_bot/.env.example to telegram_bot/.env and set BOT_TOKEN."
         )
+
+    backend_proc = _ensure_local_backend(settings.api_base_url)
 
     store = SessionStore(settings.session_db_path)
     await store.init()
@@ -87,6 +143,8 @@ async def main() -> None:
         await api.close()
         await store.close()
         await bot.session.close()
+        if backend_proc is not None and backend_proc.poll() is None:
+            backend_proc.terminate()
 
 
 if __name__ == "__main__":

@@ -16,9 +16,17 @@ ETHIOPIAN_CITIES: list[str] = [
 BOT_COMMANDS: tuple[tuple[str, str], ...] = (
     ("start", "Start & choose language"),
     ("explore", "Browse profiles"),
-    ("verify", "Upload photo to verify"),
+    ("verify", "Verify with Fayda ID"),
     ("terms", "View Terms & Conditions"),
     ("help", "Help & instructions"),
+)
+
+BOT_COMMANDS_AM: tuple[tuple[str, str], ...] = (
+    ("start", "ጀምር እና ቋንቋ ምረጥ"),
+    ("explore", "አጋር ፈልግ"),
+    ("verify", "በFayda መታወቂያ ያረጋግጡ"),
+    ("terms", "ውሎች እና ሁኔታዎች"),
+    ("help", "እገዛ እና መመሪያ"),
 )
 
 # User lifecycle states
@@ -122,7 +130,12 @@ PREF_WORK_MONEY_OPTIONS: tuple[str, ...] = (
 PREF_LOCATION_OPTIONS: tuple[str, ...] = LOCATIONS
 PREF_GOAL_OPTIONS: tuple[str, ...] = FLOW_GOALS
 PREF_RELIGION_OPTIONS: tuple[str, ...] = RELIGIONS
-PREF_SENSITIVE_OPTIONS: tuple[str, ...] = ("Virgin", "Not virgin")
+PREF_SENSITIVE_OPTIONS: tuple[str, ...] = (
+    "Virgin",
+    "Not virgin",
+    "Divorced",
+    "Have baby",
+)
 
 AGE_QUICK_CHOICES: tuple[int, ...] = (
     18, 19, 20, 21, 22, 23, 24, 25,
@@ -291,3 +304,112 @@ CUSTOM_EMOJI_IDS: dict[str, str] = {
 EFFECT_FIRE = "5104841245755180586"
 EFFECT_HEART = "5159385139981059251"
 EFFECT_CONFETTI = "5046509860389126442"
+
+# Amharic translations for flow button & option labels (callback_data stays invariant)
+AM_LABELS: dict[str, str] = {
+    # Cities / Locations
+    "Addis Ababa": "አዲስ አበባ",
+    "Adama": "አዳማ",
+    "Bahir Dar": "ባህር ዳር",
+    "Gondar": "ጎንደር",
+    "Jimma": "ጅማ",
+    "Hawassa": "ሀዋሳ",
+    "Harar": "ሐረር",
+    "Dire Dawa": "ድሬዳዋ",
+    "Tigray": "ትግራይ",
+    "All Ethiopia": "መላው ኢትዮጵያ",
+    "Not Ethiopia": "ከኢትዮጵያ ውጭ",
+    # Gender
+    "Male": "ወንድ",
+    "Female": "ሴት",
+    "👨 Male": "👨 ወንድ",
+    "👩 Female": "👩 ሴት",
+    # Religion
+    "Orthodox": "ኦርቶዶክስ",
+    "Protestant": "ፕሮቴስታንት",
+    "Muslim": "ሙስሊም",
+    "Catholic": "ካቶሊክ",
+    "None": "ምንም",
+    "Other": "ሌላ",
+    # Work & jobs
+    "Student": "ተማሪ",
+    "Has work": "ስራ አለኝ",
+    "No work": "ስራ የለኝም",
+    "🎓 Student": "🎓 ተማሪ",
+    "💼 Has work (Job)": "💼 ስራ አለኝ",
+    "🏠 No work": "🏠 ስራ የለኝም",
+    "Engineer": "መሐንዲስ",
+    "Teacher": "መምህር",
+    "Doctor": "ዶክተር",
+    "Business": "ነጋዴ",
+    "Designer": "ዲዛይነር",
+    "Developer": "ሶፍትዌር አበልጻጊ",
+    # Skin
+    "Dark": "ጠይም (ጥቁር)",
+    "Light": "ቀይ",
+    "Intermediate": "መካከለኛ",
+    "White": "ነጭ",
+    # Body
+    "Skinny": "ቀጭን",
+    "Average": "መካከለኛ",
+    "Fat": "ወፍራም",
+    # Goals
+    "Long term": "የረጅም ጊዜ ግንኙነት",
+    "Friends": "ጓደኝነት",
+    "Marriage": "ጋብቻ",
+    "Partner": "አጋር",
+    "Available for all": "ለሁሉም ዝግጁ",
+    # Match preferences
+    "Above my age": "ከዕድሜዬ በላይ",
+    "Under my age": "ከዕድሜዬ በታች",
+    "Any": "ማንኛውም",
+    "Taller than me": "ከኔ የሚረዝም",
+    "Shorter than me": "ከኔ የሚያጥር",
+    "Above my salary": "ከደመወዜ በላይ",
+    "Below my salary": "ከደመወዜ በታች",
+    "Virgin": "ድንግል",
+    "Not virgin": "ድንግል ያልሆነ/ች",
+    "Divorced": "የተፋታ/ች",
+    "Have baby": "ልጅ ያለው/ላት",
+    # Navigation & action buttons
+    "Verify with Fayda": "በFayda ያረጋግጡ",
+    "Continue Unverified": "ያለ ማረጋገጫ ቀጥል",
+    "Back to Explore": "ወደ አጋር ፈልግ ተመለስ",
+    "Matches (Top 5)": "የተመረጡ",
+    "Explore": "አጋር ፈልግ",
+    "Home": "ዋና ማውጫ",
+    "Send Interest": "ፍላጎት ይላኩ",
+    "Verified": "ተረጋግጧል",
+    "Verify Now": "አሁን ያረጋግጡ",
+    "Edit Profile": "አካውንት ያስተካክሉ",
+    "Help": "እገዛ",
+    "Terms": "ውሎች",
+    "Language": "ቋንቋ",
+    "Delete Account": "አካውንት ሰርዝ",
+    "Yes, Delete My Account": "አዎ፣ አካውንቴን ሰርዝ",
+    "Cancel": "ሰርዝ",
+    "Start Fresh": "ከአዲስ ጀምር",
+    "⬅️ Prev": "⬅️ ቀዳሚ",
+    "Next ➡️": "ቀጣይ ➡️",
+    "Done ✅": "ተጠናቋል ✅",
+    "Custom Amount": "ሌላ መጠን ያስገቡ",
+    "Custom Height": "ሌላ ቁመት ያስገቡ",
+    "Custom Work": "ሌላ ስራ ያስገቡ",
+    "Custom Job": "ሌላ የስራ ስም ያስገቡ",
+    "Keep Current Photo ➡️": "ያለውን ፎቶ ይያዙ ➡️",
+    "Keep Current & Next ➡️": "ያለውን ይያዙ እና ቀጥል ➡️",
+    "🌐 Public (Visible)": "🌐 ይፋዊ (Public)",
+    "🔒 Private (Spoiler Locked)": "🔒 ግላዊ (በSpoiler የተቆለፈ)",
+    "Request Photo Permission": "የፎቶ ፈቃድ ይጠይቁ",
+    "Allow Photo": "ፎቶ ፍቀድ",
+    "Decline Photo": "ፎቶ አትፍቀድ",
+    "Agree & Continue": "እስማማለሁ እና ቀጥል",
+    "Disagree (Home)": "አልስማማም (ዋና ማውጫ)",
+}
+
+
+def tr_label(text: str, lang: str = "en") -> str:
+    """Return Amharic display label when lang == 'am', falling back to English."""
+    if lang == "am":
+        return AM_LABELS.get(text, text)
+    return text

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 from aiogram.types import (
     CopyTextButton,
@@ -40,6 +40,7 @@ from .constants import (
     REPORT_REASONS,
     SALARY_PRESETS,
     SKIN_TONES,
+    tr_label,
 )
 
 
@@ -846,173 +847,216 @@ def flow_explore_keyboard(
     onboarding_mode: bool = False,
     viewer_verified: bool = False,
     target_user_id: str = "",
+    is_private_locked: bool = False,
+    lang: str = "en",
 ) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     nav_row: list[InlineKeyboardButton] = []
     if total > 1:
-        nav_row.append(ibtn("⬅️ Prev", "flow:exp:prev"))
+        nav_row.append(ibtn(tr_label("⬅️ Prev", lang), "flow:exp:prev"))
         nav_row.append(ibtn(f"{idx + 1}/{total}", "flow:noop"))
-        nav_row.append(ibtn("Next ➡️", "flow:exp:next"))
+        nav_row.append(ibtn(tr_label("Next ➡️", lang), "flow:exp:next"))
         rows.append(nav_row)
 
     if onboarding_mode:
         rows.append([
-            ibtn("Verify with Photo", "flow:step:verify", emoji="🪪", style="success"),
-            ibtn("Skip ⏭️", "flow:skip:verify"),
+            ibtn(tr_label("Verify with Fayda", lang), "flow:step:verify", emoji="🪪", style="success"),
+            ibtn(tr_label("Continue Unverified", lang), "flow:skip:verify"),
         ])
     else:
         if not viewer_verified:
-            rows.append([ibtn("Verify to Unlock Photos", "flow:step:verify", emoji="🪪", style="success")])
+            rows.append([ibtn(tr_label("Verify with Fayda", lang), "flow:step:verify", emoji="🪪", style="success")])
         elif target_user_id:
-            rows.append([ibtn("Send Interest", f"flow:like:{target_user_id}", emoji="💖", style="primary")])
+            if is_private_locked:
+                rows.append([
+                    ibtn(
+                        tr_label("Request Photo Permission", lang),
+                        f"flow:photo_perm:req:{target_user_id}",
+                        emoji="🔒",
+                        style="primary",
+                    )
+                ])
+            rows.append([ibtn(tr_label("Send Interest", lang), f"flow:like:{target_user_id}", emoji="💖", style="primary")])
         rows.append([
-            ibtn("Matches (Top 5)", "flow:matches", emoji="💘"),
-            ibtn("Home", "flow:home", emoji="🏠", style="primary"),
+            ibtn(tr_label("Matches (Top 5)", lang), "flow:matches", emoji="💘"),
+            ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary"),
         ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def flow_verify_keyboard(onboarding_mode: bool = True) -> InlineKeyboardMarkup:
+def flow_verify_keyboard(onboarding_mode: bool = True, lang: str = "en") -> InlineKeyboardMarkup:
     if onboarding_mode:
         return InlineKeyboardMarkup(
             inline_keyboard=[
-                [ibtn("Skip (Stay Unverified) ⏭️", "flow:skip:verify")],
-                [ibtn("Back to Explore", "flow:explore_onboarding", emoji="🔍")],
+                [ibtn(tr_label("Continue Unverified", lang), "flow:skip:verify")],
+                [ibtn(tr_label("Back to Explore", lang), "flow:explore_onboarding", emoji="🔍")],
             ]
         )
     return InlineKeyboardMarkup(
-        inline_keyboard=[[ibtn("Home", "flow:home", emoji="🏠", style="primary")]]
+        inline_keyboard=[[ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary")]]
     )
 
 
-def flow_name_keyboard(tg_first_name: str = "") -> InlineKeyboardMarkup:
+def flow_profile_photo_keyboard(
+    onboarding_mode: bool = True,
+    has_photo: bool = False,
+    lang: str = "en",
+) -> Optional[InlineKeyboardMarkup]:
+    rows: list[list[InlineKeyboardButton]] = []
+    if has_photo:
+        rows.append([ibtn(tr_label("Keep Current Photo ➡️", lang), "flow:photo:keep", style="primary")])
+    if not onboarding_mode:
+        rows.append([ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary")])
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+
+
+def flow_photo_privacy_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
+    """Choose whether uploaded profile photo is Public or Private (spoiler locked)."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [ibtn(tr_label("🌐 Public (Visible)", lang), "flow:photo:vis:PUBLIC", style="success")],
+            [ibtn(tr_label("🔒 Private (Spoiler Locked)", lang), "flow:photo:vis:PRIVATE", style="primary")],
+        ]
+    )
+
+
+def flow_photo_permission_respond_keyboard(
+    perm_id: str,
+    requester_tg_id: int = 0,
+    lang: str = "en",
+) -> InlineKeyboardMarkup:
+    """Buttons sent to photo owner to allow or decline private photo viewing."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                ibtn(tr_label("Allow Photo", lang), f"flow:photo_perm:grant:{perm_id}:{requester_tg_id}", emoji="✅", style="success"),
+                ibtn(tr_label("Decline Photo", lang), f"flow:photo_perm:decline:{perm_id}:{requester_tg_id}", emoji="❌", style="danger"),
+            ]
+        ]
+    )
+
+
+def flow_name_keyboard(tg_first_name: str = "", lang: str = "en") -> Optional[InlineKeyboardMarkup]:
     rows: list[list[InlineKeyboardButton]] = []
     clean = tg_first_name.strip()
     if clean:
-        rows.append([ibtn(f"Use \"{clean[:24]}\"", "flow:prof:name_tg", emoji="👤", style="primary")])
-    rows.append([ibtn("Skip ⏭️", "flow:skip:name")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+        lbl = f'"{clean[:24]}" ይጠቀሙ' if lang == "am" else f'Use "{clean[:24]}"'
+        rows.append([ibtn(lbl, "flow:prof:name_tg", emoji="👤", style="primary")])
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
 
-def flow_age_keyboard() -> InlineKeyboardMarkup:
+def flow_age_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for i in range(0, len(AGE_QUICK_CHOICES), 4):
         rows.append([ibtn(str(a), f"flow:prof:age:{a}") for a in AGE_QUICK_CHOICES[i : i + 4]])
-    rows.append([ibtn("Skip ⏭️", "flow:skip:age")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def flow_gender_keyboard() -> InlineKeyboardMarkup:
+def flow_gender_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                ibtn("👨 Male", "flow:prof:gender:Male", style="primary"),
-                ibtn("👩 Female", "flow:prof:gender:Female", style="success"),
+                ibtn(tr_label("👨 Male", lang), "flow:prof:gender:Male", style="primary"),
+                ibtn(tr_label("👩 Female", lang), "flow:prof:gender:Female", style="success"),
             ],
-            [ibtn("Skip ⏭️", "flow:skip:gender")],
         ]
     )
 
 
-def flow_religion_keyboard() -> InlineKeyboardMarkup:
+def flow_religion_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for i in range(0, len(RELIGIONS), 2):
-        rows.append([ibtn(r, f"flow:prof:religion:{r}") for r in RELIGIONS[i : i + 2]])
-    rows.append([ibtn("Skip ⏭️", "flow:skip:religion")])
+        rows.append([ibtn(tr_label(r, lang), f"flow:prof:religion:{r}") for r in RELIGIONS[i : i + 2]])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def flow_work_keyboard() -> InlineKeyboardMarkup:
+def flow_work_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                ibtn("🎓 Student", "flow:prof:work:Student", style="primary"),
-                ibtn("💼 Has work (Job)", "flow:prof:work:Has work", style="success"),
+                ibtn(tr_label("🎓 Student", lang), "flow:prof:work:Student", style="primary"),
+                ibtn(tr_label("💼 Has work (Job)", lang), "flow:prof:work:Has work", style="success"),
             ],
             [
-                ibtn("🏠 No work", "flow:prof:work:No work"),
-                ibtn("Skip ⏭️", "flow:skip:work"),
+                ibtn(tr_label("🏠 No work", lang), "flow:prof:work:No work"),
+                ibtn(tr_label("Custom Work", lang), "flow:prof:job_custom", emoji="✏️", style="primary"),
             ],
         ]
     )
 
 
-def flow_job_name_keyboard() -> InlineKeyboardMarkup:
+def flow_job_name_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     presets = ("Engineer", "Teacher", "Doctor", "Business", "Designer", "Developer")
     rows: list[list[InlineKeyboardButton]] = []
     for i in range(0, len(presets), 2):
-        rows.append([ibtn(j, f"flow:prof:job:{j}") for j in presets[i : i + 2]])
-    rows.append([ibtn("Skip ⏭️", "flow:skip:job")])
+        rows.append([ibtn(tr_label(j, lang), f"flow:prof:job:{j}") for j in presets[i : i + 2]])
+    rows.append([
+        ibtn(tr_label("Custom Job", lang), "flow:prof:job_custom", emoji="✏️", style="primary"),
+    ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def flow_salary_keyboard() -> InlineKeyboardMarkup:
+def flow_salary_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for i in range(0, len(SALARY_PRESETS), 2):
         rows.append([ibtn(lbl, f"flow:prof:salary:{val}") for lbl, val in SALARY_PRESETS[i : i + 2]])
     rows.append([
-        ibtn("Custom Amount", "flow:prof:salary_custom", emoji="✏️", style="primary"),
-        ibtn("Skip ⏭️", "flow:skip:salary"),
+        ibtn(tr_label("Custom Amount", lang), "flow:prof:salary_custom", emoji="✏️", style="primary"),
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def flow_location_keyboard() -> InlineKeyboardMarkup:
+def flow_location_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for i in range(0, len(LOCATIONS), 3):
-        rows.append([ibtn(loc, f"flow:prof:loc:{loc}") for loc in LOCATIONS[i : i + 3]])
-    rows.append([ibtn("Skip ⏭️", "flow:skip:location")])
+        rows.append([ibtn(tr_label(loc, lang), f"flow:prof:loc:{loc}") for loc in LOCATIONS[i : i + 3]])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def flow_skin_keyboard() -> InlineKeyboardMarkup:
+def flow_skin_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for i in range(0, len(SKIN_TONES), 2):
-        rows.append([ibtn(s, f"flow:prof:skin:{s}") for s in SKIN_TONES[i : i + 2]])
-    rows.append([ibtn("Skip ⏭️", "flow:skip:skin")])
+        rows.append([ibtn(tr_label(s, lang), f"flow:prof:skin:{s}") for s in SKIN_TONES[i : i + 2]])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def flow_height_keyboard() -> InlineKeyboardMarkup:
+def flow_height_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for i in range(0, len(HEIGHT_PRESETS), 4):
-        rows.append([ibtn(f"{h:.1f}m", f"flow:prof:height:{h}") for h in HEIGHT_PRESETS[i : i + 4]])
+        unit = "ሜ" if lang == "am" else "m"
+        rows.append([ibtn(f"{h:.1f}{unit}", f"flow:prof:height:{h}") for h in HEIGHT_PRESETS[i : i + 4]])
     rows.append([
-        ibtn("Custom Height", "flow:prof:height_custom", emoji="✏️", style="primary"),
-        ibtn("Skip ⏭️", "flow:skip:height"),
+        ibtn(tr_label("Custom Height", lang), "flow:prof:height_custom", emoji="✏️", style="primary"),
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def flow_body_keyboard() -> InlineKeyboardMarkup:
+def flow_body_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [ibtn(b, f"flow:prof:body:{b}") for b in BODY_TYPES],
-            [ibtn("Skip ⏭️", "flow:skip:body")],
+            [ibtn(tr_label(b, lang), f"flow:prof:body:{b}") for b in BODY_TYPES],
         ]
     )
 
 
-def flow_goal_keyboard() -> InlineKeyboardMarkup:
+def flow_goal_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for i in range(0, len(FLOW_GOALS), 2):
-        rows.append([ibtn(g, f"flow:prof:goal:{g}", emoji="🎯") for g in FLOW_GOALS[i : i + 2]])
-    rows.append([ibtn("Skip ⏭️", "flow:skip:goal")])
+        rows.append([ibtn(tr_label(g, lang), f"flow:prof:goal:{g}", emoji="🎯") for g in FLOW_GOALS[i : i + 2]])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def flow_pref_age_keyboard(selected: str = "") -> InlineKeyboardMarkup:
+def flow_pref_age_keyboard(selected: str = "", lang: str = "en") -> InlineKeyboardMarkup:
     rows = [
         [
             ibtn(
-                f"{'✅ ' if selected == opt else ''}{opt}",
+                f"{'✅ ' if selected == opt else ''}{tr_label(opt, lang)}",
                 f"flow:pref:age:{opt}",
                 style="success" if selected == opt else None,
             )
         ]
         for opt in PREF_AGE_OPTIONS
     ]
-    rows.append([ibtn("Skip ⏭️", "flow:skip:pref_age")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -1021,11 +1065,11 @@ def _build_multi_pref_keyboard(
     selected: set[str],
     prefix: str,
     next_cb: str,
-    skip_cb: str,
     *,
     cols: int = 2,
     next_label: str = "Next ➡️",
     extra_rows: list[list[InlineKeyboardButton]] | None = None,
+    lang: str = "en",
 ) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for i in range(0, len(options), cols):
@@ -1034,7 +1078,7 @@ def _build_multi_pref_keyboard(
             is_sel = opt in selected
             row.append(
                 ibtn(
-                    f"{'✅ ' if is_sel else ''}{opt}",
+                    f"{'✅ ' if is_sel else ''}{tr_label(opt, lang)}",
                     f"{prefix}:{idx}",
                     style="success" if is_sel else None,
                 )
@@ -1042,143 +1086,133 @@ def _build_multi_pref_keyboard(
         rows.append(row)
     if extra_rows:
         rows.extend(extra_rows)
-    rows.append([
-        ibtn(next_label, next_cb, style="primary"),
-        ibtn("Skip ⏭️", skip_cb),
-    ])
+    rows.append([ibtn(tr_label(next_label, lang), next_cb, style="primary")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def flow_pref_physical_keyboard(selected: set[str]) -> InlineKeyboardMarkup:
+def flow_pref_physical_keyboard(selected: set[str], lang: str = "en") -> InlineKeyboardMarkup:
     return _build_multi_pref_keyboard(
         PREF_PHYSICAL_OPTIONS,
         selected,
         "flow:pref:phys",
         "flow:pref:phys_next",
-        "flow:skip:pref_physical",
         cols=2,
+        lang=lang,
     )
 
 
-def flow_pref_work_money_keyboard(selected: set[str]) -> InlineKeyboardMarkup:
+def flow_pref_work_money_keyboard(selected: set[str], lang: str = "en") -> InlineKeyboardMarkup:
     return _build_multi_pref_keyboard(
         PREF_WORK_MONEY_OPTIONS,
         selected,
         "flow:pref:work",
         "flow:pref:work_next",
-        "flow:skip:pref_work",
         cols=2,
+        lang=lang,
     )
 
 
-def flow_pref_location_keyboard(selected: set[str]) -> InlineKeyboardMarkup:
+def flow_pref_location_keyboard(selected: set[str], lang: str = "en") -> InlineKeyboardMarkup:
     return _build_multi_pref_keyboard(
         PREF_LOCATION_OPTIONS,
         selected,
         "flow:pref:loc",
         "flow:pref:loc_next",
-        "flow:skip:pref_loc",
         cols=3,
+        lang=lang,
     )
 
 
-def flow_pref_goal_keyboard(selected: set[str]) -> InlineKeyboardMarkup:
+def flow_pref_goal_keyboard(selected: set[str], lang: str = "en") -> InlineKeyboardMarkup:
     return _build_multi_pref_keyboard(
         PREF_GOAL_OPTIONS,
         selected,
         "flow:pref:goal",
         "flow:pref:goal_next",
-        "flow:skip:pref_goal",
         cols=2,
+        lang=lang,
     )
 
 
-def flow_pref_religion_keyboard(selected: set[str]) -> InlineKeyboardMarkup:
+def flow_pref_religion_keyboard(selected: set[str], lang: str = "en") -> InlineKeyboardMarkup:
     return _build_multi_pref_keyboard(
         PREF_RELIGION_OPTIONS,
         selected,
         "flow:pref:rel",
-        "flow:pref:done",
-        "flow:pref:done",
+        "flow:pref:rel_next",
         cols=2,
-        next_label="Done ✅",
-        extra_rows=[[ibtn("7. Sensitive (Optional, Off)", "flow:pref:open_sens", emoji="🔒")]],
+        lang=lang,
     )
 
 
-def flow_pref_sensitive_keyboard(enabled: bool, selected: set[str]) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = [
-        [
-            ibtn(
-                "Sensitive Filter: ON (Private)" if enabled else "Sensitive Filter: OFF (Default)",
-                "flow:pref:sens_toggle",
-                emoji="🔒",
-                style="primary" if enabled else None,
-            )
-        ]
-    ]
-    if enabled:
-        rows.append([
-            ibtn(
-                f"{'✅ ' if opt in selected else ''}{opt}",
-                f"flow:pref:sens:{idx}",
-                style="success" if opt in selected else None,
-            )
-            for idx, opt in enumerate(PREF_SENSITIVE_OPTIONS)
-        ])
-    rows.append([
-        ibtn("Done ✅", "flow:pref:done", style="success"),
-        ibtn("Skip ⏭️", "flow:pref:done"),
-    ])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+def flow_pref_sensitive_keyboard(selected: set[str], lang: str = "en") -> InlineKeyboardMarkup:
+    return _build_multi_pref_keyboard(
+        PREF_SENSITIVE_OPTIONS,
+        selected,
+        "flow:pref:sens",
+        "flow:pref:done",
+        cols=2,
+        next_label="Done ✅",
+        lang=lang,
+    )
 
 
-def flow_terms_keyboard(show_agree: bool = True) -> InlineKeyboardMarkup:
+def flow_terms_keyboard(show_agree: bool = True, lang: str = "en") -> InlineKeyboardMarkup:
     if show_agree:
         return InlineKeyboardMarkup(
             inline_keyboard=[
                 [
-                    ibtn("Agree & Continue", "flow:terms:agree", emoji="✅", style="success"),
-                    ibtn("Disagree (Home)", "flow:terms:disagree", emoji="❌", style="danger"),
+                    ibtn(tr_label("Agree & Continue", lang), "flow:terms:agree", emoji="✅", style="success"),
+                    ibtn(tr_label("Disagree (Home)", lang), "flow:terms:disagree", emoji="❌", style="danger"),
                 ]
             ]
         )
     return InlineKeyboardMarkup(
-        inline_keyboard=[[ibtn("Home", "flow:home", emoji="🏠", style="primary")]]
+        inline_keyboard=[[ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary")]]
     )
 
 
-def flow_bio_keyboard(has_bio: bool = False) -> InlineKeyboardMarkup:
-    row: list[InlineKeyboardButton] = []
+def flow_bio_keyboard(has_bio: bool = False, lang: str = "en") -> Optional[InlineKeyboardMarkup]:
     if has_bio:
-        row.append(ibtn("Next ➡️", "flow:bio:next", style="primary"))
-    row.append(ibtn("Skip ⏭️", "flow:skip:bio"))
-    return InlineKeyboardMarkup(inline_keyboard=[row])
+        return InlineKeyboardMarkup(
+            inline_keyboard=[[ibtn(tr_label("Keep Current & Next ➡️", lang), "flow:bio:next", style="primary")]]
+        )
+    return None
 
 
-def flow_main_menu_keyboard(is_verified: bool = False) -> InlineKeyboardMarkup:
+def flow_main_menu_keyboard(is_verified: bool = False, lang: str = "en") -> InlineKeyboardMarkup:
     verify_btn = (
-        ibtn("Verified", "flow:step:verify", emoji="✅", style="success")
+        ibtn(tr_label("Verified", lang), "flow:step:verify", emoji="✅", style="success")
         if is_verified
-        else ibtn("Verify Now", "flow:step:verify", emoji="🪪", style="danger")
+        else ibtn(tr_label("Verify Now", lang), "flow:step:verify", emoji="🪪", style="danger")
     )
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                ibtn("Matches (Top 5)", "flow:matches", emoji="💘", style="primary"),
-                ibtn("Explore", "flow:explore", emoji="🔍", style="primary"),
+                ibtn(tr_label("Matches (Top 5)", lang), "flow:matches", emoji="💘", style="primary"),
+                ibtn(tr_label("Explore", lang), "flow:explore", emoji="🔍", style="primary"),
             ],
             [
                 verify_btn,
-                ibtn("Edit Profile", "flow:edit_profile", emoji="✏️"),
+                ibtn(tr_label("Edit Profile", lang), "flow:edit_profile", emoji="✏️"),
             ],
             [
-                ibtn("Help", "flow:help", emoji="❓"),
-                ibtn("Terms", "flow:terms_view", emoji="📜"),
+                ibtn(tr_label("Help", lang), "flow:help", emoji="❓"),
+                ibtn(tr_label("Terms", lang), "flow:terms_view", emoji="📜"),
             ],
             [
-                ibtn("Language", "flow:lang_menu", emoji="🌐"),
+                ibtn(tr_label("Language", lang), "flow:lang_menu", emoji="🌐"),
+                ibtn(tr_label("Delete Account", lang), "flow:delete_prompt", emoji="🗑", style="danger"),
             ],
+        ]
+    )
+
+
+def flow_delete_confirm_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [ibtn(tr_label("Yes, Delete My Account", lang), "flow:delete_confirm", emoji="🗑", style="danger")],
+            [ibtn(tr_label("Cancel", lang), "flow:home", emoji="🏠", style="primary")],
         ]
     )
 
@@ -1189,21 +1223,32 @@ def flow_matches_keyboard(
     *,
     viewer_verified: bool = False,
     target_user_id: str = "",
+    is_private_locked: bool = False,
+    lang: str = "en",
 ) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     if total > 1:
         rows.append([
-            ibtn("⬅️ Prev", "flow:match:prev"),
+            ibtn(tr_label("⬅️ Prev", lang), "flow:match:prev"),
             ibtn(f"{idx + 1}/{total}", "flow:noop"),
-            ibtn("Next ➡️", "flow:match:next"),
+            ibtn(tr_label("Next ➡️", lang), "flow:match:next"),
         ])
     if not viewer_verified:
-        rows.append([ibtn("Verify to Unlock Photos", "flow:step:verify", emoji="🪪", style="success")])
+        rows.append([ibtn(tr_label("Verify with Fayda", lang), "flow:step:verify", emoji="🪪", style="success")])
     elif target_user_id:
-        rows.append([ibtn("Send Interest", f"flow:like:{target_user_id}", emoji="💖", style="primary")])
+        if is_private_locked:
+            rows.append([
+                ibtn(
+                    tr_label("Request Photo Permission", lang),
+                    f"flow:photo_perm:req:{target_user_id}",
+                    emoji="🔒",
+                    style="primary",
+                )
+            ])
+        rows.append([ibtn(tr_label("Send Interest", lang), f"flow:like:{target_user_id}", emoji="💖", style="primary")])
     rows.append([
-        ibtn("Explore", "flow:explore", emoji="🔍"),
-        ibtn("Home", "flow:home", emoji="🏠", style="primary"),
+        ibtn(tr_label("Explore", lang), "flow:explore", emoji="🔍"),
+        ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary"),
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

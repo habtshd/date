@@ -1,3 +1,4 @@
+const fs = require('fs');
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env.local') });
 require('dotenv').config({ path: path.resolve(__dirname, '.env') });
@@ -95,6 +96,95 @@ function getAuthUserId(req) {
   return token ? token.replace(/^token-/, '') : '';
 }
 
+let neonHydrated = false;
+const LOCAL_DB_PATH = path.resolve(__dirname, 'data', 'db.json');
+let localSaveTimer = null;
+
+function saveLocalDbNow() {
+  try {
+    fs.mkdirSync(path.dirname(LOCAL_DB_PATH), { recursive: true });
+    const snapshot = {
+      users: Array.from(state.users.entries()),
+      profiles: Array.from(state.profiles.entries()),
+      preferences: Array.from(state.preferences.entries()),
+      photos: Array.from(state.photos.entries()),
+      photoPrivacy: Array.from(state.photoPrivacy.entries()),
+      photoPermissions: Array.from(state.photoPermissions.entries()),
+      conversations: Array.from(state.conversations.entries()),
+      messages: Array.from(state.messages.entries()),
+      connectionRequests: Array.from(state.connectionRequests.entries()),
+      payments: Array.from(state.payments.entries()),
+      blocks: Array.from(state.blocks.entries()).map(([k, s]) => [k, Array.from(s)]),
+      reports: state.reports,
+      likes: Array.from(state.likes),
+      posts,
+    };
+    const tmp = `${LOCAL_DB_PATH}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(snapshot), 'utf8');
+    fs.renameSync(tmp, LOCAL_DB_PATH);
+  } catch (err) {
+    console.error('[LOCAL DB] Save error:', err?.message || err);
+  }
+}
+
+function scheduleLocalDbSave() {
+  if (localSaveTimer) return;
+  localSaveTimer = setTimeout(() => {
+    localSaveTimer = null;
+    saveLocalDbNow();
+  }, 50);
+}
+
+function loadLocalDb() {
+  try {
+    if (!fs.existsSync(LOCAL_DB_PATH)) return;
+    const raw = fs.readFileSync(LOCAL_DB_PATH, 'utf8');
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    const loadMap = (arr, target) => {
+      if (Array.isArray(arr)) {
+        for (const [k, v] of arr) {
+          if (k !== undefined) target.set(k, v);
+        }
+      }
+    };
+    loadMap(data.users, state.users);
+    loadMap(data.profiles, state.profiles);
+    loadMap(data.preferences, state.preferences);
+    loadMap(data.photos, state.photos);
+    loadMap(data.photoPrivacy, state.photoPrivacy);
+    loadMap(data.photoPermissions, state.photoPermissions);
+    loadMap(data.conversations, state.conversations);
+    loadMap(data.messages, state.messages);
+    loadMap(data.connectionRequests, state.connectionRequests);
+    loadMap(data.payments, state.payments);
+    if (Array.isArray(data.blocks)) {
+      for (const [k, list] of data.blocks) {
+        if (k !== undefined) state.blocks.set(k, new Set(Array.isArray(list) ? list : []));
+      }
+    }
+    if (Array.isArray(data.reports)) {
+      state.reports.push(...data.reports);
+    }
+    if (Array.isArray(data.likes)) {
+      for (const l of data.likes) state.likes.add(l);
+    }
+    if (Array.isArray(data.posts) && posts.length === 0) {
+      posts.push(...data.posts);
+    }
+    console.log(`[LOCAL DB] Loaded ${state.users.size} users, ${state.profiles.size} profiles from disk`);
+  } catch (err) {
+    console.error('[LOCAL DB] Load error:', err?.message || err);
+  }
+}
+
+function persistAsync(label, promise) {
+  scheduleLocalDbSave();
+  Promise.resolve(promise).catch((err) => {
+    console.error(`[NEON ASYNC] ${label}:`, err?.message || err);
+  });
+}
+
 async function ensureUserInMemoryAndNeon(userId, defaults = {}) {
   if (!userId) return null;
   let u = state.users.get(userId);
@@ -119,8 +209,8 @@ async function ensureUserInMemoryAndNeon(userId, defaults = {}) {
       role: 'USER',
     };
     state.users.set(userId, u);
+    persistAsync('upsertUser', neonDb.upsertUser(u));
   }
-  await neonDb.upsertUser(u).catch((err) => console.error('[NEON] upsertUser error:', err.message));
   return u;
 }
 
@@ -181,8 +271,11 @@ app.post('/api/v1/auth/telegram-init', async (req, res) => {
   let user = Array.from(state.users.values()).find(
     (u) => (u.telegramId && String(u.telegramId) === tgStr) || u.phoneNumber === syntheticPhone
   );
-  if (!user) {
-    const dbUser = await neonDb.findUserByTelegramOrPhone({ telegramId: tgStr, phoneNumber: syntheticPhone });
+  if (!user && !neonHydrated) {
+    const dbUser = await Promise.race([
+      neonDb.findUserByTelegramOrPhone({ telegramId: tgStr, phoneNumber: syntheticPhone }).catch(() => null),
+      new Promise((resolve) => setTimeout(() => resolve(null), 800)),
+    ]);
     if (dbUser) {
       user = state.users.get(dbUser.user_id) || {
         id: dbUser.user_id,
@@ -237,11 +330,7 @@ app.post('/api/v1/auth/telegram-init', async (req, res) => {
     if (firstName) user.telegramFirstName = firstName;
   }
 
-  try {
-    await neonDb.upsertUser(user);
-  } catch (err) {
-    console.error('[AUTH] telegram-init Neon upsertUser error:', err.message);
-  }
+  persistAsync('telegram-init upsertUser', neonDb.upsertUser(user));
 
   const profile = state.profiles.get(user.id) || null;
   const preferences = state.preferences.get(user.id) || null;
@@ -267,8 +356,8 @@ app.post(['/api/v1/auth/telegram-verify', '/api/v1/auth/telegram-contact-verify'
   let user = Array.from(state.users.values()).find(
     (u) => (tgId && String(u.telegramId) === String(tgId)) || u.phoneNumber === phoneNumber
   );
-  if (!user) {
-    const dbUser = await neonDb.findUserByTelegramOrPhone({ telegramId: tgId, phoneNumber });
+  if (!user && !neonHydrated) {
+    const dbUser = await neonDb.findUserByTelegramOrPhone({ telegramId: tgId, phoneNumber }).catch(() => null);
     if (dbUser) {
       user = state.users.get(dbUser.user_id) || {
         id: dbUser.user_id,
@@ -329,12 +418,7 @@ app.post(['/api/v1/auth/telegram-verify', '/api/v1/auth/telegram-contact-verify'
     if (email) user.email = email;
   }
 
-  try {
-    await neonDb.upsertUser(user);
-  } catch (err) {
-    console.error('[AUTH] Neon upsertUser failed:', err.message);
-    return res.status(500).json({ success: false, message: 'Failed to persist user in Neon database.' });
-  }
+  persistAsync('telegram-verify upsertUser', neonDb.upsertUser(user));
 
   console.log(`[AUTH] Telegram contact verified for ${phoneNumber} (User: ${user.id}, TG: ${tgId || 'unknown'})`);
   const token = `token-${user.id}`;
@@ -373,8 +457,8 @@ app.post('/api/v1/auth/verify-otp', async (req, res) => {
   let user = Array.from(state.users.values()).find(
     (u) => (tgId && String(u.telegramId) === String(tgId)) || u.phoneNumber === phoneNumber
   );
-  if (!user) {
-    const dbUser = await neonDb.findUserByTelegramOrPhone({ telegramId: tgId, phoneNumber });
+  if (!user && !neonHydrated) {
+    const dbUser = await neonDb.findUserByTelegramOrPhone({ telegramId: tgId, phoneNumber }).catch(() => null);
     if (dbUser) {
       user = {
         id: dbUser.user_id,
@@ -434,12 +518,7 @@ app.post('/api/v1/auth/verify-otp', async (req, res) => {
     if (email) user.email = email;
   }
 
-  try {
-    await neonDb.upsertUser(user);
-  } catch (err) {
-    console.error('[AUTH] Neon upsertUser failed:', err.message);
-    return res.status(500).json({ success: false, message: 'Failed to persist user in Neon database.' });
-  }
+  persistAsync('verify-otp upsertUser', neonDb.upsertUser(user));
 
   const token = `token-${user.id}`;
   const lockedGender = getLockedFaydaGender(user.id);
@@ -498,7 +577,7 @@ app.get('/api/v1/profile', async (req, res) => {
       photos: [],
     };
     state.profiles.set(userId, profile);
-    await neonDb.upsertProfile(profile).catch(() => {});
+    persistAsync('get profile upsertProfile', neonDb.upsertProfile(profile));
   } else if (user) {
     profile.isVerified = Boolean(user.isVerified);
     profile.faydaVerified = Boolean(user.faydaVerified);
@@ -547,15 +626,14 @@ app.post('/api/v1/profile', async (req, res) => {
   };
 
   state.profiles.set(userId, profile);
+  if (body.photoVisibility) {
+    const validVis = String(body.photoVisibility).toUpperCase() === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC';
+    state.photoPrivacy.set(userId, validVis);
+    if (user) user.photoVisibility = validVis;
+  }
   if (user) user.hasProfile = true;
 
-  try {
-    await neonDb.upsertUser(user);
-    await neonDb.upsertProfile(profile);
-  } catch (err) {
-    console.error('[PROFILE] Neon persist error:', err.message);
-    return res.status(500).json({ success: false, message: 'Failed to save profile to Neon.' });
-  }
+  persistAsync('post profile upsert', Promise.all([neonDb.upsertUser(user), neonDb.upsertProfile(profile)]));
 
   console.log(`[PROFILE] Saved profile for user ${userId}:`, profile.fullName || profile.firstName);
   res.json({ profile });
@@ -606,15 +684,14 @@ app.patch('/api/v1/profile', async (req, res) => {
   if (computedAge !== null) merged.age = computedAge;
 
   state.profiles.set(userId, merged);
+  if (incoming.photoVisibility) {
+    const validVis = String(incoming.photoVisibility).toUpperCase() === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC';
+    state.photoPrivacy.set(userId, validVis);
+    if (user) user.photoVisibility = validVis;
+  }
   if (user) user.hasProfile = true;
 
-  try {
-    await neonDb.upsertUser(user);
-    await neonDb.upsertProfile(merged);
-  } catch (err) {
-    console.error('[PROFILE] Neon update error:', err.message);
-    return res.status(500).json({ success: false, message: 'Failed to update profile in Neon.' });
-  }
+  persistAsync('patch profile upsert', Promise.all([neonDb.upsertUser(user), neonDb.upsertProfile(merged)]));
 
   res.json({ profile: merged });
 });
@@ -645,12 +722,7 @@ app.put('/api/v1/profile/preferences', async (req, res) => {
     next.preferredGender = forcedPref;
   }
   state.preferences.set(userId, next);
-  try {
-    await neonDb.upsertPreferences(userId, next);
-  } catch (err) {
-    console.error('[PREFS] Neon persist error:', err.message);
-    return res.status(500).json({ success: false, message: 'Failed to save preferences to Neon.' });
-  }
+  persistAsync('upsertPreferences', neonDb.upsertPreferences(userId, next));
   res.json({ success: true, preferences: next });
 });
 
@@ -811,18 +883,6 @@ app.post('/api/v1/profile/photos/complete', async (req, res) => {
       };
       state.profiles.set(userId, prof);
     }
-    await neonDb.upsertProfile(prof);
-    await neonDb.savePhotoRecord({
-      id: photoId,
-      user_id: userId,
-      storage_key: finalKey,
-      storage_url: signedUrl,
-      mime_type: mimeType,
-      size_bytes: sizeBytes,
-      is_primary: Boolean(isPrimary),
-      metadata: { source: 'telegram_or_web' },
-    });
-
     if (!prof.photos) prof.photos = [];
     if (isPrimary) {
       prof.photos = prof.photos.map((p) => ({ ...p, isPrimary: false }));
@@ -831,8 +891,25 @@ app.post('/api/v1/profile/photos/complete', async (req, res) => {
     prof.photos.unshift(newPhoto);
     if (user) {
       user.hasProfile = true;
-      await neonDb.upsertUser(user);
     }
+
+    persistAsync(
+      'photo complete persist',
+      Promise.all([
+        user ? neonDb.upsertUser(user) : Promise.resolve(),
+        neonDb.upsertProfile(prof),
+        neonDb.savePhotoRecord({
+          id: photoId,
+          user_id: userId,
+          storage_key: finalKey,
+          storage_url: signedUrl,
+          mime_type: mimeType,
+          size_bytes: sizeBytes,
+          is_primary: Boolean(isPrimary),
+          metadata: { source: 'telegram_or_web' },
+        }),
+      ])
+    );
 
     console.log(`[PHOTO] Stored ${finalKey} in Neon S3 & photo_data for ${userId}`);
     res.json({
@@ -987,16 +1064,10 @@ app.post('/api/v1/verification/start', async (req, res) => {
     };
     const nextPrefs = { ...prevPrefs, preferredGender: forcedPrefGender };
     state.preferences.set(userId, nextPrefs);
-    await neonDb.upsertPreferences(userId, nextPrefs).catch(() => {});
+    persistAsync('verification upsertPreferences', neonDb.upsertPreferences(userId, nextPrefs));
   }
 
-  try {
-    await neonDb.upsertUser(u);
-    await neonDb.upsertProfile(p);
-  } catch (err) {
-    console.error('[VERIFICATION] Neon persist error:', err.message);
-    return res.status(500).json({ success: false, message: 'Failed to save verification to Neon.' });
-  }
+  persistAsync('verification upsert', Promise.all([neonDb.upsertUser(u), neonDb.upsertProfile(p)]));
 
   console.log(`[VERIFICATION] Verified user ${userId} via ${provider}`);
 
@@ -1184,7 +1255,10 @@ function evaluateCandidateMatch(viewerProfile, viewerPrefs, candidate) {
     if (!sensList.includes(candSens)) return { matched: false, score: 0 };
   }
 
-  const score = (candidate?.isVerified ? 10 : 0) + (candidate?.bio ? 2 : 0) + ((candidate?.photos || []).length > 0 ? 3 : 0);
+  const score =
+    (candidate?.isVerified ? 10 : 0) +
+    (candidate?.bio ? 2 : 0) +
+    ((candidate?.photos || []).length > 0 || candidate?.photoUrl || candidate?.photoFileId ? 3 : 0);
   return { matched: true, score };
 }
 
@@ -1664,6 +1738,7 @@ app.post('/api/v1/photos/privacy', async (req, res) => {
     u.photoVisibility = valid;
     await neonDb.upsertUser(u).catch(() => {});
   }
+  scheduleLocalDbSave();
   res.json({ success: true, visibility: valid });
 });
 
@@ -1687,8 +1762,19 @@ app.post('/api/v1/photos/permissions/request/:ownerId', async (req, res) => {
     createdAt: new Date().toISOString(),
   };
   state.photoPermissions.set(permId, perm);
+  scheduleLocalDbSave();
   await neonDb.upsertPhotoPermission(perm).catch(() => {});
-  res.json({ success: true, message: 'Permission requested to view private photos.', permission: perm });
+  const ownerUser = state.users.get(ownerId);
+  const requesterUser = state.users.get(requesterId);
+  res.json({
+    success: true,
+    message: 'Permission requested to view private photos.',
+    permission: {
+      ...perm,
+      ownerTelegramId: ownerUser?.telegramId || null,
+      requesterTelegramId: requesterUser?.telegramId || null,
+    },
+  });
 });
 
 app.get('/api/v1/photos/permissions/incoming', (req, res) => {
@@ -1710,6 +1796,7 @@ app.post('/api/v1/photos/permissions/:id/respond', async (req, res) => {
   const action = String(req.body?.action || '').toUpperCase();
   perm.status = action === 'ALLOW' ? 'GRANTED' : 'DENIED';
   perm.respondedAt = new Date().toISOString();
+  scheduleLocalDbSave();
   await neonDb.upsertPhotoPermission(perm).catch(() => {});
   res.json({ success: true, status: perm.status });
 });
@@ -1732,7 +1819,8 @@ app.delete('/api/v1/account', async (req, res) => {
     state.photos.delete(userId);
     state.photoPrivacy.delete(userId);
     state.blocks.delete(userId);
-    console.log(`[ACCOUNT DELETED] User ${userId} removed from memory, Neon DB, and S3.`);
+    saveLocalDbNow();
+    console.log(`[ACCOUNT DELETED] User ${userId} removed from memory, local DB, Neon DB, and S3.`);
   }
   res.json({ success: true, message: 'Your account and personal data have been completely deleted.' });
 });
@@ -2164,227 +2252,20 @@ app.get('/api/v1/admin/payments', (req, res) => {
   res.json({ success: true, payments: Array.from(state.payments.values()) });
 });
 
-function seedDefaultProfilesIfEmpty() {
-  if (state.profiles.size > 0) return;
-  const samples = [
-    {
-      userId: 'seed-f-1',
-      firstName: 'Selamawit',
-      age: 24,
-      gender: 'FEMALE',
-      religion: 'Orthodox',
-      workStatus: 'Has work',
-      work: 'Software Engineer',
-      salary: 35000,
-      location: 'Addis Ababa',
-      city: 'Addis Ababa',
-      skin: 'Intermediate',
-      height: 1.68,
-      body: 'Average',
-      goal: 'Long term',
-      relationshipGoal: 'Long term',
-      bio: 'Coffee lover in Bole, enjoys Ethio-jazz and weekend hikes.',
-      isVerified: true,
-      photos: [{ id: 'p-f1', url: 'https://images.unsplash.com/photo-1531123897727-8f129e1688ce?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
-    },
-    {
-      userId: 'seed-f-2',
-      firstName: 'Mekdes',
-      age: 22,
-      gender: 'FEMALE',
-      religion: 'Protestant',
-      workStatus: 'Student',
-      work: 'Student',
-      salary: 5000,
-      location: 'Hawassa',
-      city: 'Hawassa',
-      skin: 'Light',
-      height: 1.65,
-      body: 'Skinny',
-      goal: 'Friends',
-      relationshipGoal: 'Friends',
-      bio: 'Medical student by Lake Hawassa. Love reading and nature.',
-      isVerified: true,
-      photos: [{ id: 'p-f2', url: 'https://images.unsplash.com/photo-1523824921871-d6f1a15151f1?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
-    },
-    {
-      userId: 'seed-f-3',
-      firstName: 'Hanna',
-      age: 27,
-      gender: 'FEMALE',
-      religion: 'Orthodox',
-      workStatus: 'Has work',
-      work: 'Architect',
-      salary: 50000,
-      location: 'Addis Ababa',
-      city: 'Addis Ababa',
-      skin: 'Light',
-      height: 1.72,
-      body: 'Average',
-      goal: 'Marriage',
-      relationshipGoal: 'Marriage',
-      bio: 'Designing spaces in Addis. Looking for genuine connection.',
-      isVerified: true,
-      photos: [{ id: 'p-f3', url: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
-    },
-    {
-      userId: 'seed-f-4',
-      firstName: 'Fatuma',
-      age: 25,
-      gender: 'FEMALE',
-      religion: 'Muslim',
-      workStatus: 'Has work',
-      work: 'Pharmacist',
-      salary: 25000,
-      location: 'Adama',
-      city: 'Adama',
-      skin: 'Dark',
-      height: 1.66,
-      body: 'Average',
-      goal: 'Marriage',
-      relationshipGoal: 'Marriage',
-      bio: 'Family-oriented, kind, and loves cooking traditional dishes.',
-      isVerified: true,
-      photos: [{ id: 'p-f4', url: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
-    },
-    {
-      userId: 'seed-f-5',
-      firstName: 'Rahel',
-      age: 29,
-      gender: 'FEMALE',
-      religion: 'Catholic',
-      workStatus: 'Has work',
-      work: 'NGO Coordinator',
-      salary: 60000,
-      location: 'Bahir Dar',
-      city: 'Bahir Dar',
-      skin: 'Intermediate',
-      height: 1.70,
-      body: 'Average',
-      goal: 'Partner',
-      relationshipGoal: 'Partner',
-      bio: 'Passionate about community impact and Lake Tana sunsets.',
-      isVerified: true,
-      photos: [{ id: 'p-f5', url: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
-    },
-    {
-      userId: 'seed-m-1',
-      firstName: 'Dawit',
-      age: 28,
-      gender: 'MALE',
-      religion: 'Orthodox',
-      workStatus: 'Has work',
-      work: 'Product Designer',
-      salary: 45000,
-      location: 'Addis Ababa',
-      city: 'Addis Ababa',
-      skin: 'Intermediate',
-      height: 1.81,
-      body: 'Average',
-      goal: 'Marriage',
-      relationshipGoal: 'Marriage',
-      bio: 'Building digital products in Addis. Big fan of buna and football.',
-      isVerified: true,
-      photos: [{ id: 'p-m1', url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
-    },
-    {
-      userId: 'seed-m-2',
-      firstName: 'Yonas',
-      age: 26,
-      gender: 'MALE',
-      religion: 'Protestant',
-      workStatus: 'Has work',
-      work: 'Civil Engineer',
-      salary: 30000,
-      location: 'Hawassa',
-      city: 'Hawassa',
-      skin: 'Dark',
-      height: 1.78,
-      body: 'Average',
-      goal: 'Long term',
-      relationshipGoal: 'Long term',
-      bio: 'Enjoy morning runs, music, and meaningful conversations.',
-      isVerified: true,
-      photos: [{ id: 'p-m2', url: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
-    },
-    {
-      userId: 'seed-m-3',
-      firstName: 'Ahmed',
-      age: 30,
-      gender: 'MALE',
-      religion: 'Muslim',
-      workStatus: 'Has work',
-      work: 'Business Owner',
-      salary: 80000,
-      location: 'Dire Dawa',
-      city: 'Dire Dawa',
-      skin: 'Light',
-      height: 1.83,
-      body: 'Average',
-      goal: 'Marriage',
-      relationshipGoal: 'Marriage',
-      bio: 'Entrepreneur who loves travel, history, and calm evenings.',
-      isVerified: true,
-      photos: [{ id: 'p-m3', url: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
-    },
-    {
-      userId: 'seed-m-4',
-      firstName: 'Bereket',
-      age: 23,
-      gender: 'MALE',
-      religion: 'Orthodox',
-      workStatus: 'Student',
-      work: 'Student',
-      salary: 3000,
-      location: 'Gondar',
-      city: 'Gondar',
-      skin: 'Intermediate',
-      height: 1.75,
-      body: 'Skinny',
-      goal: 'Friends',
-      relationshipGoal: 'Friends',
-      bio: 'Computer science student in Gondar, curious about AI and art.',
-      isVerified: true,
-      photos: [{ id: 'p-m4', url: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
-    },
-    {
-      userId: 'seed-m-5',
-      firstName: 'Samuel',
-      age: 32,
-      gender: 'MALE',
-      religion: 'None',
-      workStatus: 'Has work',
-      work: 'Senior Developer',
-      salary: 100000,
-      location: 'Not Ethiopia',
-      city: 'Not Ethiopia',
-      skin: 'Dark',
-      height: 1.85,
-      body: 'Average',
-      goal: 'Available for all',
-      relationshipGoal: 'Available for all',
-      bio: 'Diaspora tech lead visiting Addis often.',
-      isVerified: true,
-      photos: [{ id: 'p-m5', url: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
-    },
-  ];
-  for (const s of samples) {
-    s.primaryPhoto = s.photos[0];
-    s.photoUrl = s.photos[0].url;
-    state.profiles.set(s.userId, s);
-  }
-  console.log(`[SEED] Loaded ${samples.length} sample 18+ profiles for Explore & Matches`);
-}
-
-// Start Server (ensuring Neon schema & hydrating persistent state first)
-async function startServer() {
+// Start Server immediately; load local persistent DB first, then hydrate Neon DB in background
+async function hydrateNeonInBackground() {
   try {
     await neonDb.ensureSchema();
     await neonDb.hydrateStateFromNeon(state, posts);
+    neonHydrated = true;
+    scheduleLocalDbSave();
   } catch (err) {
     console.error('[NEON] Startup init warning:', err.message);
   }
-  seedDefaultProfilesIfEmpty();
+}
+
+function startServer() {
+  loadLocalDb();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`====================================================`);
@@ -2394,6 +2275,8 @@ async function startServer() {
     console.log(`🩺 Health:      http://localhost:${PORT}/health`);
     console.log(`====================================================`);
   });
+
+  hydrateNeonInBackground();
 }
 
 startServer();

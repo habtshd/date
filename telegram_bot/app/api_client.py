@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 import httpx
 
 from .constants import DEFAULT_INTERESTS
 from .storage import SessionStore, UserSession
+
+logger = logging.getLogger(__name__)
 
 
 class ApiError(Exception):
@@ -51,14 +56,48 @@ class BackendApiClient:
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.session_store = session_store
+        parsed = urlparse(self.base_url)
+        is_local = (parsed.hostname or "").lower() in {"127.0.0.1", "localhost", "::1"}
+        connect_timeout = 0.5 if is_local else 2.0
+        effective_timeout = (
+            httpx.Timeout(timeout, connect=connect_timeout)
+            if isinstance(timeout, (int, float))
+            else timeout
+        )
+        self._offline_until: float = 0.0
+        self._offline_cooldown_sec: float = 15.0
         self.client = httpx.AsyncClient(
             base_url=self.base_url,
-            timeout=timeout,
+            timeout=effective_timeout,
             transport=transport,
         )
 
     async def close(self) -> None:
         await self.client.aclose()
+
+    async def _send_raw(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        """Execute an HTTP request with fast-fail offline circuit breaker."""
+        now = time.monotonic()
+        if now < self._offline_until:
+            raise ApiError(
+                f"Backend service temporarily paused ({self.base_url}).",
+                status_code=503,
+                code="BACKEND_UNAVAILABLE",
+            )
+        try:
+            resp = await self.client.request(method=method, url=url, **kwargs)
+            self._offline_until = 0.0
+            return resp
+        except httpx.RequestError as exc:
+            target_url = str(exc.request.url) if exc.request is not None else f"{self.base_url}{url}"
+            if now >= self._offline_until:
+                logger.warning("HTTP request failed for %s %s: %s", method, target_url, exc)
+            self._offline_until = now + self._offline_cooldown_sec
+            raise ApiError(
+                f"Cannot reach backend service ({target_url}). Please ensure the server is running and try again.",
+                status_code=503,
+                code="BACKEND_UNAVAILABLE",
+            ) from exc
 
     async def _request(
         self,
@@ -74,9 +113,9 @@ class BackendApiClient:
         if session and session.access_token:
             headers["Authorization"] = f"Bearer {session.access_token}"
 
-        response = await self.client.request(
-            method=method,
-            url=path,
+        response = await self._send_raw(
+            method,
+            path,
             headers=headers,
             json=json_body,
             params=params,
@@ -169,14 +208,69 @@ class BackendApiClient:
                 session.user_state = "verified"
         if user_data.get("hasProfile"):
             session.has_profile = True
+        if user_data.get("photoVisibility") in ("PUBLIC", "PRIVATE") and not session.photo_visibility:
+            session.photo_visibility = str(user_data["photoVisibility"])
+        fayda_gender = str(
+            user_data.get("faydaGender")
+            or (user_data.get("faydaProfile") or {}).get("gender")
+            or ""
+        ).upper()
+        if fayda_gender in ("MALE", "FEMALE"):
+            session.fayda_gender = fayda_gender
+            if session.portal != "ADMIN":
+                session.portal = "MEN" if fayda_gender == "MALE" else "WOMEN"
+
         prof = data.get("profile") if isinstance(data.get("profile"), dict) else None
         if prof:
+            draft = dict(session.profile_draft or {})
+            field_map = {
+                "name": prof.get("name") or prof.get("firstName") or prof.get("fullName"),
+                "age": prof.get("age"),
+                "gender": prof.get("gender"),
+                "religion": prof.get("religion"),
+                "work_status": prof.get("workStatus") or prof.get("work_status"),
+                "work": prof.get("work") or prof.get("jobName"),
+                "salary": prof.get("salary"),
+                "location": prof.get("location") or prof.get("city"),
+                "skin": prof.get("skin"),
+                "height": prof.get("height"),
+                "body": prof.get("body"),
+                "goal": prof.get("goal") or prof.get("relationshipGoal"),
+                "bio": prof.get("bio"),
+            }
+            for k, v in field_map.items():
+                if v not in (None, "") and k not in draft:
+                    draft[k] = v
+            if prof.get("faydaLocked") or prof.get("fayda_locked"):
+                draft["fayda_locked"] = True
+            session.profile_draft = draft
+
+            if not session.photo_file_id and (prof.get("photoFileId") or prof.get("photo_file_id")):
+                session.photo_file_id = str(prof.get("photoFileId") or prof.get("photo_file_id"))
+            primary_photo = prof.get("primaryPhoto") if isinstance(prof.get("primaryPhoto"), dict) else {}
+            if not session.photo_url and (prof.get("photoUrl") or prof.get("photo_url") or primary_photo.get("url")):
+                session.photo_url = str(prof.get("photoUrl") or prof.get("photo_url") or primary_photo.get("url"))
+            if prof.get("photoVisibility") in ("PUBLIC", "PRIVATE"):
+                session.photo_visibility = str(prof["photoVisibility"])
             if prof.get("termsAccepted"):
                 session.terms_accepted = True
             if prof.get("state") == "profile_complete" or prof.get("termsAccepted"):
                 session.user_state = "profile_complete"
             if prof.get("language"):
                 session.language = str(prof["language"])
+
+        prefs = data.get("preferences") if isinstance(data.get("preferences"), dict) else None
+        if prefs and not session.preferences_draft:
+            session.preferences_draft = {
+                "age_pref": prefs.get("age_pref") or prefs.get("agePref") or "Any",
+                "physical": list(prefs.get("physical") or []),
+                "work_money": list(prefs.get("work_money") or prefs.get("workMoney") or []),
+                "locations": list(prefs.get("locations") or []),
+                "goals": list(prefs.get("goals") or []),
+                "religions": list(prefs.get("religions") or []),
+                "sensitive_enabled": bool(prefs.get("sensitive_enabled", prefs.get("sensitiveEnabled", False))),
+                "sensitive": list(prefs.get("sensitive") or []),
+            }
         await self.session_store.save(session)
         return data
 
@@ -400,7 +494,8 @@ class BackendApiClient:
         upload_url = str(meta.get("uploadUrl") or "")
         storage_key = str(meta.get("storageKey") or "")
         if upload_url:
-            put_resp = await self.client.put(
+            put_resp = await self._send_raw(
+                "PUT",
                 upload_url,
                 content=image_bytes,
                 headers={"Content-Type": mime_type},
@@ -691,7 +786,7 @@ class BackendApiClient:
         headers = {"Accept": "application/json"}
         if session.admin_token:
             headers["Authorization"] = f"Bearer {session.admin_token}"
-        resp = await self.client.request(method=method, url=path, headers=headers, json=json_body)
+        resp = await self._send_raw(method, path, headers=headers, json=json_body)
         if resp.status_code >= 400:
             try:
                 data = resp.json()

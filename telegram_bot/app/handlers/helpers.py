@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+from io import BytesIO
 from typing import Any, Awaitable, Callable, Optional
 
 from aiogram import BaseMiddleware, Bot
@@ -14,9 +16,13 @@ from aiogram.exceptions import (
 )
 from aiogram.fsm.context import FSMContext
 from aiogram.types import (
+    BotCommand,
+    BotCommandScopeChat,
+    BufferedInputFile,
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    InputFile,
     InputMediaPhoto,
     LinkPreviewOptions,
     Message,
@@ -24,6 +30,7 @@ from aiogram.types import (
 )
 
 from ..api_client import ApiError, BackendApiClient
+from ..constants import BOT_COMMANDS, BOT_COMMANDS_AM
 from ..formatters import (
     calculate_profile_completeness,
     format_profile_incomplete_message,
@@ -38,9 +45,31 @@ from ..storage import SessionStore, UserSession
 logger = logging.getLogger(__name__)
 _TG_EMOJI_RE = re.compile(r'<tg-emoji\s+emoji-id="[^"]+">([^<]*)</tg-emoji>')
 
-# Cached runtime capability flag: if Telegram rejects <tg-emoji> / icon_custom_emoji_id
-# for a bot without Fragment username/premium, automatically degrade cleanly.
+# Cached runtime capability flags: if Telegram rejects <tg-emoji>, icon_custom_emoji_id,
+# or message_effect_id, automatically degrade without retrying on every message.
 _PREMIUM_EMOJI_SUPPORTED: bool = True
+_MESSAGE_EFFECT_SUPPORTED: bool = True
+_background_tasks: set[asyncio.Task[Any]] = set()
+
+
+def _schedule_background(coro: Awaitable[Any]) -> None:
+    task = asyncio.create_task(coro)  # type: ignore[arg-type]
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+async def register_chat_commands(bot: Any, chat_id: int | str, lang: str = "en") -> None:
+    """Update the per-chat Telegram `/` command menu to Amharic or English."""
+    if bot is None or not hasattr(bot, "set_my_commands"):
+        return
+    cmds = BOT_COMMANDS_AM if lang == "am" else BOT_COMMANDS
+    try:
+        await bot.set_my_commands(
+            [BotCommand(command=cmd, description=desc) for cmd, desc in cmds],
+            scope=BotCommandScopeChat(chat_id=chat_id),
+        )
+    except Exception as exc:
+        logger.debug("Per-chat set_my_commands failed: %s", exc)
 
 
 def strip_custom_emojis_html(text: str) -> str:
@@ -65,11 +94,51 @@ def strip_button_custom_emojis(markup: Optional[InlineKeyboardMarkup]) -> Option
 
 def _is_valid_remote_photo(url: Optional[str]) -> bool:
     return bool(
-        url
+        isinstance(url, str)
         and url.startswith(("http://", "https://"))
         and "localhost" not in url
         and "127.0.0.1" not in url
     )
+
+
+def _is_sendable_photo(photo: Any) -> bool:
+    if isinstance(photo, InputFile):
+        return True
+    if _is_valid_remote_photo(photo):
+        return True
+    if isinstance(photo, str):
+        stripped = photo.strip()
+        return (
+            len(stripped) >= 8
+            and " " not in stripped
+            and not stripped.startswith(("http://", "https://", "/", "data:"))
+        )
+    return False
+
+
+_PRIVATE_SPOILER_BYTES: Optional[bytes] = None
+
+
+def get_private_spoiler_photo() -> BufferedInputFile:
+    """Return a cached dark blurred lock placeholder image to send with has_spoiler=True."""
+    global _PRIVATE_SPOILER_BYTES
+    if _PRIVATE_SPOILER_BYTES is None:
+        from PIL import Image, ImageDraw, ImageFilter
+
+        img = Image.new("RGB", (640, 480), (24, 28, 46))
+        draw = ImageDraw.Draw(img)
+        draw.ellipse((140, 60, 500, 420), fill=(92, 62, 132))
+        draw.ellipse((200, 120, 440, 360), fill=(52, 84, 138))
+        img = img.filter(ImageFilter.GaussianBlur(radius=36))
+        overlay = ImageDraw.Draw(img)
+        # Draw simple centered padlock silhouette
+        overlay.arc((275, 155, 365, 245), start=180, end=0, fill=(235, 238, 250), width=14)
+        overlay.rounded_rectangle((255, 210, 385, 315), radius=18, fill=(235, 238, 250))
+        overlay.ellipse((308, 245, 332, 269), fill=(36, 40, 62))
+        buf = BytesIO()
+        img.save(buf, format="PNG")
+        _PRIVATE_SPOILER_BYTES = buf.getvalue()
+    return BufferedInputFile(_PRIVATE_SPOILER_BYTES, filename="private-locked.png")
 
 
 async def rich_answer(
@@ -81,18 +150,19 @@ async def rich_answer(
     link_preview_options: Optional[LinkPreviewOptions] = None,
 ) -> Message:
     """Send a rich HTML message with custom emojis & effects, degrading gracefully if rejected."""
-    global _PREMIUM_EMOJI_SUPPORTED
+    global _PREMIUM_EMOJI_SUPPORTED, _MESSAGE_EFFECT_SUPPORTED
     send_text = text if _PREMIUM_EMOJI_SUPPORTED else strip_custom_emojis_html(text)
     send_markup = (
         reply_markup
         if (_PREMIUM_EMOJI_SUPPORTED or not isinstance(reply_markup, InlineKeyboardMarkup))
         else strip_button_custom_emojis(reply_markup)
     )
+    send_effect = message_effect_id if _MESSAGE_EFFECT_SUPPORTED else None
     try:
         return await target.answer(
             send_text,
             reply_markup=send_markup,
-            message_effect_id=message_effect_id,
+            message_effect_id=send_effect,
             link_preview_options=link_preview_options,
         )
     except TelegramBadRequest as exc:
@@ -101,6 +171,8 @@ async def rich_answer(
         if "custom_emoji" in err or "emoji" in err or "effect" in err or "style" in err:
             if "custom_emoji" in err or "emoji" in err:
                 _PREMIUM_EMOJI_SUPPORTED = False
+            if "effect" in err:
+                _MESSAGE_EFFECT_SUPPORTED = False
             fallback_text = strip_custom_emojis_html(text)
             fallback_markup = (
                 strip_button_custom_emojis(reply_markup)
@@ -118,7 +190,7 @@ async def rich_answer(
 async def send_or_swipe_card(
     target: Message,
     text: str,
-    photo_url: Optional[str] = None,
+    photo_url: Any = None,
     reply_markup: Optional[InlineKeyboardMarkup] = None,
     *,
     edit_in_place: bool = False,
@@ -133,9 +205,9 @@ async def send_or_swipe_card(
     # Try smooth in-place swipe on existing photo message
     if edit_in_place:
         setattr(target, "_edited_in_place", True)
-    if edit_in_place and target.photo and _is_valid_remote_photo(photo_url):
+    if edit_in_place and target.photo and _is_sendable_photo(photo_url):
         media = InputMediaPhoto(
-            media=str(photo_url),
+            media=photo_url if isinstance(photo_url, InputFile) else str(photo_url),
             caption=send_text[:1024],
             has_spoiler=has_spoiler,
         )
@@ -152,7 +224,7 @@ async def send_or_swipe_card(
                 try:
                     await target.edit_media(
                         media=InputMediaPhoto(
-                            media=str(photo_url),
+                            media=photo_url if isinstance(photo_url, InputFile) else str(photo_url),
                             caption=strip_custom_emojis_html(text)[:1024],
                             has_spoiler=has_spoiler,
                         ),
@@ -165,7 +237,7 @@ async def send_or_swipe_card(
             logger.warning("edit_media failed: %s", exc)
 
     # Try smooth in-place edit on existing text message when switching to text-only card
-    if edit_in_place and not target.photo and not _is_valid_remote_photo(photo_url):
+    if edit_in_place and not target.photo and not _is_sendable_photo(photo_url):
         try:
             await target.edit_text(send_text, reply_markup=send_markup)
             return
@@ -173,10 +245,11 @@ async def send_or_swipe_card(
             if "message is not modified" in str(exc).lower():
                 return
 
-    if _is_valid_remote_photo(photo_url):
+    if _is_sendable_photo(photo_url):
+        photo_arg = photo_url if isinstance(photo_url, InputFile) else str(photo_url)
         try:
             await target.answer_photo(
-                photo=str(photo_url),
+                photo=photo_arg,
                 caption=send_text[:1024],
                 reply_markup=send_markup,
                 has_spoiler=has_spoiler,
@@ -191,7 +264,7 @@ async def send_or_swipe_card(
                     _PREMIUM_EMOJI_SUPPORTED = False
                 try:
                     await target.answer_photo(
-                        photo=str(photo_url),
+                        photo=photo_arg,
                         caption=strip_custom_emojis_html(text)[:1024],
                         reply_markup=strip_button_custom_emojis(reply_markup),
                         has_spoiler=has_spoiler,
@@ -444,22 +517,28 @@ async def _delete_message_best_effort(
     target_chat_id = chat_id
     target_msg_id = message_id
 
-    if isinstance(message_or_bot, Message):
-        bot = message_or_bot.bot
+    if isinstance(message_or_bot, Message) or (
+        target_chat_id is None
+        and target_msg_id is None
+        and hasattr(message_or_bot, "bot")
+        and hasattr(message_or_bot, "chat")
+        and hasattr(message_or_bot, "message_id")
+    ):
+        target_bot = message_or_bot.bot
         target_chat_id = message_or_bot.chat.id if message_or_bot.chat else None
         target_msg_id = message_or_bot.message_id
     elif hasattr(message_or_bot, "delete_message"):  # Bot instance
-        bot = message_or_bot
+        target_bot = message_or_bot
     elif hasattr(message_or_bot, "message") and isinstance(message_or_bot.message, Message):  # CallbackQuery
-        bot = getattr(message_or_bot, "bot", None) or message_or_bot.message.bot
+        target_bot = getattr(message_or_bot, "bot", None) or message_or_bot.message.bot
         target_chat_id = message_or_bot.message.chat.id if message_or_bot.message.chat else None
         target_msg_id = message_or_bot.message.message_id
 
-    if not bot or target_chat_id is None or target_msg_id is None:
+    if not target_bot or target_chat_id is None or target_msg_id is None:
         return False
 
     try:
-        await bot.delete_message(chat_id=target_chat_id, message_id=target_msg_id)
+        await target_bot.delete_message(chat_id=target_chat_id, message_id=target_msg_id)
         return True
     except TelegramBadRequest as exc:
         err = str(exc).lower()
@@ -536,7 +615,14 @@ async def _handle_callback_query(
             show_alert and any(w in text_lower for w in ("login", "admin", "verify", "error", "fail", "denied"))
         ):
             action_unauthorized = True
-        return await orig_answer(*args, **kwargs)
+        try:
+            return await orig_answer(*args, **kwargs)
+        except TelegramBadRequest as exc:
+            err_msg = str(exc).lower()
+            if "query is too old" in err_msg or "query id is invalid" in err_msg:
+                logger.debug("Ignoring expired callback query answer: %s", exc)
+                return False
+            raise
 
     async def wrapped_edit_text(*args: Any, **kwargs: Any) -> Any:
         nonlocal was_edited_in_place
@@ -635,7 +721,7 @@ async def _handle_callback_query(
 
         target_bot = call_data.get("bot") or getattr(event, "bot", None) or (message.bot if message else None)
         if not preserve and message:
-            await _delete_message_best_effort(message, bot=target_bot)
+            _schedule_background(_delete_message_best_effort(message, bot=target_bot))
 
 
 class AutoDeleteMenuMiddleware(BaseMiddleware):

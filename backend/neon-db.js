@@ -32,16 +32,38 @@ const pool = DATABASE_URL
     ssl: { rejectUnauthorized: false },
     max: 10,
     idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 10000,
+    connectionTimeoutMillis: 2500,
+    query_timeout: 4000,
+    statement_timeout: 4000,
+    keepAlive: true,
   })
   : null;
 
+let neonOfflineUntil = 0;
+
 async function query(sql, params = []) {
   if (!pool) return null;
+  if (Date.now() < neonOfflineUntil) return null;
   try {
-    return await pool.query(sql, params);
+    const res = await pool.query(sql, params);
+    neonOfflineUntil = 0;
+    return res;
   } catch (err) {
-    console.error('[NEON DB] Query error:', err.message, '\nSQL:', sql.slice(0, 180));
+    const msg = String(err?.message || '');
+    if (
+      msg.includes('timeout') ||
+      msg.includes('ECONNREFUSED') ||
+      msg.includes('ENOTFOUND') ||
+      msg.includes('ETIMEDOUT') ||
+      msg.includes('terminated')
+    ) {
+      if (Date.now() >= neonOfflineUntil) {
+        console.warn('[NEON DB] Unreachable; pausing DB calls for 30s:', msg);
+      }
+      neonOfflineUntil = Date.now() + 30000;
+    } else {
+      console.error('[NEON DB] Query error:', msg, '\nSQL:', sql.slice(0, 180));
+    }
     throw err;
   }
 }

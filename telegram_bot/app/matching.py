@@ -64,14 +64,22 @@ def sanitize_profile_for_viewer(
     *,
     viewer_is_verified: bool,
 ) -> dict[str, Any]:
-    """Strip private sensitive fields and lock photos when viewer is unverified."""
-    photo_url = _extract_primary_photo(candidate) if viewer_is_verified else ""
+    """Strip private sensitive fields and lock photos when unverified or private without permission."""
+    visibility = str(candidate.get("photoVisibility") or candidate.get("photo_visibility") or "PUBLIC").upper()
+    has_perm = bool(candidate.get("has_photo_permission") or candidate.get("hasPhotoPermission"))
+    is_private_setting = visibility == "PRIVATE" or bool(
+        candidate.get("isPrivatePhoto") or candidate.get("is_private_photo")
+    )
+    is_private_locked = is_private_setting and not has_perm
+    photos_locked = (not viewer_is_verified) or is_private_locked
+
+    photo_url = _extract_primary_photo(candidate) if not photos_locked else ""
     photo_file_id = (
         str(candidate.get("photo_file_id") or candidate.get("photoFileId") or "")
-        if viewer_is_verified
+        if not photos_locked
         else ""
     )
-    photos = (candidate.get("photos") or []) if viewer_is_verified else []
+    photos = (candidate.get("photos") or []) if not photos_locked else []
 
     public: dict[str, Any] = {
         "user_id": str(candidate.get("user_id") or candidate.get("userId") or ""),
@@ -95,8 +103,13 @@ def sanitize_profile_for_viewer(
         "bio": candidate.get("bio") or "",
         "is_verified": bool(candidate.get("is_verified") or candidate.get("isVerified")),
         "isVerified": bool(candidate.get("isVerified") or candidate.get("is_verified")),
-        "photos_locked": not viewer_is_verified,
-        "photosLocked": not viewer_is_verified,
+        "photoVisibility": "PRIVATE" if is_private_setting else "PUBLIC",
+        "isPrivatePhoto": is_private_locked,
+        "is_private_photo": is_private_locked,
+        "hasPhotoPermission": has_perm,
+        "has_photo_permission": has_perm,
+        "photos_locked": photos_locked,
+        "photosLocked": photos_locked,
         "photo_file_id": photo_file_id,
         "photo_url": photo_url,
         "photoUrl": photo_url,
@@ -247,7 +260,7 @@ def _match_sensitive(
     selected: list[str],
     candidate: dict[str, Any],
 ) -> tuple[bool, int]:
-    """Type 7: Sensitive (optional, off by default, evaluated privately)."""
+    """Type 7: Background status (Virgin, Not virgin, Divorced, Have baby), evaluated privately."""
     if not enabled:
         return True, 0
     opts = [_norm(x) for x in selected if _norm(x)]
@@ -295,8 +308,13 @@ def find_top_matches(
     location_pref = list(viewer_prefs.get("locations") or [])
     goal_pref = list(viewer_prefs.get("goals") or [])
     religion_pref = list(viewer_prefs.get("religions") or [])
-    sensitive_enabled = bool(viewer_prefs.get("sensitive_enabled") or viewer_prefs.get("sensitiveEnabled"))
     sensitive_pref = list(viewer_prefs.get("sensitive") or [])
+    if "sensitive_enabled" in viewer_prefs:
+        sensitive_enabled = bool(viewer_prefs.get("sensitive_enabled"))
+    elif "sensitiveEnabled" in viewer_prefs:
+        sensitive_enabled = bool(viewer_prefs.get("sensitiveEnabled"))
+    else:
+        sensitive_enabled = bool(sensitive_pref)
 
     scored: list[tuple[int, dict[str, Any]]] = []
     for cand in candidates:

@@ -36,6 +36,7 @@ class UserSession:
     terms_accepted: bool = False
     photo_file_id: str = ""
     photo_url: str = ""
+    photo_visibility: str = "PUBLIC"  # PUBLIC | PRIVATE
     profile_draft: dict[str, Any] = field(default_factory=dict)
     preferences_draft: dict[str, Any] = field(default_factory=dict)
     matches_cache: list[dict[str, Any]] = field(default_factory=list)
