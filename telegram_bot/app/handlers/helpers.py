@@ -117,28 +117,42 @@ def _is_sendable_photo(photo: Any) -> bool:
 
 
 _PRIVATE_SPOILER_BYTES: Optional[bytes] = None
+_PRIVATE_SPOILER_FILE_ID: Optional[str] = None
 
 
-def get_private_spoiler_photo() -> BufferedInputFile:
-    """Return a cached dark blurred lock placeholder image to send with has_spoiler=True."""
+def get_private_spoiler_photo() -> BufferedInputFile | str:
+    """Return cached Telegram file_id or compact dark blurred JPEG for has_spoiler=True."""
+    if _PRIVATE_SPOILER_FILE_ID:
+        return _PRIVATE_SPOILER_FILE_ID
     global _PRIVATE_SPOILER_BYTES
     if _PRIVATE_SPOILER_BYTES is None:
         from PIL import Image, ImageDraw, ImageFilter
 
-        img = Image.new("RGB", (640, 480), (24, 28, 46))
+        img = Image.new("RGB", (320, 240), (24, 28, 46))
         draw = ImageDraw.Draw(img)
-        draw.ellipse((140, 60, 500, 420), fill=(92, 62, 132))
-        draw.ellipse((200, 120, 440, 360), fill=(52, 84, 138))
-        img = img.filter(ImageFilter.GaussianBlur(radius=36))
+        draw.ellipse((70, 30, 250, 210), fill=(92, 62, 132))
+        draw.ellipse((100, 60, 220, 180), fill=(52, 84, 138))
+        img = img.filter(ImageFilter.GaussianBlur(radius=18))
         overlay = ImageDraw.Draw(img)
-        # Draw simple centered padlock silhouette
-        overlay.arc((275, 155, 365, 245), start=180, end=0, fill=(235, 238, 250), width=14)
-        overlay.rounded_rectangle((255, 210, 385, 315), radius=18, fill=(235, 238, 250))
-        overlay.ellipse((308, 245, 332, 269), fill=(36, 40, 62))
+        overlay.arc((137, 77, 183, 123), start=180, end=0, fill=(235, 238, 250), width=7)
+        overlay.rounded_rectangle((127, 105, 193, 158), radius=9, fill=(235, 238, 250))
+        overlay.ellipse((154, 122, 166, 134), fill=(36, 40, 62))
         buf = BytesIO()
-        img.save(buf, format="PNG")
+        img.save(buf, format="JPEG", quality=75, optimize=True)
         _PRIVATE_SPOILER_BYTES = buf.getvalue()
-    return BufferedInputFile(_PRIVATE_SPOILER_BYTES, filename="private-locked.png")
+    return BufferedInputFile(_PRIVATE_SPOILER_BYTES, filename="private-locked.jpg")
+
+
+def _cache_spoiler_file_id_if_needed(photo_arg: Any, sent_msg: Any) -> None:
+    global _PRIVATE_SPOILER_FILE_ID
+    if _PRIVATE_SPOILER_FILE_ID is not None:
+        return
+    if isinstance(photo_arg, BufferedInputFile) and photo_arg.filename == "private-locked.jpg":
+        photos = getattr(sent_msg, "photo", None)
+        if isinstance(photos, (list, tuple)) and photos:
+            fid = getattr(photos[-1], "file_id", None)
+            if isinstance(fid, str) and len(fid) >= 8:
+                _PRIVATE_SPOILER_FILE_ID = fid
 
 
 async def rich_answer(
@@ -212,7 +226,8 @@ async def send_or_swipe_card(
             has_spoiler=has_spoiler,
         )
         try:
-            await target.edit_media(media=media, reply_markup=send_markup)
+            sent = await target.edit_media(media=media, reply_markup=send_markup)
+            _cache_spoiler_file_id_if_needed(photo_url, sent)
             return
         except TelegramBadRequest as exc:
             err = str(exc).lower()
@@ -248,13 +263,14 @@ async def send_or_swipe_card(
     if _is_sendable_photo(photo_url):
         photo_arg = photo_url if isinstance(photo_url, InputFile) else str(photo_url)
         try:
-            await target.answer_photo(
+            sent = await target.answer_photo(
                 photo=photo_arg,
                 caption=send_text[:1024],
                 reply_markup=send_markup,
                 has_spoiler=has_spoiler,
                 message_effect_id=message_effect_id,
             )
+            _cache_spoiler_file_id_if_needed(photo_arg, sent)
             return
         except TelegramBadRequest as exc:
             err = str(exc).lower()

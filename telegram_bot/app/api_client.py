@@ -65,12 +65,16 @@ class BackendApiClient:
             else timeout
         )
         self._offline_until: float = 0.0
-        self._offline_cooldown_sec: float = 15.0
+        self._offline_cooldown_sec: float = 2.0 if is_local else 15.0
         self.client = httpx.AsyncClient(
             base_url=self.base_url,
             timeout=effective_timeout,
             transport=transport,
         )
+
+    def reset_circuit(self) -> None:
+        """Clear offline cooldown immediately (e.g. after local backend startup)."""
+        self._offline_until = 0.0
 
     async def close(self) -> None:
         await self.client.aclose()
@@ -942,14 +946,25 @@ class BackendApiClient:
         return list(data.get("permissions") or [])
 
     async def respond_photo_permission(
-        self, session: UserSession, permission_id: str, action: str
+        self,
+        session: UserSession,
+        permission_id: str,
+        action: str,
+        *,
+        requester_id: Optional[str] = None,
+        requester_tg_id: Optional[int] = None,
     ) -> dict[str, Any]:
         """Allow or decline private photo permission request."""
+        body: dict[str, Any] = {"action": action}
+        if requester_id:
+            body["requesterId"] = requester_id
+        if requester_tg_id:
+            body["requesterTelegramId"] = str(requester_tg_id)
         return await self._request(
             "POST",
             f"/photos/permissions/{permission_id}/respond",
             session=session,
-            json_body={"action": action},
+            json_body=body,
         )
 
     async def get_photo_permission_status(

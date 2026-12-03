@@ -8,13 +8,19 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
+from aiogram.exceptions import TelegramNetworkError
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommandScopeChat
 
 from app.api_client import ApiError, BackendApiClient
-from app.bot import create_dispatcher, register_bot_commands
+from app.bot import (
+    _build_telegram_session,
+    _run_polling_resilient,
+    create_dispatcher,
+    register_bot_commands,
+)
 from app.config import Settings
 from app.constants import (
     BOT_COMMANDS,
@@ -41,12 +47,15 @@ from app.formatters import (
 from app.fayda_qr import FaydaQrData, FaydaQrError
 from app.handlers.flow import (
     _build_profile_payload,
+    _fetch_explore_profiles,
     _show_explore_card,
     cb_flow_delete_confirm,
     cb_flow_delete_prompt,
+    cb_flow_photo_perm_decline,
     cb_flow_photo_perm_grant,
     cb_flow_photo_perm_request,
     cb_flow_start_fresh,
+    cb_home_explore,
     cb_home_matches,
     cb_photo_visibility,
     cb_pref_done,
@@ -62,6 +71,7 @@ from app.handlers.flow import (
     msg_bio,
     msg_prof_age,
     msg_prof_job,
+    sync_all_sessions_to_backend,
 )
 from app.keyboards import (
     flow_age_keyboard,
@@ -336,7 +346,8 @@ async def test_onboarding_flow_handlers_end_to_end() -> None:
     cb.answer = AsyncMock()
     await cb_select_language(cb, state, store, api)
     assert await state.get_state() == OnboardingStates.exploring_preview.state
-    assert "Photos Locked" in cb.message.answer.call_args[0][0]
+    assert cb.message.answer_photo.await_args.kwargs["has_spoiler"] is True
+    assert "Photos Locked" in cb.message.answer_photo.await_args.kwargs["caption"]
 
     # 3a. Non-Fayda image is rejected during Fayda verification (not verified by random upload)
     fayda_msg = make_msg()
@@ -673,6 +684,120 @@ async def test_private_photo_spoiler_and_permission_flow() -> None:
     assert bot.send_photo.await_args.kwargs["chat_id"] == 401
     assert bot.send_photo.await_args.kwargs["photo"] == "tg-owner-real-photo"
 
+    # Consistency check 1: Cached discovery_profiles on requester is immediately unlocked
+    viewer_after_grant = await store.get(401)
+    assert viewer_after_grant.discovery_profiles[0]["isPrivatePhoto"] is False
+    assert viewer_after_grant.discovery_profiles[0]["hasPhotoPermission"] is True
+    assert viewer_after_grant.discovery_profiles[0]["photo_file_id"] == "tg-owner-real-photo"
+
+    # Consistency check 2: Re-searching the same user via Explore (SQLite fallback & backend) keeps image unlocked
+    owner = await store.get(402)
+    owner.user_id = "owner-402"
+    owner.user_state = STATE_PROFILE_COMPLETE
+    owner.has_profile = True
+    owner.profile_draft = {"name": "Sara", "age": 24, "gender": "Female"}
+    await store.save(owner)
+
+    viewer_after_grant.access_token = "tok-401"
+    viewer_after_grant.user_id = "usr-401"
+    viewer_after_grant.user_state = STATE_PROFILE_COMPLETE
+    viewer_after_grant.profile_draft = {"name": "Dawit", "age": 27, "gender": "Male"}
+    await store.save(viewer_after_grant)
+
+    # 2a. Backend returns unlocked private profile (matching standalone-server.js sanitizeProfilePhotos)
+    api.get_discovery = AsyncMock(
+        return_value=[
+            {
+                "userId": "owner-402",
+                "telegramId": "402",
+                "name": "Sara",
+                "age": 24,
+                "gender": "Female",
+                "photoVisibility": "PRIVATE",
+                "hasPhotoPermission": True,
+                "has_photo_permission": True,
+                "isPrivatePhoto": False,
+                "photosLocked": False,
+                "photoUrl": "https://example.com/sara.jpg",
+                "photoFileId": "tg-owner-real-photo",
+            }
+        ]
+    )
+    res_msg = MagicMock()
+    res_msg.photo = None
+    res_msg.answer = AsyncMock(return_value=res_msg)
+    res_msg.answer_photo = AsyncMock(return_value=res_msg)
+    cb_explore_again = MagicMock()
+    cb_explore_again.from_user = SimpleNamespace(id=401, username="dawit", first_name="Dawit")
+    cb_explore_again.data = "flow:explore"
+    cb_explore_again.message = res_msg
+    cb_explore_again.answer = AsyncMock()
+    await cb_home_explore(
+        cb_explore_again,
+        FSMContext(storage=MemoryStorage(), key=StorageKey(bot_id=1, chat_id=401, user_id=401)),
+        store,
+        api,
+    )
+    re_kwargs = res_msg.answer_photo.await_args.kwargs
+    assert re_kwargs["has_spoiler"] is False
+    assert re_kwargs["photo"] == "https://example.com/sara.jpg"
+    re_cbs = [b.callback_data for row in re_kwargs["reply_markup"].inline_keyboard for b in row]
+    assert "flow:photo_perm:req:owner-402" not in re_cbs
+
+    # 2b. Even if backend discovery fails and falls back to SQLite sessions, owner stays unlocked
+    api.get_discovery = AsyncMock(side_effect=RuntimeError("offline"))
+    sqlite_profiles = await _fetch_explore_profiles(viewer_after_grant, api, store=store)
+    assert len(sqlite_profiles) == 1
+    assert sqlite_profiles[0]["isPrivatePhoto"] is False
+    assert sqlite_profiles[0]["photos_locked"] is False
+    assert sqlite_profiles[0]["photo_file_id"] == "tg-owner-real-photo"
+
+    # 2c. Re-searching via Matches also keeps photo unlocked even if backend omitted hasPhotoPermission
+    api.get_top5_matches = AsyncMock(
+        return_value=[
+            {
+                "userId": "owner-402",
+                "telegramId": "402",
+                "name": "Sara",
+                "age": 24,
+                "gender": "Female",
+                "photoVisibility": "PRIVATE",
+                "isPrivatePhoto": False,
+                "photosLocked": False,
+            }
+        ]
+    )
+    match_msg = MagicMock()
+    match_msg.photo = None
+    match_msg.answer = AsyncMock(return_value=match_msg)
+    match_msg.answer_photo = AsyncMock(return_value=match_msg)
+    cb_matches_again = MagicMock()
+    cb_matches_again.from_user = SimpleNamespace(id=401, username="dawit", first_name="Dawit")
+    cb_matches_again.data = "flow:matches"
+    cb_matches_again.message = match_msg
+    cb_matches_again.answer = AsyncMock()
+    await cb_home_matches(
+        cb_matches_again,
+        FSMContext(storage=MemoryStorage(), key=StorageKey(bot_id=1, chat_id=401, user_id=401)),
+        store,
+        api,
+    )
+    m_kwargs = match_msg.answer_photo.await_args.kwargs
+    assert m_kwargs["has_spoiler"] is False
+    assert m_kwargs["photo"] == "tg-owner-real-photo"
+
+    # 2d. Declining later revokes local permission and re-locks on subsequent SQLite fallback search
+    cb_decline = MagicMock()
+    cb_decline.from_user = SimpleNamespace(id=402, username="sara", first_name="Sara")
+    cb_decline.bot = bot
+    cb_decline.data = "flow:photo_perm:decline:perm-401:401"
+    cb_decline.message = owner_msg
+    cb_decline.answer = AsyncMock()
+    await cb_flow_photo_perm_decline(cb_decline, store, api)
+    relocked_profiles = await _fetch_explore_profiles(viewer_after_grant, api, store=store)
+    assert relocked_profiles[0]["isPrivatePhoto"] is True
+    assert relocked_profiles[0]["photos_locked"] is True
+
     await store.close()
 
 
@@ -944,4 +1069,85 @@ async def test_db_store_and_retrieve_for_explore_and_matches() -> None:
     assert "Rahel" in msg.answer_photo.await_args.kwargs["caption"]
 
     await client.close()
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_polling_resilience_recovers_from_network_error() -> None:
+    import socket
+
+    tg_session = _build_telegram_session()
+    assert tg_session._connector_init["family"] == socket.AF_INET
+    assert tg_session._connector_init["ttl_dns_cache"] == 60
+    assert tg_session._connector_init["enable_cleanup_closed"] is True
+
+    dp = MagicMock()
+    dp.start_polling = AsyncMock()
+    bot = MagicMock()
+    bot.session = MagicMock()
+    bot.session.close = AsyncMock()
+    bot.set_my_commands = AsyncMock(
+        side_effect=[
+            TelegramNetworkError(method=MagicMock(), message="network dropped"),
+            True,
+        ]
+    )
+
+    await _run_polling_resilient(dp, bot, retry_delay=0.01)
+    assert bot.set_my_commands.await_count == 2
+    bot.session.close.assert_awaited_once()
+    dp.start_polling.assert_awaited_once_with(bot)
+
+
+@pytest.mark.asyncio
+async def test_sync_all_sessions_to_backend_restores_multiple_accounts() -> None:
+    store = SessionStore(":memory:")
+    await store.init()
+
+    u1 = await store.get(811)
+    u1.access_token = "tok-811"
+    u1.user_id = "usr-811"
+    u1.verification_status = "VERIFIED"
+    u1.user_state = STATE_PROFILE_COMPLETE
+    u1.has_profile = True
+    u1.photo_visibility = "PUBLIC"
+    u1.profile_draft = {"name": "Abebe", "age": 25, "gender": "Male", "fayda_locked": True}
+    await store.save(u1)
+
+    u2 = await store.get(822)
+    u2.access_token = "tok-822"
+    u2.user_id = "usr-822"
+    u2.verification_status = "UNVERIFIED"
+    u2.user_state = STATE_PROFILE_COMPLETE
+    u2.has_profile = True
+    u2.photo_visibility = "PRIVATE"
+    u2.profile_draft = {"name": "Sara", "age": 22, "gender": "Female"}
+    await store.save(u2)
+
+    recorded_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        recorded_paths.append(request.url.path)
+        if request.url.path.endswith("/discovery"):
+            raise httpx.ConnectError("Backend down", request=request)
+        return httpx.Response(200, json={"success": True, "status": "VERIFIED"})
+
+    api = BackendApiClient(
+        "http://127.0.0.1:3001/api/v1",
+        store,
+        transport=httpx.MockTransport(handler),
+    )
+
+    count = await sync_all_sessions_to_backend(store, api)
+    assert count == 2
+    assert any(p.endswith("/verification/start") for p in recorded_paths)
+    assert sum(1 for p in recorded_paths if p.endswith("/profile")) == 2
+    assert sum(1 for p in recorded_paths if p.endswith("/profile/preferences")) == 2
+    assert sum(1 for p in recorded_paths if p.endswith("/photos/privacy")) == 2
+
+    # Even if /discovery returns ConnectError, _fetch_explore_profiles falls back to SQLite sessions
+    profs_for_811 = await _fetch_explore_profiles(u1, api, store=store)
+    assert [p["name"] for p in profs_for_811] == ["Sara"]
+
+    await api.close()
     await store.close()

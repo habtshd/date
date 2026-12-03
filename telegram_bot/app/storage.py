@@ -37,6 +37,8 @@ class UserSession:
     photo_file_id: str = ""
     photo_url: str = ""
     photo_visibility: str = "PUBLIC"  # PUBLIC | PRIVATE
+    photo_allowed_tg_ids: list[int] = field(default_factory=list)
+    photo_allowed_user_ids: list[str] = field(default_factory=list)
     profile_draft: dict[str, Any] = field(default_factory=dict)
     preferences_draft: dict[str, Any] = field(default_factory=dict)
     matches_cache: list[dict[str, Any]] = field(default_factory=list)
@@ -66,6 +68,9 @@ class SessionStore:
         if self.db_path != ":memory:":
             Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self._db = await aiosqlite.connect(self.db_path)
+        if self.db_path != ":memory:":
+            await self._db.execute("PRAGMA journal_mode=WAL;")
+            await self._db.execute("PRAGMA synchronous=NORMAL;")
         await self._db.execute(
             """
             CREATE TABLE IF NOT EXISTS user_sessions (
@@ -123,6 +128,10 @@ class SessionStore:
         await self._conn().commit()
 
     async def list_authenticated(self) -> list[UserSession]:
+        sessions = await self.list_all()
+        return [s for s in sessions if s.is_authenticated]
+
+    async def list_all(self) -> list[UserSession]:
         cursor = await self._conn().execute("SELECT payload FROM user_sessions")
         rows = await cursor.fetchall()
         await cursor.close()
@@ -130,7 +139,5 @@ class SessionStore:
         valid_fields = {f for f in UserSession.__dataclass_fields__}
         for (raw,) in rows:
             data = json.loads(raw)
-            sess = UserSession(**{k: v for k, v in data.items() if k in valid_fields})
-            if sess.is_authenticated:
-                sessions.append(sess)
+            sessions.append(UserSession(**{k: v for k, v in data.items() if k in valid_fields}))
         return sessions

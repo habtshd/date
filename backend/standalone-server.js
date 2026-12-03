@@ -599,6 +599,10 @@ app.post('/api/v1/profile', async (req, res) => {
   const body = { ...(req.body || {}) };
   if (body.email !== undefined) user.email = body.email;
   if (body.username !== undefined) user.username = body.username;
+  if (body.telegramId && !user.telegramId) {
+    user.telegramId = String(body.telegramId);
+    user.telegramUserId = String(body.telegramId);
+  }
 
   if (isLocked) {
     // Prevent editing Fayda-verified identity fields
@@ -651,6 +655,10 @@ app.patch('/api/v1/profile', async (req, res) => {
   const incoming = { ...(req.body || {}) };
   if (incoming.email !== undefined) user.email = incoming.email;
   if (incoming.username !== undefined) user.username = incoming.username;
+  if (incoming.telegramId && !user.telegramId) {
+    user.telegramId = String(incoming.telegramId);
+    user.telegramUserId = String(incoming.telegramId);
+  }
 
   if (isLocked) {
     // Strip attempts to modify Fayda-verified identity fields (Full Name, Age/DOB, Gender, Address)
@@ -1106,12 +1114,18 @@ app.get('/api/v1/verification/status', (req, res) => {
 function hasPhotoPermission(ownerId, requesterId) {
   if (!ownerId || !requesterId) return false;
   if (ownerId === requesterId) return true;
+  let latest = null;
+  let latestTs = -1;
   for (const perm of state.photoPermissions.values()) {
-    if (perm.ownerId === ownerId && perm.requesterId === requesterId && perm.status === 'GRANTED') {
-      return true;
+    if (perm.ownerId !== ownerId || perm.requesterId !== requesterId) continue;
+    if (perm.status !== 'GRANTED' && perm.status !== 'DENIED') continue;
+    const ts = Date.parse(perm.respondedAt || perm.createdAt || '') || 0;
+    if (latest === null || ts >= latestTs) {
+      latest = perm;
+      latestTs = ts;
     }
   }
-  return false;
+  return Boolean(latest && latest.status === 'GRANTED');
 }
 
 function hasDeclinedRequest(userA, userB) {
@@ -1145,13 +1159,16 @@ function stripSensitiveFields(profile) {
 function sanitizeProfilePhotos(profile, viewerId) {
   const viewerUser = viewerId ? state.users.get(viewerId) : null;
   const viewerIsVerified = Boolean(viewerUser && viewerUser.isVerified);
-  const isPrivate = state.photoPrivacy.get(profile.userId) === 'PRIVATE';
+  const vis = String(state.photoPrivacy.get(profile.userId) || profile.photoVisibility || 'PUBLIC').toUpperCase();
+  const isPrivate = vis === 'PRIVATE';
   const permitted = viewerIsVerified && (isPrivate ? hasPhotoPermission(profile.userId, viewerId) : true);
   const clean = stripSensitiveFields(profile);
   const photosLocked = !viewerIsVerified || (isPrivate && !permitted);
   return {
     ...clean,
     photoVisibility: isPrivate ? 'PRIVATE' : 'PUBLIC',
+    hasPhotoPermission: Boolean(permitted),
+    has_photo_permission: Boolean(permitted),
     isPrivatePhoto: isPrivate && !permitted,
     photosLocked,
     photos: photosLocked ? [] : clean.photos || [],
@@ -1738,6 +1755,11 @@ app.post('/api/v1/photos/privacy', async (req, res) => {
     u.photoVisibility = valid;
     await neonDb.upsertUser(u).catch(() => {});
   }
+  const prof = state.profiles.get(userId);
+  if (prof) {
+    prof.photoVisibility = valid;
+    persistAsync('photo privacy upsertProfile', neonDb.upsertProfile(prof));
+  }
   scheduleLocalDbSave();
   res.json({ success: true, visibility: valid });
 });
@@ -1787,15 +1809,51 @@ app.get('/api/v1/photos/permissions/incoming', (req, res) => {
 
 app.post('/api/v1/photos/permissions/:id/respond', async (req, res) => {
   const userId = getAuthUserId(req);
-  const perm = state.photoPermissions.get(req.params.id);
+  if (!userId) {
+    return res.status(401).json({ success: false, message: 'Unauthorized' });
+  }
+  let perm = state.photoPermissions.get(req.params.id);
+
+  if (!perm) {
+    const reqTg = req.body?.requesterTelegramId || req.body?.requesterTgId;
+    let resolvedRequesterId = req.body?.requesterId ? String(req.body.requesterId) : '';
+    if (!resolvedRequesterId && reqTg) {
+      const matchedUser = Array.from(state.users.values()).find(
+        (u) => u.telegramId && String(u.telegramId) === String(reqTg)
+      );
+      resolvedRequesterId = matchedUser?.id || `usr-tg-${reqTg}`;
+    }
+    if (resolvedRequesterId) {
+      perm = {
+        id: req.params.id,
+        ownerId: userId,
+        requesterId: resolvedRequesterId,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+      };
+      state.photoPermissions.set(perm.id, perm);
+    }
+  }
 
   if (!perm || perm.ownerId !== userId) {
     return res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'Permission request not found.' });
   }
 
   const action = String(req.body?.action || '').toUpperCase();
-  perm.status = action === 'ALLOW' ? 'GRANTED' : 'DENIED';
-  perm.respondedAt = new Date().toISOString();
+  const newStatus = action === 'ALLOW' ? 'GRANTED' : 'DENIED';
+  const nowIso = new Date().toISOString();
+  perm.status = newStatus;
+  perm.respondedAt = nowIso;
+
+  // Keep all permission entries between this owner & requester consistent
+  for (const existing of state.photoPermissions.values()) {
+    if (existing.ownerId === userId && existing.requesterId === perm.requesterId) {
+      existing.status = newStatus;
+      existing.respondedAt = nowIso;
+      await neonDb.upsertPhotoPermission(existing).catch(() => {});
+    }
+  }
+
   scheduleLocalDbSave();
   await neonDb.upsertPhotoPermission(perm).catch(() => {});
   res.json({ success: true, status: perm.status });

@@ -22,7 +22,7 @@ import asyncio
 import logging
 from html import escape
 from io import BytesIO
-from typing import Any, Optional
+from typing import Any, Awaitable, Optional
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandStart
@@ -117,6 +117,7 @@ from .helpers import (
 
 router = Router(name="flow")
 logger = logging.getLogger(__name__)
+_SYNCED_THIS_RUN: set[int] = set()
 
 
 async def _ensure_backend_session(
@@ -204,32 +205,203 @@ def _build_preferences_payload(session: UserSession) -> dict[str, Any]:
 async def _sync_profile_and_prefs(session: UserSession, api: BackendApiClient) -> None:
     if not session.access_token:
         return
-    if session.is_verified and not session.has_profile:
-        try:
-            draft = session.profile_draft or {}
-            await api.start_verification(
-                session,
-                provider="FAYDA" if draft.get("fayda_locked") else "PHOTO",
-                photo_file_id=session.photo_file_id or "",
-                photo_url=session.photo_url or "",
-                extracted_data={
-                    "firstName": draft.get("name"),
-                    "age": draft.get("age"),
-                    "gender": str(draft.get("gender") or session.fayda_gender or "").upper() or None,
-                    "city": draft.get("location"),
-                },
-            )
-        except Exception as exc:
-            logger.debug("verification sync warning: %s", exc)
-    results = await asyncio.gather(
+    coros: list[Awaitable[Any]] = [
         api.save_profile(session, _build_profile_payload(session), is_update=session.has_profile),
         api.save_preferences(session, _build_preferences_payload(session)),
-        return_exceptions=True,
-    )
+    ]
+    if session.photo_visibility in ("PUBLIC", "PRIVATE"):
+        coros.append(api.set_photo_privacy(session, session.photo_visibility))
+    results = await asyncio.gather(*coros, return_exceptions=True)
+    if not isinstance(results[0], Exception):
+        _SYNCED_THIS_RUN.add(session.telegram_id)
     for idx, res in enumerate(results):
         if isinstance(res, Exception):
-            label = "save_profile" if idx == 0 else "save_preferences"
+            label = ("save_profile", "save_preferences", "photo_privacy")[idx]
             logger.debug("%s sync warning: %s", label, res)
+
+
+async def _ensure_synced_to_backend(session: UserSession, api: BackendApiClient) -> bool:
+    """Re-hydrate backend DB from a completed UserSession (e.g. after backend restart)."""
+    if session.telegram_id in _SYNCED_THIS_RUN:
+        return True
+    if not (session.is_profile_complete or session.has_profile):
+        return False
+    if not session.access_token or not session.user_id:
+        try:
+            draft = session.profile_draft or {}
+            await api.telegram_init(
+                session,
+                telegram_user_id=session.telegram_id,
+                first_name=str(draft.get("name") or "") or None,
+                language=session.language,
+            )
+        except Exception as exc:
+            logger.debug("telegram_init sync warning for %s: %s", session.telegram_id, exc)
+            return False
+    if not session.access_token:
+        return False
+
+    if session.is_verified:
+        try:
+            draft = session.profile_draft or {}
+            if draft.get("fayda_locked"):
+                await api.start_verification(
+                    session,
+                    provider="FAYDA",
+                    fayda_id_number=f"FAYDA-{session.telegram_id}",
+                    extracted_data={
+                        "firstName": draft.get("name"),
+                        "age": draft.get("age"),
+                        "gender": str(draft.get("gender") or session.fayda_gender or "").upper() or None,
+                        "city": draft.get("location"),
+                    },
+                )
+            else:
+                await api.verify_with_photo(
+                    session,
+                    photo_file_id=session.photo_file_id or "",
+                    photo_url=session.photo_url or "",
+                )
+        except Exception as exc:
+            logger.debug("verification re-sync warning for %s: %s", session.telegram_id, exc)
+
+    try:
+        sync_coros: list[Awaitable[Any]] = [
+            api.save_profile(session, _build_profile_payload(session), is_update=False),
+            api.save_preferences(session, _build_preferences_payload(session)),
+        ]
+        if session.photo_visibility in ("PUBLIC", "PRIVATE"):
+            sync_coros.append(api.set_photo_privacy(session, session.photo_visibility))
+        sync_res = await asyncio.gather(*sync_coros, return_exceptions=True)
+        if any(isinstance(r, Exception) for r in sync_res[:2]):
+            raise next(r for r in sync_res[:2] if isinstance(r, Exception))
+        _SYNCED_THIS_RUN.add(session.telegram_id)
+        return True
+    except Exception as exc:
+        logger.debug("profile re-sync warning for %s: %s", session.telegram_id, exc)
+        return False
+
+
+async def sync_all_sessions_to_backend(store: SessionStore, api: BackendApiClient) -> int:
+    """Push all completed SQLite user sessions to the backend DB at startup."""
+    synced = 0
+    sessions = await store.list_all()
+    for sess in sessions:
+        if sess.is_profile_complete or sess.has_profile:
+            if await _ensure_synced_to_backend(sess, api):
+                synced += 1
+    if synced:
+        logger.info("Synced %d completed user session(s) from SQLite to backend DB", synced)
+    return synced
+
+
+def _viewer_has_local_photo_permission(owner_sess: UserSession, viewer: UserSession) -> bool:
+    """Return True if owner has locally granted this viewer access to their private photo."""
+    if owner_sess.telegram_id == viewer.telegram_id:
+        return True
+    if viewer.telegram_id in (owner_sess.photo_allowed_tg_ids or []):
+        return True
+    if viewer.user_id and viewer.user_id in (owner_sess.photo_allowed_user_ids or []):
+        return True
+    return False
+
+
+async def _merge_local_session_photo_state(
+    viewer: UserSession,
+    candidates: list[dict[str, Any]],
+    store: Optional[SessionStore],
+) -> list[dict[str, Any]]:
+    """Preserve SQLite-stored photo permissions & media refs on backend discovery/match results."""
+    if not candidates or store is None:
+        return candidates
+    all_sessions = await store.list_all()
+    by_tg: dict[str, UserSession] = {str(s.telegram_id): s for s in all_sessions}
+    by_uid: dict[str, UserSession] = {s.user_id: s for s in all_sessions if s.user_id}
+
+    merged: list[dict[str, Any]] = []
+    for raw in candidates:
+        item = dict(raw)
+        tg_key = str(item.get("telegram_id") or item.get("telegramId") or "").strip()
+        uid_key = str(item.get("user_id") or item.get("userId") or "").strip()
+        owner_sess = by_tg.get(tg_key) or by_uid.get(uid_key)
+        if owner_sess is None and uid_key.startswith("usr-tg-"):
+            owner_sess = by_tg.get(uid_key[7:])
+        if owner_sess is not None:
+            if not tg_key:
+                item["telegramId"] = str(owner_sess.telegram_id)
+            if _viewer_has_local_photo_permission(owner_sess, viewer):
+                item["hasPhotoPermission"] = True
+                item["has_photo_permission"] = True
+                item["isPrivatePhoto"] = False
+                item["is_private_photo"] = False
+                item["photosLocked"] = False
+                item["photos_locked"] = False
+            if owner_sess.photo_file_id and not (item.get("photo_file_id") or item.get("photoFileId")):
+                item["photoFileId"] = owner_sess.photo_file_id
+            if owner_sess.photo_url and not (item.get("photo_url") or item.get("photoUrl")):
+                item["photoUrl"] = owner_sess.photo_url
+        merged.append(item)
+    return merged
+
+
+async def _sessions_to_candidate_profiles(
+    viewer: UserSession,
+    store: SessionStore,
+) -> list[dict[str, Any]]:
+    """Build sanitized candidate dicts directly from real SQLite sessions as DB fallback."""
+    viewer_gender = str(
+        (viewer.profile_draft or {}).get("gender") or viewer.fayda_gender or ""
+    ).strip().upper()
+    target_gender = "FEMALE" if viewer_gender == "MALE" else "MALE" if viewer_gender == "FEMALE" else ""
+    out: list[dict[str, Any]] = []
+    for cand in await store.list_all():
+        if cand.telegram_id == viewer.telegram_id:
+            continue
+        if not (cand.is_profile_complete or cand.has_profile):
+            continue
+        draft = cand.profile_draft or {}
+        age = draft.get("age")
+        if age is not None:
+            try:
+                if int(float(age)) < MIN_AGE:
+                    continue
+            except (TypeError, ValueError):
+                continue
+        cand_gender = str(draft.get("gender") or cand.fayda_gender or "").strip().upper()
+        if target_gender and cand_gender and cand_gender != target_gender:
+            continue
+        is_private_vis = (cand.photo_visibility or "PUBLIC").upper() == "PRIVATE"
+        has_perm = (not is_private_vis) or _viewer_has_local_photo_permission(cand, viewer)
+        out.append(
+            {
+                "userId": cand.user_id or f"usr-tg-{cand.telegram_id}",
+                "telegramId": str(cand.telegram_id),
+                "firstName": draft.get("name") or "Member",
+                "name": draft.get("name") or "Member",
+                "age": age,
+                "gender": cand_gender or draft.get("gender") or "",
+                "religion": draft.get("religion") or "",
+                "workStatus": draft.get("work_status") or "",
+                "work": draft.get("work") or "",
+                "salary": draft.get("salary"),
+                "location": draft.get("location") or "Addis Ababa",
+                "city": draft.get("location") or "Addis Ababa",
+                "skin": draft.get("skin") or "",
+                "height": draft.get("height"),
+                "body": draft.get("body") or "",
+                "goal": draft.get("goal") or "",
+                "relationshipGoal": draft.get("goal") or "",
+                "bio": draft.get("bio") or "",
+                "isVerified": cand.is_verified,
+                "photoFileId": cand.photo_file_id or "",
+                "photoUrl": cand.photo_url or "",
+                "photoVisibility": "PRIVATE" if is_private_vis else "PUBLIC",
+                "hasPhotoPermission": has_perm,
+                "has_photo_permission": has_perm,
+                "isPrivatePhoto": is_private_vis and not has_perm,
+            }
+        )
+    return out
 
 
 async def _fetch_explore_profiles(
@@ -237,12 +409,23 @@ async def _fetch_explore_profiles(
     api: BackendApiClient,
     *,
     limit: Optional[int] = None,
+    store: Optional[SessionStore] = None,
 ) -> list[dict[str, Any]]:
     raw: list[dict[str, Any]] = []
     try:
         raw = await api.get_discovery(session, preview_only=(limit == TOP_LIMIT))
     except Exception as exc:
         logger.debug("discovery fetch warning: %s", exc)
+    if raw and store is not None:
+        try:
+            raw = await _merge_local_session_photo_state(session, raw, store)
+        except Exception as exc:
+            logger.debug("local photo state merge warning: %s", exc)
+    if not raw and store is not None:
+        try:
+            raw = await _sessions_to_candidate_profiles(session, store)
+        except Exception as exc:
+            logger.debug("SQLite discovery fallback warning: %s", exc)
     sanitized = [
         sanitize_profile_for_viewer(p, viewer_is_verified=session.is_verified)
         for p in raw
@@ -291,6 +474,18 @@ def _pick_profile_photo_media(prof: dict[str, Any]) -> Any:
     return file_id or None
 
 
+def _resolve_card_media(
+    prof: dict[str, Any],
+    *,
+    viewer_verified: bool,
+) -> tuple[Any, bool, bool]:
+    """Return (photo_payload, has_spoiler, is_private_locked) for Explore and Match cards."""
+    is_private_locked = viewer_verified and _is_private_photo_locked(prof)
+    if not viewer_verified or is_private_locked:
+        return get_private_spoiler_photo(), True, is_private_locked
+    return _pick_profile_photo_media(prof), False, False
+
+
 async def _show_explore_card(
     target: Message,
     session: UserSession,
@@ -302,6 +497,7 @@ async def _show_explore_card(
     lang = session.language
     profiles = session.discovery_profiles or []
     if not profiles:
+        await store.save(session)
         kb = (
             InlineKeyboardMarkup(
                 inline_keyboard=[
@@ -332,13 +528,10 @@ async def _show_explore_card(
 
     prof = profiles[idx]
     viewer_verified = False if onboarding_mode else session.is_verified
-    is_private_locked = viewer_verified and _is_private_photo_locked(prof)
-    if is_private_locked:
-        photo_payload: Any = get_private_spoiler_photo()
-        has_spoiler = True
-    else:
-        photo_payload = _pick_profile_photo_media(prof) if viewer_verified else None
-        has_spoiler = False
+    photo_payload, has_spoiler, is_private_locked = _resolve_card_media(
+        prof,
+        viewer_verified=viewer_verified,
+    )
     text = format_flow_profile_card(
         prof,
         idx,
@@ -376,6 +569,7 @@ async def _show_match_card(
     lang = session.language
     matches = session.matches_cache or []
     if not matches:
+        await store.save(session)
         no_match_text = (
             f"{pe('💘')} <b>የተመረጡ</b>\n\n"
             "እስካሁን ከምርጫዎ ጋር የሚመሳሰል ሰው አልተገኘም።\n\n"
@@ -405,13 +599,10 @@ async def _show_match_card(
     await store.save(session)
 
     prof = matches[idx]
-    is_private_locked = session.is_verified and _is_private_photo_locked(prof)
-    if is_private_locked:
-        photo_payload: Any = get_private_spoiler_photo()
-        has_spoiler = True
-    else:
-        photo_payload = _pick_profile_photo_media(prof) if session.is_verified else None
-        has_spoiler = False
+    photo_payload, has_spoiler, is_private_locked = _resolve_card_media(
+        prof,
+        viewer_verified=session.is_verified,
+    )
     text = format_flow_profile_card(
         prof,
         idx,
@@ -925,9 +1116,9 @@ async def cmd_explore(
 ) -> None:
     await state.clear()
     session = await _ensure_backend_session(message, store, api)
-    if session.is_profile_complete and session.access_token and not session.has_profile:
-        await _sync_profile_and_prefs(session, api)
-    session.discovery_profiles = await _fetch_explore_profiles(session, api)
+    if session.is_profile_complete and session.telegram_id not in _SYNCED_THIS_RUN:
+        await _ensure_synced_to_backend(session, api)
+    session.discovery_profiles = await _fetch_explore_profiles(session, api, store=store)
     session.discovery_index = 0
     await store.save(session)
     await _show_explore_card(message, session, store, onboarding_mode=False)
@@ -998,29 +1189,31 @@ async def cb_select_language(
     lang = callback.data.split(":")[-1]
     session = await _ensure_backend_session(callback, store, api)
     session.language = "am" if lang == "am" else "en"
+    await callback.answer("ቋንቋ ወደ አማርኛ ተቀይሯል" if session.language == "am" else "Language updated")
+
     returning_home = session.is_profile_complete
     if not returning_home:
-        session.discovery_profiles = await _fetch_explore_profiles(session, api, limit=TOP_LIMIT)
+        session.discovery_profiles = await _fetch_explore_profiles(session, api, limit=TOP_LIMIT, store=store)
         session.discovery_index = 0
-    await store.save(session)
+    else:
+        await store.save(session)
 
+    tasks: list[Awaitable[Any]] = []
     chat = getattr(callback.message, "chat", None) if callback.message else None
     bot_obj = getattr(callback, "bot", None) or (
         getattr(callback.message, "bot", None) if callback.message else None
     )
     if bot_obj is not None and chat is not None and getattr(chat, "id", None) is not None:
-        try:
-            await register_chat_commands(bot_obj, chat.id, session.language)
-        except Exception as exc:
-            logger.debug("Chat commands update skipped: %s", exc)
+        tasks.append(register_chat_commands(bot_obj, chat.id, session.language))
 
     if callback.message:
         if returning_home:
-            await _send_main_menu(callback.message, session, state)
+            tasks.append(_send_main_menu(callback.message, session, state))
         else:
             await state.set_state(OnboardingStates.exploring_preview)
-            await _show_explore_card(callback.message, session, store, onboarding_mode=True)
-    await callback.answer("ቋንቋ ወደ አማርኛ ተቀይሯል" if session.language == "am" else "Language updated")
+            tasks.append(_show_explore_card(callback.message, session, store, onboarding_mode=True))
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 @router.callback_query(F.data == "flow:lang_menu")
@@ -1042,14 +1235,15 @@ async def cb_explore_onboarding(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
+    await callback.answer()
     session = await _ensure_backend_session(callback, store, api)
-    session.discovery_profiles = await _fetch_explore_profiles(session, api, limit=TOP_LIMIT)
+    session.discovery_profiles = await _fetch_explore_profiles(session, api, limit=TOP_LIMIT, store=store)
     session.discovery_index = 0
-    await store.save(session)
     await state.set_state(OnboardingStates.exploring_preview)
     if callback.message:
         await _show_explore_card(callback.message, session, store, onboarding_mode=True)
-    await callback.answer()
+    else:
+        await store.save(session)
 
 
 @router.callback_query(F.data.in_({"flow:exp:prev", "flow:exp:next"}))
@@ -1063,9 +1257,9 @@ async def cb_explore_nav(
     if not profiles:
         await callback.answer("ምንም መገለጫዎች የሉም" if session.language == "am" else "No profiles")
         return
+    await callback.answer()
     step = -1 if callback.data.endswith("prev") else 1
     session.discovery_index = (session.discovery_index + step) % len(profiles)
-    await store.save(session)
     current_state = await state.get_state()
     onboarding_mode = current_state == OnboardingStates.exploring_preview.state
     if callback.message:
@@ -1076,7 +1270,8 @@ async def cb_explore_nav(
             onboarding_mode=onboarding_mode,
             edit_in_place=True,
         )
-    await callback.answer()
+    else:
+        await store.save(session)
 
 
 @router.callback_query(F.data == "flow:step:verify")
@@ -1133,7 +1328,7 @@ async def handle_verification_photo(
     image_bytes = buf.getvalue()
 
     try:
-        qr = decode_fayda_qr_from_image(image_bytes)
+        qr = await asyncio.to_thread(decode_fayda_qr_from_image, image_bytes)
     except FaydaQrError as exc:
         logger.warning("Fayda QR verification failed: %s", exc)
         err_text = (
@@ -1257,21 +1452,24 @@ async def handle_profile_photo(
 
     photo = message.photo[-1]
     file_id = photo.file_id
-    photo_url = ""
-    try:
-        tg_file = await bot.get_file(file_id)
-        if tg_file.file_path:
-            buf = BytesIO()
-            await bot.download_file(tg_file.file_path, destination=buf)
-            uploaded = await api.upload_photo(session, buf.getvalue(), is_primary=True)
-            photo_url = str(uploaded.get("url") or "")
-    except Exception as exc:
-        logger.debug("Profile photo upload skipped/fallback: %s", exc)
-
     session.photo_file_id = file_id
-    if photo_url:
-        session.photo_url = photo_url
     await store.save(session)
+
+    async def _mirror_photo_bg() -> None:
+        try:
+            tg_file = await bot.get_file(file_id)
+            if tg_file.file_path:
+                buf = BytesIO()
+                await bot.download_file(tg_file.file_path, destination=buf)
+                uploaded = await api.upload_photo(session, buf.getvalue(), is_primary=True)
+                url = str(uploaded.get("url") or "")
+                if url:
+                    session.photo_url = url
+                    await store.save(session)
+        except Exception as exc:
+            logger.debug("Profile photo background upload skipped: %s", exc)
+
+    _schedule_background(_mirror_photo_bg())
     await state.update_data(
         photo_onboarding=onboarding_mode,
         editing_profile=editing_profile,
@@ -1318,9 +1516,6 @@ async def cb_photo_visibility(
     session.photo_visibility = vis
     session.profile_draft["photo_visibility"] = vis
     await store.save(session)
-    if session.access_token:
-        _schedule_background(api.set_photo_privacy(session, vis))
-
     lang = session.language
     toast = (
         ("🔒 ግላዊ (በSpoiler ተቆልፏል)" if vis == "PRIVATE" else "🌐 ይፋዊ (Public)")
@@ -1328,6 +1523,11 @@ async def cb_photo_visibility(
         else ("🔒 Private (Spoiler Locked)" if vis == "PRIVATE" else "🌐 Public photo selected")
     )
     await callback.answer(toast)
+    if session.access_token:
+        try:
+            await api.set_photo_privacy(session, vis)
+        except Exception as exc:
+            logger.debug("set_photo_privacy warning: %s", exc)
 
     data = await state.get_data()
     onboarding_mode = bool(data.get("photo_onboarding", not session.is_profile_complete))
@@ -1915,8 +2115,12 @@ async def cb_pref_done(
     await store.save(session)
     await callback.answer("ምርጫዎች ተቀምጠዋል" if lang == "am" else "Preferences saved")
     if callback.message:
-        await _prompt_terms(callback.message, state, session)
-    await _sync_profile_and_prefs(session, api)
+        await asyncio.gather(
+            _prompt_terms(callback.message, state, session),
+            _sync_profile_and_prefs(session, api),
+        )
+    else:
+        await _sync_profile_and_prefs(session, api)
 
 
 # ---------------------------------------------------------------------------
@@ -2005,10 +2209,10 @@ async def cb_home(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
+    await callback.answer()
     session = await _ensure_backend_session(callback, store, api)
     if callback.message:
         await _send_main_menu(callback.message, session, state)
-    await callback.answer()
 
 
 @router.callback_query(F.data == "flow:explore")
@@ -2021,13 +2225,14 @@ async def cb_home_explore(
     await callback.answer()
     await state.clear()
     session = await _ensure_backend_session(callback, store, api)
-    if session.is_profile_complete and session.access_token and not session.has_profile:
-        await _sync_profile_and_prefs(session, api)
-    session.discovery_profiles = await _fetch_explore_profiles(session, api)
+    if session.is_profile_complete and session.telegram_id not in _SYNCED_THIS_RUN:
+        await _ensure_synced_to_backend(session, api)
+    session.discovery_profiles = await _fetch_explore_profiles(session, api, store=store)
     session.discovery_index = 0
-    await store.save(session)
     if callback.message:
         await _show_explore_card(callback.message, session, store, onboarding_mode=False)
+    else:
+        await store.save(session)
 
 
 @router.callback_query(F.data == "flow:matches")
@@ -2040,25 +2245,20 @@ async def cb_home_matches(
     await callback.answer()
     await state.clear()
     session = await _ensure_backend_session(callback, store, api)
-    if session.is_profile_complete and session.access_token and not session.has_profile:
-        await _sync_profile_and_prefs(session, api)
+    if session.is_profile_complete and session.telegram_id not in _SYNCED_THIS_RUN:
+        await _ensure_synced_to_backend(session, api)
     matches: list[dict[str, Any]] = []
     try:
         matches = await api.get_top5_matches(session)
-    except ApiError as exc:
-        if exc.code == "BACKEND_UNAVAILABLE":
-            matches = []
-        else:
-            candidates = await _fetch_explore_profiles(session, api)
-            matches = find_top_matches(
-                _build_profile_payload(session),
-                _build_preferences_payload(session),
-                candidates,
-                viewer_is_verified=session.is_verified,
-                limit=TOP_LIMIT,
-            )
     except Exception:
-        candidates = await _fetch_explore_profiles(session, api)
+        matches = []
+    if matches:
+        try:
+            matches = await _merge_local_session_photo_state(session, matches, store)
+        except Exception as exc:
+            logger.debug("matches photo state merge warning: %s", exc)
+    if not matches:
+        candidates = await _fetch_explore_profiles(session, api, store=store)
         matches = find_top_matches(
             _build_profile_payload(session),
             _build_preferences_payload(session),
@@ -2071,9 +2271,10 @@ async def cb_home_matches(
         for m in matches[:TOP_LIMIT]
     ]
     session.matches_index = 0
-    await store.save(session)
     if callback.message:
         await _show_match_card(callback.message, session, store)
+    else:
+        await store.save(session)
 
 
 @router.callback_query(F.data.in_({"flow:match:prev", "flow:match:next"}))
@@ -2083,12 +2284,13 @@ async def cb_match_nav(callback: CallbackQuery, store: SessionStore) -> None:
     if not matches:
         await callback.answer("ምንም ተዛማጆች የሉም" if session.language == "am" else "No matches")
         return
+    await callback.answer()
     step = -1 if callback.data.endswith("prev") else 1
     session.matches_index = (session.matches_index + step) % len(matches)
-    await store.save(session)
     if callback.message:
         await _show_match_card(callback.message, session, store, edit_in_place=True)
-    await callback.answer()
+    else:
+        await store.save(session)
 
 
 @router.callback_query(F.data.startswith("flow:like:"))
@@ -2191,6 +2393,62 @@ async def cb_flow_photo_perm_request(
     )
 
 
+def _matches_owner_entry(entry: dict[str, Any], owner_sess: UserSession) -> bool:
+    entry_tg = str(entry.get("telegram_id") or entry.get("telegramId") or "").strip()
+    if entry_tg and entry_tg == str(owner_sess.telegram_id):
+        return True
+    entry_uid = str(entry.get("user_id") or entry.get("userId") or "").strip()
+    if entry_uid and (
+        (owner_sess.user_id and entry_uid == owner_sess.user_id)
+        or entry_uid == f"usr-tg-{owner_sess.telegram_id}"
+    ):
+        return True
+    return False
+
+
+def _sync_viewer_cached_photo_permission(
+    viewer_sess: UserSession,
+    owner_sess: UserSession,
+    *,
+    granted: bool,
+) -> bool:
+    """Update cached Explore/Match entries in viewer_sess so subsequent swipes match permission."""
+    changed = False
+    is_private_vis = (owner_sess.photo_visibility or "PUBLIC").upper() == "PRIVATE"
+    for lst in (viewer_sess.discovery_profiles, viewer_sess.matches_cache):
+        if not lst:
+            continue
+        for entry in lst:
+            if not _matches_owner_entry(entry, owner_sess):
+                continue
+            changed = True
+            if granted:
+                entry["hasPhotoPermission"] = True
+                entry["has_photo_permission"] = True
+                entry["isPrivatePhoto"] = False
+                entry["is_private_photo"] = False
+                if viewer_sess.is_verified:
+                    entry["photos_locked"] = False
+                    entry["photosLocked"] = False
+                    if owner_sess.photo_file_id:
+                        entry["photo_file_id"] = owner_sess.photo_file_id
+                    if owner_sess.photo_url:
+                        entry["photo_url"] = owner_sess.photo_url
+                        entry["photoUrl"] = owner_sess.photo_url
+            elif is_private_vis:
+                entry["hasPhotoPermission"] = False
+                entry["has_photo_permission"] = False
+                entry["isPrivatePhoto"] = True
+                entry["is_private_photo"] = True
+                entry["photos_locked"] = True
+                entry["photosLocked"] = True
+                entry["photo_file_id"] = ""
+                entry["photo_url"] = ""
+                entry["photoUrl"] = ""
+                entry["photos"] = []
+    return changed
+
+
 @router.callback_query(F.data.startswith("flow:photo_perm:grant:"))
 async def cb_flow_photo_perm_grant(
     callback: CallbackQuery,
@@ -2202,15 +2460,38 @@ async def cb_flow_photo_perm_grant(
     requester_tg_id = int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else 0
     session = await _ensure_backend_session(callback, store, api)
     lang = session.language
+
+    req_sess: Optional[UserSession] = await store.get(requester_tg_id) if requester_tg_id else None
+    owner_changed = False
+    if requester_tg_id and requester_tg_id not in session.photo_allowed_tg_ids:
+        session.photo_allowed_tg_ids.append(requester_tg_id)
+        owner_changed = True
+    if req_sess and req_sess.user_id and req_sess.user_id not in session.photo_allowed_user_ids:
+        session.photo_allowed_user_ids.append(req_sess.user_id)
+        owner_changed = True
+    if owner_changed:
+        await store.save(session)
+
+    if req_sess is not None and _sync_viewer_cached_photo_permission(req_sess, session, granted=True):
+        await store.save(req_sess)
+
     if session.access_token and perm_id:
-        _schedule_background(api.respond_photo_permission(session, perm_id, "ALLOW"))
+        try:
+            await api.respond_photo_permission(
+                session,
+                perm_id,
+                "ALLOW",
+                requester_id=(req_sess.user_id if req_sess and req_sess.user_id else None),
+                requester_tg_id=(requester_tg_id or None),
+            )
+        except Exception as exc:
+            logger.debug("respond_photo_permission allow warning: %s", exc)
 
     bot_obj = getattr(callback, "bot", None) or (
         getattr(callback.message, "bot", None) if callback.message else None
     )
-    if bot_obj is not None and requester_tg_id:
+    if bot_obj is not None and requester_tg_id and req_sess is not None:
         try:
-            req_sess = await store.get(requester_tg_id)
             req_lang = req_sess.language or "en"
             owner_name = escape(
                 str((session.profile_draft or {}).get("name") or callback.from_user.first_name or "Member")
@@ -2246,10 +2527,35 @@ async def cb_flow_photo_perm_decline(
 ) -> None:
     parts = callback.data.split(":")
     perm_id = parts[3] if len(parts) > 3 else ""
+    requester_tg_id = int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else 0
     session = await _ensure_backend_session(callback, store, api)
     lang = session.language
+
+    req_sess: Optional[UserSession] = await store.get(requester_tg_id) if requester_tg_id else None
+    owner_changed = False
+    if requester_tg_id and requester_tg_id in session.photo_allowed_tg_ids:
+        session.photo_allowed_tg_ids = [x for x in session.photo_allowed_tg_ids if x != requester_tg_id]
+        owner_changed = True
+    if req_sess and req_sess.user_id and req_sess.user_id in session.photo_allowed_user_ids:
+        session.photo_allowed_user_ids = [x for x in session.photo_allowed_user_ids if x != req_sess.user_id]
+        owner_changed = True
+    if owner_changed:
+        await store.save(session)
+
+    if req_sess is not None and _sync_viewer_cached_photo_permission(req_sess, session, granted=False):
+        await store.save(req_sess)
+
     if session.access_token and perm_id:
-        _schedule_background(api.respond_photo_permission(session, perm_id, "DECLINE"))
+        try:
+            await api.respond_photo_permission(
+                session,
+                perm_id,
+                "DECLINE",
+                requester_id=(req_sess.user_id if req_sess and req_sess.user_id else None),
+                requester_tg_id=(requester_tg_id or None),
+            )
+        except Exception as exc:
+            logger.debug("respond_photo_permission decline warning: %s", exc)
 
     if callback.message:
         await rich_answer(
@@ -2337,6 +2643,7 @@ async def cb_flow_delete_confirm(
     user = callback.from_user
     lang = "en"
     if user:
+        _SYNCED_THIS_RUN.discard(user.id)
         session = await store.get(user.id)
         lang = session.language or "en"
         if session.is_authenticated:

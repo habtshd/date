@@ -752,7 +752,10 @@ async def cb_acc_set_photo_privacy(
     if not session or not callback.message:
         return
 
-    new_vis = callback.data.split(":", 2)[2]
+    new_vis = "PRIVATE" if callback.data.split(":", 2)[2].upper() == "PRIVATE" else "PUBLIC"
+    session.photo_visibility = new_vis
+    session.profile_draft["photo_visibility"] = new_vis
+    await store.save(session)
     await api.set_photo_privacy(session, new_vis)
     label = "Private 🔒" if new_vis == "PRIVATE" else "Public 🌐"
     await rich_answer(

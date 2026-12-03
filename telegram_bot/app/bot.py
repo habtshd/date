@@ -14,7 +14,9 @@ from urllib.parse import urlparse
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramNetworkError
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand
 
@@ -22,6 +24,7 @@ from .api_client import BackendApiClient
 from .config import Settings, get_settings
 from .constants import BOT_COMMANDS
 from .handlers import register_routers
+from .handlers.flow import sync_all_sessions_to_backend
 from .handlers.helpers import _delete_message_best_effort, _handle_callback_query
 from .storage import SessionStore
 from .telegraph import TelegraphService
@@ -85,7 +88,7 @@ def _ensure_local_backend(api_base_url: str) -> Optional[subprocess.Popen[Any]]:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        deadline = time.monotonic() + 3.0
+        deadline = time.monotonic() + 8.0
         while time.monotonic() < deadline:
             if _port_open():
                 log.info("Auto-started local backend server at %s:%s (pid=%s)", host, port, proc.pid)
@@ -98,6 +101,48 @@ def _ensure_local_backend(api_base_url: str) -> Optional[subprocess.Popen[Any]]:
     except Exception as exc:
         log.warning("Could not auto-start local backend: %s", exc)
         return None
+
+
+def _build_telegram_session() -> AiohttpSession:
+    """Create AiohttpSession tuned for Windows (IPv4 + short DNS TTL + clean closed sockets)."""
+    tg_session = AiohttpSession()
+    tg_session._connector_init.update(
+        {
+            "family": socket.AF_INET,
+            "ttl_dns_cache": 60,
+            "enable_cleanup_closed": True,
+        }
+    )
+    return tg_session
+
+
+async def _run_polling_resilient(
+    dp: Dispatcher,
+    bot: Bot,
+    *,
+    retry_delay: float = 2.0,
+) -> None:
+    """Register commands and run polling, automatically recovering from TelegramNetworkError."""
+    log = logging.getLogger(__name__)
+    backoff = retry_delay
+    commands_registered = False
+    while True:
+        try:
+            if not commands_registered:
+                await register_bot_commands(bot)
+                commands_registered = True
+            await dp.start_polling(bot)
+            return
+        except asyncio.CancelledError:
+            raise
+        except TelegramNetworkError as exc:
+            log.warning("Telegram network unreachable (%s); reconnecting in %.0fs...", exc, backoff)
+            try:
+                await bot.session.close()
+            except Exception:
+                pass
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, 15.0)
 
 
 async def main() -> None:
@@ -118,6 +163,9 @@ async def main() -> None:
     await store.init()
 
     api = BackendApiClient(settings.api_base_url, store)
+    api.reset_circuit()
+    await sync_all_sessions_to_backend(store, api)
+    api.reset_circuit()
     ws_manager = WebSocketManager(
         ws_base_url=settings.ws_base_url,
         store=store,
@@ -127,17 +175,17 @@ async def main() -> None:
 
     bot = Bot(
         token=settings.bot_token,
+        session=_build_telegram_session(),
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     ws_manager.attach_bot(bot)
 
     dp = create_dispatcher(settings, store, api, ws_manager, telegraph)
-    await register_bot_commands(bot)
     await ws_manager.restore_all()
 
     logging.getLogger(__name__).info("Agar Telegram Bot starting polling...")
     try:
-        await dp.start_polling(bot)
+        await _run_polling_resilient(dp, bot)
     finally:
         await ws_manager.close_all()
         await api.close()

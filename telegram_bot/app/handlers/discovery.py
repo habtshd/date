@@ -72,7 +72,11 @@ async def show_current_profile(
 
     profile = profiles[idx]
     target_user_id = str(profile.get("userId") or profile.get("id") or "")
-    is_private_photo = bool(profile.get("isPrivatePhoto") or str(profile.get("photoVisibility") or "").upper() == "PRIVATE")
+    has_perm = bool(profile.get("has_photo_permission") or profile.get("hasPhotoPermission"))
+    is_private_setting = bool(profile.get("isPrivatePhoto")) or (
+        str(profile.get("photoVisibility") or "").upper() == "PRIVATE" and not has_perm
+    )
+    is_private_photo = is_private_setting and not has_perm
     urls = extract_photo_urls(profile) if not is_private_photo else []
     photo_total = len(urls)
     photo_idx = session.discovery_photo_index % photo_total if photo_total else 0

@@ -66,7 +66,14 @@ def sanitize_profile_for_viewer(
 ) -> dict[str, Any]:
     """Strip private sensitive fields and lock photos when unverified or private without permission."""
     visibility = str(candidate.get("photoVisibility") or candidate.get("photo_visibility") or "PUBLIC").upper()
-    has_perm = bool(candidate.get("has_photo_permission") or candidate.get("hasPhotoPermission"))
+    has_perm = bool(
+        candidate.get("has_photo_permission")
+        or candidate.get("hasPhotoPermission")
+        or (
+            candidate.get("isPrivatePhoto") is False
+            and candidate.get("photosLocked") is False
+        )
+    )
     is_private_setting = visibility == "PRIVATE" or bool(
         candidate.get("isPrivatePhoto") or candidate.get("is_private_photo")
     )
