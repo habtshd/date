@@ -699,7 +699,7 @@ def format_flow_welcome(lang: str = "en") -> str:
 def format_flow_verify_prompt(lang: str = "en", onboarding_mode: bool = True) -> str:
     if lang == "am":
         skip_note = "\n• <b>Continue Unverified:—</b> ያለ Fayda ማረጋገጫ መቀጠል ይችላሉ (ፎቶዎች ተቆልፈዋል)" if onboarding_mode else ""
-        next_note = "\n• <b>ቀጣይ እርምጃ:—</b> ከዚያ የራስዎን የመገለጫ ፎቶ ይጭናሉ" if onboarding_mode else ""
+        next_note = "\n• <b>ቀጣይ እርምጃ:—</b> ከዚያ የራስዎን የአካውንት ፎቶ ይጭናሉ" if onboarding_mode else ""
         return (
             f"{pe('🪪')} <b>በFayda መታወቂያ ያረጋግጡ (Verify)</b>\n\n"
             "እባክዎ የ<b>Fayda መታወቂያዎን ጀርባ (QR ኮድ ያለበትን)</b> ግልጽ ፎቶ ይላኩ።\n"
@@ -725,9 +725,9 @@ def format_flow_upload_photo_prompt(lang: str = "en", *, is_verified: bool = Fal
     )
     if lang == "am":
         return (
-            f"📸 <b>ቀጣይ እርምጃ — የመገለጫ ፎቶ ይጫኑ</b>\n\n"
+            f"📸 <b>ቀጣይ እርምጃ — የአካውንት ፎቶ ይጫኑ</b>\n\n"
             f"• <b>ሁኔታ:—</b> {status_line}\n\n"
-            "ሌሎች ተጠቃሚዎች እንዲያዩዎት የራስዎን ግልጽ <b>የመገለጫ ፎቶ</b> ይላኩ (አስፈላጊ ነው)።"
+            "ሌሎች ተጠቃሚዎች እንዲያዩዎት የራስዎን ግልጽ <b>የአካውንት ፎቶ</b> ይላኩ (አስፈላጊ ነው)።"
         )
     return (
         f"📸 <b>Next Step — Upload Your Profile Photo</b>\n\n"

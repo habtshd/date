@@ -237,9 +237,9 @@ async def cmd_cancel(
     session = await store.get(message.from_user.id)
     session.active_conversation_id = None
     await store.save(session)
-    await send_main_hub(
-        message, store, message.from_user.id, settings=settings, remove_reply_kb=True
-    )
+    from .flow import _send_main_menu
+
+    await _send_main_menu(message, session, state)
 
 
 @router.callback_query(F.data == "nav:cancel")
@@ -251,9 +251,10 @@ async def cb_cancel(
 ) -> None:
     await state.clear()
     if callback.from_user and callback.message:
-        await send_main_hub(
-            callback.message, store, callback.from_user.id, settings=settings
-        )
+        session = await store.get(callback.from_user.id)
+        from .flow import _send_main_menu
+
+        await _send_main_menu(callback.message, session, state)
     await callback.answer("Cancelled")
 
 
@@ -286,15 +287,9 @@ async def cmd_menu(
             message, state, store, api, session, settings, username=message.from_user.username
         )
         return
-    await send_main_hub(
-        message,
-        store,
-        message.from_user.id,
-        username=message.from_user.username,
-        settings=settings,
-        remove_reply_kb=True,
-        with_effect=True,
-    )
+    from .flow import _send_main_menu
+
+    await _send_main_menu(message, session, state)
 
 
 @router.callback_query(F.data == "nav:menu")
@@ -326,13 +321,9 @@ async def cb_menu(
             if session.portal == "ADMIN":
                 session.portal = ""
                 await store.save(session)
-            await send_main_hub(
-                callback.message,
-                store,
-                callback.from_user.id,
-                username=callback.from_user.username,
-                settings=settings,
-            )
+            from .flow import _send_main_menu
+
+            await _send_main_menu(callback.message, session, state)
     await callback.answer()
 
 

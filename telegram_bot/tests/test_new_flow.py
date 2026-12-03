@@ -45,6 +45,7 @@ from app.formatters import (
     pe,
 )
 from app.fayda_qr import FaydaQrData, FaydaQrError
+from app.handlers.common import cb_cancel, cb_menu
 from app.handlers.discovery import cb_conn_request
 from app.handlers.flow import (
     _build_profile_payload,
@@ -75,7 +76,7 @@ from app.handlers.flow import (
     msg_prof_job,
     sync_all_sessions_to_backend,
 )
-from app.handlers.matches import cb_conn_accept, cb_conn_view_requester
+from app.handlers.matches import cb_conn_accept, cb_conn_cancel_pay, cb_conn_view_requester
 from app.keyboards import (
     flow_age_keyboard,
     flow_bio_keyboard,
@@ -687,6 +688,14 @@ async def test_private_photo_spoiler_and_permission_flow() -> None:
     bot.send_photo.assert_awaited_once()
     assert bot.send_photo.await_args.kwargs["chat_id"] == 401
     assert bot.send_photo.await_args.kwargs["photo"] == "tg-owner-real-photo"
+    grant_cbs = [
+        b.callback_data
+        for row in bot.send_photo.await_args.kwargs["reply_markup"].inline_keyboard
+        for b in row
+    ]
+    assert "flow:like:usr-tg-402" in grant_cbs
+    assert "flow:explore" in grant_cbs
+    assert "flow:home" in grant_cbs
 
     # Consistency check 1: Cached discovery_profiles on requester is immediately unlocked
     viewer_after_grant = await store.get(401)
@@ -1169,6 +1178,7 @@ async def test_send_interest_notifies_recipient_and_accept_notifies_sender() -> 
     sender.user_state = STATE_PROFILE_COMPLETE
     sender.has_profile = True
     sender.photo_visibility = "PRIVATE"
+    sender.photo_file_id = "tg-dawit-photo"
     sender.profile_draft = {
         "name": "Dawit",
         "age": 27,
@@ -1257,6 +1267,7 @@ async def test_send_interest_notifies_recipient_and_accept_notifies_sender() -> 
 
     bot = MagicMock()
     bot.send_message = AsyncMock()
+    bot.send_photo = AsyncMock()
 
     card_msg = MagicMock()
     card_msg.from_user = SimpleNamespace(id=901, username="dawit", first_name="Dawit")
@@ -1276,19 +1287,26 @@ async def test_send_interest_notifies_recipient_and_accept_notifies_sender() -> 
 
     await cb_flow_like(cb_like, store, api)
 
-    # 1. Backend connection request was created & recipient got Telegram notification
-    api.create_connection_request.assert_awaited_once_with(sender, "usr-tg-902")
-    bot.send_message.assert_awaited_once()
-    notify_kwargs = bot.send_message.await_args.kwargs
+    # 1. Backend connection request was created & recipient got Telegram notification WITH sender's photo
+    api.create_connection_request.assert_awaited_once()
+    assert api.create_connection_request.await_args.args[0].telegram_id == 901
+    assert api.create_connection_request.await_args.args[1] == "usr-tg-902"
+    bot.send_photo.assert_awaited_once()
+    notify_kwargs = bot.send_photo.await_args.kwargs
     assert notify_kwargs["chat_id"] == 902
-    assert "Dawit" in notify_kwargs["text"]
-    assert "CR-901902" in notify_kwargs["text"]
+    assert notify_kwargs["photo"] == "tg-dawit-photo"
+    assert "Dawit" in notify_kwargs["caption"]
+    assert "CR-901902" in notify_kwargs["caption"]
     recipient_cbs = [
         b.callback_data for row in notify_kwargs["reply_markup"].inline_keyboard for b in row
     ]
     assert "conn:view:cr-901-902:901" in recipient_cbs
     assert "conn:accept:cr-901-902:901" in recipient_cbs
     assert "conn:decline:cr-901-902:901" in recipient_cbs
+
+    # Sending interest implicitly permitted recipient (902) to view sender's photo
+    sender_after = await store.get(901)
+    assert 902 in sender_after.photo_allowed_tg_ids
 
     # Sender's card was updated in-place to "Interest Sent 💖"
     card_msg.edit_reply_markup.assert_awaited_once()
@@ -1300,9 +1318,11 @@ async def test_send_interest_notifies_recipient_and_accept_notifies_sender() -> 
     assert "flow:noop" in updated_cbs
     assert "flow:like:usr-tg-902" not in updated_cbs
 
-    # 2. Recipient clicks "View Profile" -> sees sender profile with private photo locked
+    # 2. Recipient clicks "View Profile" -> sees sender profile WITH sender's unlocked photo
     rec_msg = MagicMock()
+    rec_msg.photo = None
     rec_msg.answer = AsyncMock(return_value=rec_msg)
+    rec_msg.answer_photo = AsyncMock(return_value=rec_msg)
     cb_view = MagicMock()
     cb_view.from_user = SimpleNamespace(id=902, username="sara", first_name="Sara")
     cb_view.bot = bot
@@ -1310,8 +1330,11 @@ async def test_send_interest_notifies_recipient_and_accept_notifies_sender() -> 
     cb_view.message = rec_msg
     cb_view.answer = AsyncMock()
     await cb_conn_view_requester(cb_view, store, api)
-    assert "Dawit" in rec_msg.answer.call_args[0][0]
-    assert "Private" in rec_msg.answer.call_args[0][0]
+    rec_msg.answer_photo.assert_awaited_once()
+    view_kwargs = rec_msg.answer_photo.await_args.kwargs
+    assert view_kwargs["photo"] == "tg-dawit-photo"
+    assert view_kwargs["has_spoiler"] is False
+    assert "Dawit" in view_kwargs["caption"]
 
     # 3. Recipient clicks "Accept" -> sender gets Telegram notification with payment button
     bot.send_message.reset_mock()
@@ -1416,5 +1439,134 @@ async def test_send_interest_offline_fallback_and_discovery_conn_request_notify(
     await cb_conn_request(cb_req, store, api)
     bot.send_message.assert_awaited_once()
     assert bot.send_message.await_args.kwargs["chat_id"] == 952
+
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_photo_permission_request_shows_requester_photo_and_permits_owner() -> None:
+    store = SessionStore(":memory:")
+    await store.init()
+
+    requester = await store.get(981)
+    requester.access_token = "tok-981"
+    requester.user_id = "usr-981"
+    requester.verification_status = "VERIFIED"
+    requester.user_state = STATE_PROFILE_COMPLETE
+    requester.has_profile = True
+    requester.photo_visibility = "PRIVATE"
+    requester.photo_file_id = "tg-requester-private-photo"
+    requester.profile_draft = {"name": "Dawit", "age": 27, "gender": "Male", "location": "Addis Ababa"}
+    await store.save(requester)
+
+    owner = await store.get(982)
+    owner.access_token = "tok-982"
+    owner.user_id = "usr-982"
+    owner.verification_status = "VERIFIED"
+    owner.user_state = STATE_PROFILE_COMPLETE
+    owner.has_profile = True
+    owner.photo_visibility = "PRIVATE"
+    owner.photo_file_id = "tg-owner-private-photo"
+    owner.profile_draft = {"name": "Sara", "age": 24, "gender": "Female", "location": "Addis Ababa"}
+    await store.save(owner)
+
+    api = MagicMock(spec=BackendApiClient)
+    api.request_photo_permission = AsyncMock(
+        return_value={"permission": {"id": "pp-981-982", "ownerTelegramId": "982"}}
+    )
+    api.get_discovery = AsyncMock(side_effect=RuntimeError("offline"))
+
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+    bot.send_photo = AsyncMock()
+
+    msg = MagicMock()
+    msg.answer = AsyncMock(return_value=msg)
+    cb = MagicMock()
+    cb.from_user = SimpleNamespace(id=981, username="dawit", first_name="Dawit")
+    cb.bot = bot
+    cb.data = "flow:photo_perm:req:usr-982"
+    cb.message = msg
+    cb.answer = AsyncMock()
+
+    await cb_flow_photo_perm_request(cb, store, api)
+
+    # Owner receives the permission request WITH the requester's photo directly attached
+    bot.send_photo.assert_awaited_once()
+    req_kwargs = bot.send_photo.await_args.kwargs
+    assert req_kwargs["chat_id"] == 982
+    assert req_kwargs["photo"] == "tg-requester-private-photo"
+    assert "Dawit" in req_kwargs["caption"]
+
+    # Requester implicitly permitted Owner (982 / usr-982) to view Requester's private photo
+    requester_after = await store.get(981)
+    assert 982 in requester_after.photo_allowed_tg_ids
+    assert "usr-982" in requester_after.photo_allowed_user_ids
+
+    # Owner browsing Explore immediately sees Requester's photo unlocked
+    owner_explore = await _fetch_explore_profiles(owner, api, store=store)
+    assert len(owner_explore) == 1
+    assert owner_explore[0]["isPrivatePhoto"] is False
+    assert owner_explore[0]["hasPhotoPermission"] is True
+    assert owner_explore[0]["photo_file_id"] == "tg-requester-private-photo"
+
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_cancel_pay_and_nav_menu_stay_on_new_flow_main_menu() -> None:
+    store = SessionStore(":memory:")
+    await store.init()
+
+    sess = await store.get(991)
+    sess.language = "am"
+    sess.verification_status = "VERIFIED"
+    sess.user_state = STATE_PROFILE_COMPLETE
+    sess.profile_draft = {"name": "Dawit", "age": 27, "location": "Addis Ababa"}
+    await store.save(sess)
+
+    msg = MagicMock()
+    msg.answer = AsyncMock(return_value=msg)
+
+    cb = MagicMock()
+    cb.from_user = SimpleNamespace(id=991, username="dawit", first_name="Dawit")
+    cb.data = "conn:cancel_pay:cr-123"
+    cb.message = msg
+    cb.answer = AsyncMock()
+
+    await cb_conn_cancel_pay(cb, store)
+    cancel_cbs = [
+        b.callback_data for row in msg.answer.call_args.kwargs["reply_markup"].inline_keyboard for b in row
+    ]
+    assert cancel_cbs == ["flow:home"]
+    assert "ክፍያው ተሰርዟል" in msg.answer.call_args[0][0]
+
+    # Even if nav:menu or nav:cancel is invoked, it renders the new flow main menu (not old hub)
+    fsm_storage = MemoryStorage()
+    state = FSMContext(storage=fsm_storage, key=StorageKey(bot_id=1, chat_id=991, user_id=991))
+    api = MagicMock(spec=BackendApiClient)
+    settings = Settings()
+
+    msg.answer.reset_mock()
+    cb_nav = MagicMock()
+    cb_nav.from_user = cb.from_user
+    cb_nav.data = "nav:menu"
+    cb_nav.message = msg
+    cb_nav.answer = AsyncMock()
+    await cb_menu(cb_nav, state, store, api, settings)
+    menu_cbs = [
+        b.callback_data for row in msg.answer.call_args.kwargs["reply_markup"].inline_keyboard for b in row
+    ]
+    assert "flow:matches" in menu_cbs
+    assert "flow:explore" in menu_cbs
+    assert "nav:discover" not in menu_cbs
+
+    msg.answer.reset_mock()
+    cb_nav.data = "nav:cancel"
+    await cb_cancel(cb_nav, state, store, settings)
+    cancel_menu_cbs = [
+        b.callback_data for row in msg.answer.call_args.kwargs["reply_markup"].inline_keyboard for b in row
+    ]
+    assert "flow:matches" in cancel_menu_cbs
 
     await store.close()

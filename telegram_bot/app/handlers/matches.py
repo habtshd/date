@@ -10,6 +10,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..api_client import ApiError, BackendApiClient
+from ..constants import tr_label
 from ..formatters import extract_photo_url, format_match_list, format_spec_discovery_card, pe
 from ..keyboards import (
     back_to_menu_row,
@@ -112,6 +113,12 @@ async def cb_unmatch(
 # =============================================================================
 
 
+def _flow_home_markup(lang: str = "en") -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary")]]
+    )
+
+
 def _parse_conn_callback(data: str) -> tuple[str, int]:
     """Parse conn:<action>:<req_id>[:<sender_tg_id>]."""
     parts = (data or "").split(":")
@@ -154,39 +161,60 @@ async def cb_conn_view_requester(
         raw_tg = conn_req.get("senderTelegramId") or sender_prof.get("telegramId")
         if raw_tg and str(raw_tg).isdigit():
             resolved_sender_tg = int(str(raw_tg))
-    elif resolved_sender_tg:
-        sender_sess = await store.get(resolved_sender_tg)
-        if sender_sess.is_profile_complete or sender_sess.has_profile or sender_sess.profile_draft:
-            draft = sender_sess.profile_draft or {}
-            sender_id = sender_sess.user_id or f"usr-tg-{resolved_sender_tg}"
-            is_priv = (sender_sess.photo_visibility or "PUBLIC").upper() == "PRIVATE"
-            has_perm = (not is_priv) or (session.telegram_id in (sender_sess.photo_allowed_tg_ids or []))
-            sender_prof = {
-                "userId": sender_id,
-                "telegramId": str(resolved_sender_tg),
-                "firstName": draft.get("name") or "Member",
-                "age": draft.get("age") or "—",
-                "city": draft.get("location") or "Addis Ababa",
-                "bio": draft.get("bio") or "",
-                "relationshipGoal": draft.get("goal") or "Long term",
-                "religion": draft.get("religion") or "",
-                "profession": draft.get("work") or draft.get("work_status") or "",
-                "photoVisibility": "PRIVATE" if is_priv else "PUBLIC",
-                "isPrivatePhoto": is_priv and not has_perm,
-                "isVerified": sender_sess.is_verified,
-            }
+
+    sender_sess = await store.get(resolved_sender_tg) if resolved_sender_tg else None
+    local_photo_allowed = bool(
+        sender_sess and session.telegram_id in (sender_sess.photo_allowed_tg_ids or [])
+    )
+
+    if not sender_prof and sender_sess and (
+        sender_sess.is_profile_complete or sender_sess.has_profile or sender_sess.profile_draft
+    ):
+        draft = sender_sess.profile_draft or {}
+        sender_id = sender_sess.user_id or f"usr-tg-{resolved_sender_tg}"
+        is_priv = (sender_sess.photo_visibility or "PUBLIC").upper() == "PRIVATE"
+        has_perm = (not is_priv) or local_photo_allowed
+        sender_prof = {
+            "userId": sender_id,
+            "telegramId": str(resolved_sender_tg),
+            "firstName": draft.get("name") or "Member",
+            "age": draft.get("age") or "—",
+            "city": draft.get("location") or "Addis Ababa",
+            "bio": draft.get("bio") or "",
+            "relationshipGoal": draft.get("goal") or "Long term",
+            "religion": draft.get("religion") or "",
+            "profession": draft.get("work") or draft.get("work_status") or "",
+            "photoVisibility": "PRIVATE" if is_priv else "PUBLIC",
+            "hasPhotoPermission": has_perm,
+            "isPrivatePhoto": is_priv and not has_perm,
+            "photoFileId": sender_sess.photo_file_id if has_perm else "",
+            "photoUrl": sender_sess.photo_url if has_perm else "",
+            "isVerified": sender_sess.is_verified,
+        }
 
     if not sender_prof:
         await callback.answer("Request not found or already processed", show_alert=True)
         return
 
     is_private_photo = bool(
-        sender_prof.get("isPrivatePhoto")
-        or (
-            str(sender_prof.get("photoVisibility") or "").upper() == "PRIVATE"
-            and not sender_prof.get("hasPhotoPermission")
+        not local_photo_allowed
+        and (
+            sender_prof.get("isPrivatePhoto")
+            or (
+                str(sender_prof.get("photoVisibility") or "").upper() == "PRIVATE"
+                and not sender_prof.get("hasPhotoPermission")
+            )
         )
     )
+
+    photo_ref = None
+    if not is_private_photo:
+        photo_ref = (
+            sender_prof.get("photoFileId")
+            or sender_prof.get("photo_file_id")
+            or extract_photo_url(sender_prof)
+            or (sender_sess.photo_file_id or sender_sess.photo_url if sender_sess else None)
+        )
 
     card_text = format_spec_discovery_card(
         sender_prof,
@@ -201,7 +229,13 @@ async def cb_conn_view_requester(
         sender_tg_id=resolved_sender_tg,
         lang=session.language or "en",
     )
-    await rich_answer(callback.message, card_text, reply_markup=kb)
+    await send_or_swipe_card(
+        callback.message,
+        card_text,
+        photo_url=photo_ref,
+        reply_markup=kb,
+        has_spoiler=is_private_photo,
+    )
     await callback.answer()
 
 
@@ -271,7 +305,7 @@ async def cb_conn_accept(
     await rich_answer(
         callback.message,
         accept_text,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
+        reply_markup=_flow_home_markup(lang),
     )
     await callback.answer("ተቀብለዋል! ✅" if lang == "am" else "Accepted! ✅", show_alert=False)
 
@@ -315,7 +349,7 @@ async def cb_conn_decline(
     await rich_answer(
         callback.message,
         decline_text,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
+        reply_markup=_flow_home_markup(lang),
     )
     await callback.answer("Declined")
 
@@ -334,11 +368,12 @@ async def cb_conn_block(
     target_user_id = callback.data.split(":", 2)[2]
     try:
         await api.block_user(session, target_user_id)
+        lang = session.language or "en"
         await rich_answer(
             callback.message,
             "🚫 <b>User Blocked</b>\n\n"
             "This user has been blocked. They will not be able to send you requests or view your profile.",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
+            reply_markup=_flow_home_markup(lang),
         )
         await callback.answer("User blocked", show_alert=True)
     except ApiError as exc:
@@ -358,6 +393,7 @@ async def cb_conn_payment_screen(
 
     req_id = callback.data.split(":", 2)[2]
     ref = f"CR-{req_id.split('-')[-1].upper()}"
+    lang = session.language or "en"
 
     payment_text = (
         f"{pe('💳')} <b>Connection Unlocking Payment</b>\n\n"
@@ -372,7 +408,7 @@ async def cb_conn_payment_screen(
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [ibtn("Verify & Unlock Contact", f"conn:pay_confirm:{req_id}", emoji="✅", style="success")],
-            [ibtn("Cancel", f"conn:cancel_pay:{req_id}", emoji="❌", style="danger")],
+            [ibtn(tr_label("Cancel", lang), f"conn:cancel_pay:{req_id}", emoji="❌", style="danger")],
         ]
     )
     await rich_answer(callback.message, payment_text, reply_markup=kb)
@@ -391,6 +427,7 @@ async def cb_conn_pay_confirm(
         return
 
     req_id = callback.data.split(":", 2)[2]
+    lang = session.language or "en"
     try:
         res = await api.pay_connection_request(session, req_id, provider="TELEBIRR", reference=f"TX-{req_id}")
         contact = res.get("unlockedContact") or {}
@@ -409,7 +446,7 @@ async def cb_conn_pay_confirm(
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
                 [ibtn("Open Private Chat", f"chat:open:conv-{req_id}", emoji="💬", style="success")],
-                back_to_menu_row(),
+                [ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary")],
             ]
         )
         await rich_answer(callback.message, success_text, reply_markup=kb)
@@ -421,14 +458,24 @@ async def cb_conn_pay_confirm(
 @router.callback_query(F.data.startswith("conn:cancel_pay:"))
 async def cb_conn_cancel_pay(
     callback: CallbackQuery,
+    store: SessionStore,
 ) -> None:
+    lang = "en"
+    if callback.from_user:
+        session = await store.get(callback.from_user.id)
+        lang = session.language or "en"
     if callback.message:
+        cancel_text = (
+            "ክፍያው ተሰርዟል። በማንኛውም ጊዜ <b>ወደ ክፍያ ይቀጥሉ</b> የሚለውን በመጫን ግንኙነቱን መክፈት ይችላሉ።"
+            if lang == "am"
+            else "Payment cancelled. You can return to your main menu or complete payment later."
+        )
         await rich_answer(
             callback.message,
-            "Payment cancelled. You can complete connection unlocking anytime from <b>My Account → Sent Requests</b>.",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
+            cancel_text,
+            reply_markup=_flow_home_markup(lang),
         )
-    await callback.answer("Cancelled")
+    await callback.answer("ተሰርዟል" if lang == "am" else "Cancelled")
 
 
 # =============================================================================
@@ -449,13 +496,40 @@ async def cb_photo_perm_request(
 
     owner_id = callback.data.split(":", 2)[2]
     try:
-        await api.request_photo_permission(session, owner_id)
+        res = await api.request_photo_permission(session, owner_id)
+        perm_obj = res.get("permission") if isinstance(res, dict) and isinstance(res.get("permission"), dict) else {}
+        bot_obj = getattr(callback, "bot", None) or (
+            getattr(callback.message, "bot", None) if callback.message else None
+        )
+        cached_prof = next(
+            (
+                p
+                for p in (session.discovery_profiles or [])
+                if str(p.get("userId") or p.get("id") or "") == owner_id
+            ),
+            None,
+        )
+        requester_display = (
+            getattr(callback.from_user, "first_name", "") if callback.from_user else ""
+        )
+        await notify_photo_permission_request(
+            bot_obj,
+            store,
+            session,
+            owner_id,
+            perm_id=str(perm_obj.get("id") or ""),
+            perm_obj=perm_obj,
+            cached_profile=cached_prof,
+            requester_display_name=str(requester_display or ""),
+            use_flow_keyboard=False,
+        )
+        lang = session.language or "en"
         await rich_answer(
             callback.message,
             "🔒 <b>Photo Permission Requested</b>\n\n"
             "A private permission request has been sent to the photo owner.\n\n"
             "You will be able to view their photographs if they grant permission.",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
+            reply_markup=_flow_home_markup(lang),
         )
         await callback.answer("Permission requested", show_alert=False)
     except ApiError as exc:
@@ -473,13 +547,14 @@ async def cb_photo_perm_grant(
         return
 
     perm_id = callback.data.split(":", 2)[2]
+    lang = session.language or "en"
     try:
         await api.respond_photo_permission(session, perm_id, "ALLOW")
         await rich_answer(
             callback.message,
             "✅ <b>Permission Granted</b>\n\n"
             "You have granted permission for this member to view your private photographs. You can revoke it anytime.",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
+            reply_markup=_flow_home_markup(lang),
         )
         await callback.answer("Granted ✅")
     except ApiError as exc:
@@ -497,13 +572,14 @@ async def cb_photo_perm_decline(
         return
 
     perm_id = callback.data.split(":", 2)[2]
+    lang = session.language or "en"
     try:
         await api.respond_photo_permission(session, perm_id, "DECLINE")
         await rich_answer(
             callback.message,
             "❌ <b>Permission Declined</b>\n\n"
             "Your photographs remain private and inaccessible to this member.",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
+            reply_markup=_flow_home_markup(lang),
         )
         await callback.answer("Declined")
     except ApiError as exc:

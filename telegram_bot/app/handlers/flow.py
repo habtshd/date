@@ -115,6 +115,7 @@ from .helpers import (
     register_chat_commands,
     resolve_target_telegram_id,
     rich_answer,
+    send_bot_photo_or_message,
     send_or_swipe_card,
 )
 
@@ -1399,7 +1400,7 @@ async def handle_verification_photo(
     verified_text = (
         f"{pe('✅')} <b>በፋይዳ ተረጋግጧል!</b> {pe('🇪🇹')}\n\n"
         f"{table_block}\n\n"
-        "ባጁ ተከፍቷል እና በአስስ እና ተዛማጆች ውስጥ የመገለጫ ፎቶዎች አሁን ግልጽ ናቸው።"
+        "ባጁ ተከፍቷል እና በአስስ እና ተዛማጆች ውስጥ የአካውንት ፎቶዎች አሁን ግልጽ ናቸው።"
         if lang == "am"
         else f"{pe('✅')} <b>Fayda Verified!</b> {pe('🇪🇹')}\n\n"
         f"{table_block}\n\n"
@@ -1481,7 +1482,7 @@ async def handle_profile_photo(
 
     await rich_answer(
         message,
-        "📸 <b>የመገለጫ ፎቶ ተቀምጧል!</b>"
+        "📸 <b>የአካውንት ፎቶ ተቀምጧል!</b>"
         if session.language == "am"
         else "📸 <b>Profile Photo Saved!</b>",
     )
@@ -1574,7 +1575,7 @@ async def handle_profile_non_photo(message: Message, state: FSMContext, store: S
     lang = session.language
     await rich_answer(
         message,
-        "📸 ለመቀጠል እባክዎ <b>የመገለጫ ፎቶ</b> ይላኩ።"
+        "📸 ለመቀጠል እባክዎ <b>የአካውንት ፎቶ</b> ይላኩ።"
         if lang == "am"
         else "📸 Please send a <b>profile photo</b> to continue.",
         reply_markup=flow_profile_photo_keyboard(
@@ -2629,19 +2630,48 @@ async def cb_flow_photo_perm_grant(
                 else f"✅ <b>{owner_name}</b> allowed you to view their private photo!"
             )
             photo_ref = session.photo_file_id or session.photo_url
-            if photo_ref:
-                await bot_obj.send_photo(chat_id=requester_tg_id, photo=photo_ref, caption=caption)
+            owner_uid = session.user_id or f"usr-tg-{session.telegram_id}"
+            unlock_rows: list[list[Any]] = []
+            if req_sess.is_verified:
+                unlock_rows.append(
+                    [ibtn(tr_label("Send Interest", req_lang), f"flow:like:{owner_uid}", emoji="💖", style="primary")]
+                )
             else:
-                await bot_obj.send_message(chat_id=requester_tg_id, text=caption)
+                unlock_rows.append(
+                    [ibtn(tr_label("Verify with Fayda", req_lang), "flow:step:verify", emoji="🪪", style="success")]
+                )
+            unlock_rows.append(
+                [
+                    ibtn(tr_label("Explore", req_lang), "flow:explore", emoji="🔍"),
+                    ibtn(tr_label("Home", req_lang), "flow:home", emoji="🏠", style="primary"),
+                ]
+            )
+            unlock_kb = InlineKeyboardMarkup(inline_keyboard=unlock_rows)
+            await send_bot_photo_or_message(
+                bot_obj,
+                requester_tg_id,
+                caption,
+                photo=photo_ref,
+                reply_markup=unlock_kb,
+            )
         except Exception as exc:
             logger.debug("Requester photo unlock delivery skipped: %s", exc)
 
     if callback.message:
+        owner_nav_kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    ibtn(tr_label("Explore", lang), "flow:explore", emoji="🔍"),
+                    ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary"),
+                ]
+            ]
+        )
         await rich_answer(
             callback.message,
             "✅ <b>ፈቃድ ተሰጥቷል</b>\n\nይህ አባል አሁን ግላዊ ፎቶዎን ማየት ይችላል።"
             if lang == "am"
             else "✅ <b>Permission Granted</b>\n\nThis member can now view your private photo.",
+            reply_markup=owner_nav_kb,
         )
     await callback.answer("ፈቃድ ተሰጥቷል ✅" if lang == "am" else "Permission granted ✅")
 
@@ -2685,11 +2715,20 @@ async def cb_flow_photo_perm_decline(
             logger.debug("respond_photo_permission decline warning: %s", exc)
 
     if callback.message:
+        owner_nav_kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    ibtn(tr_label("Explore", lang), "flow:explore", emoji="🔍"),
+                    ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary"),
+                ]
+            ]
+        )
         await rich_answer(
             callback.message,
             "❌ <b>ፈቃድ ተከልክሏል</b>\n\nፎቶዎ በSpoiler ተቆልፎ ይቆያል።"
             if lang == "am"
             else "❌ <b>Permission Declined</b>\n\nYour photo remains private and spoiler-locked.",
+            reply_markup=owner_nav_kb,
         )
     await callback.answer("ተከልክሏል" if lang == "am" else "Declined")
 
