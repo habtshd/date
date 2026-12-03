@@ -101,7 +101,6 @@ async def send_main_hub(
     )
 
 
-@router.message(Command("myid"))
 async def cmd_myid(message: Message, settings: Settings) -> None:
     if message.from_user is None:
         return
@@ -120,7 +119,6 @@ async def cmd_myid(message: Message, settings: Settings) -> None:
     )
 
 
-@router.message(Command("portal"))
 async def cmd_portal(
     message: Message, state: FSMContext, store: SessionStore, settings: Settings
 ) -> None:
@@ -230,7 +228,6 @@ async def cb_select_portal(
     )
 
 
-@router.message(Command("cancel"))
 async def cmd_cancel(
     message: Message, state: FSMContext, store: SessionStore, settings: Settings
 ) -> None:
@@ -260,7 +257,6 @@ async def cb_cancel(
     await callback.answer("Cancelled")
 
 
-@router.message(Command("menu"))
 async def cmd_menu(
     message: Message,
     state: FSMContext,
@@ -522,7 +518,6 @@ async def cb_nav_settings(
     await callback.answer()
 
 
-@router.message(Command("help"))
 async def cmd_help(message: Message) -> None:
     await rich_answer(
         message,
@@ -980,7 +975,6 @@ async def cb_acc_privacy(
     await cb_info_privacy(callback)
 
 
-@router.message(Command("unregister"))
 async def cmd_unregister(message: Message) -> None:
     await rich_answer(
         message,

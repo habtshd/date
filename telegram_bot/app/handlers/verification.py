@@ -161,7 +161,6 @@ async def _complete_fayda_qr_verification(
     )
 
 
-@router.message(Command("verify"))
 async def cmd_verify(
     message: Message,
     state: FSMContext,

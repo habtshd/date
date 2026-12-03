@@ -72,7 +72,6 @@ async def render_admin_dashboard(
     )
 
 
-@router.message(Command("admin"))
 async def cmd_admin(
     message: Message,
     state: FSMContext,

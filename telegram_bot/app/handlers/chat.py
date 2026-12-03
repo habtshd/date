@@ -89,7 +89,6 @@ async def _open_conversation_view(
     )
 
 
-@router.message(Command("chats"))
 async def cmd_chats(
     message: Message,
     state: FSMContext,

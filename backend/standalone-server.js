@@ -168,6 +168,94 @@ app.post('/api/v1/auth/send-otp', (req, res) => {
   });
 });
 
+// Auth: Seamless Telegram User Init (no phone OTP required to start onboarding)
+app.post('/api/v1/auth/telegram-init', async (req, res) => {
+  const { telegramUserId, telegramId, username, firstName, language } = req.body || {};
+  const tgId = telegramUserId || telegramId;
+  if (!tgId) {
+    return res.status(400).json({ success: false, message: 'telegramId is required' });
+  }
+  const tgStr = String(tgId);
+  const syntheticPhone = `+tg-${tgStr}`;
+
+  let user = Array.from(state.users.values()).find(
+    (u) => (u.telegramId && String(u.telegramId) === tgStr) || u.phoneNumber === syntheticPhone
+  );
+  if (!user) {
+    const dbUser = await neonDb.findUserByTelegramOrPhone({ telegramId: tgStr, phoneNumber: syntheticPhone });
+    if (dbUser) {
+      user = state.users.get(dbUser.user_id) || {
+        id: dbUser.user_id,
+        phoneNumber: dbUser.phone_number,
+        username: dbUser.username,
+        email: dbUser.email,
+        telegramId: dbUser.telegram_id ? String(dbUser.telegram_id) : tgStr,
+        telegramUserId: dbUser.telegram_id ? String(dbUser.telegram_id) : tgStr,
+        telegramUsername: dbUser.telegram_username,
+        telegramFirstName: dbUser.telegram_first_name,
+        accountStatus: dbUser.account_status || 'ACTIVE',
+        verificationStatus: dbUser.verification_status || 'UNVERIFIED',
+        isVerified: Boolean(dbUser.is_verified),
+        faydaVerified: Boolean(dbUser.fayda_verified),
+        faydaIdNumber: dbUser.fayda_id_number || null,
+        faydaProfile: dbUser.fayda_gender ? { gender: dbUser.fayda_gender } : null,
+        isPhoneVerified: Boolean(dbUser.is_phone_verified),
+        hasProfile: Boolean(dbUser.has_profile),
+        portal: dbUser.portal || '',
+        role: dbUser.role || 'USER',
+      };
+      state.users.set(user.id, user);
+    }
+  }
+
+  if (!user) {
+    user = {
+      id: `usr-tg-${tgStr}`,
+      phoneNumber: syntheticPhone,
+      username: username || null,
+      email: null,
+      telegramId: tgStr,
+      telegramUserId: tgStr,
+      telegramUsername: username || null,
+      telegramFirstName: firstName || null,
+      accountStatus: 'ACTIVE',
+      verificationStatus: 'UNVERIFIED',
+      isVerified: false,
+      faydaVerified: false,
+      faydaIdNumber: null,
+      isPhoneVerified: true,
+      hasProfile: false,
+      portal: '',
+      role: 'USER',
+    };
+    state.users.set(user.id, user);
+  } else {
+    if (username) {
+      user.telegramUsername = username;
+      user.username = user.username || username;
+    }
+    if (firstName) user.telegramFirstName = firstName;
+  }
+
+  try {
+    await neonDb.upsertUser(user);
+  } catch (err) {
+    console.error('[AUTH] telegram-init Neon upsertUser error:', err.message);
+  }
+
+  const profile = state.profiles.get(user.id) || null;
+  const preferences = state.preferences.get(user.id) || null;
+  const token = `token-${user.id}`;
+  res.json({
+    accessToken: token,
+    refreshToken: `refresh-${user.id}`,
+    user,
+    profile,
+    preferences,
+    language: language || profile?.language || 'en',
+  });
+});
+
 // Auth: Instant Telegram Contact Verification (No SMS required)
 app.post(['/api/v1/auth/telegram-verify', '/api/v1/auth/telegram-contact-verify'], async (req, res) => {
   const { phoneNumber, telegramUserId, telegramId, username, firstName, email } = req.body || {};
@@ -793,18 +881,23 @@ app.patch('/api/v1/profile/photos/:id/primary', async (req, res) => {
   res.json({ success: true });
 });
 
-// Verification endpoints
+// Verification endpoints (supports both Photo Upload verification and Fayda QR verification)
 app.post('/api/v1/verification/start', async (req, res) => {
   const userId = getAuthUserId(req) || 'usr-default';
+  const provider = String(req.body?.provider || 'PHOTO').toUpperCase();
   const submittedFan = req.body?.faydaIdNumber ? String(req.body.faydaIdNumber).trim() : '';
-  if (!submittedFan) {
+  const photoFileId = req.body?.photoFileId ? String(req.body.photoFileId).trim() : '';
+  const photoUrl = req.body?.photoUrl ? String(req.body.photoUrl).trim() : '';
+
+  const isPhotoFlow = provider === 'PHOTO' || provider === 'TELEGRAM_PHOTO' || Boolean(photoFileId || photoUrl);
+  if (!isPhotoFlow && !submittedFan) {
     return res.status(400).json({
       success: false,
-      error: 'FAYDA_QR_REQUIRED',
-      message: 'Please scan and submit the QR code from the back of your Fayda National ID card.',
+      error: 'VERIFICATION_REQUIRED',
+      message: 'Please upload a photo to verify your account.',
     });
   }
-  const faydaIdNumber = submittedFan;
+  const faydaIdNumber = submittedFan || (isPhotoFlow ? `PHOTO-${userId}` : '');
   const extracted = req.body?.extractedData && typeof req.body.extractedData === 'object'
     ? req.body.extractedData
     : {};
@@ -814,9 +907,11 @@ app.post('/api/v1/verification/start', async (req, res) => {
   });
   u.verificationStatus = 'VERIFIED';
   u.isVerified = true;
-  u.faydaVerified = true;
+  u.faydaVerified = !isPhotoFlow ? true : u.faydaVerified;
   u.faydaIdNumber = faydaIdNumber;
-  u.faydaProfile = extracted;
+  if (Object.keys(extracted).length > 0) {
+    u.faydaProfile = extracted;
+  }
 
   const extractedDob = extracted.dateOfBirth || null;
   const extractedAge = calculateAgeFromDob(extractedDob) ?? (extracted.age ? Number(extracted.age) : null);
@@ -826,9 +921,16 @@ app.post('/api/v1/verification/start', async (req, res) => {
   let p = state.profiles.get(userId);
   if (p) {
     p.isVerified = true;
-    p.faydaVerified = true;
-    p.faydaLocked = true;
+    if (!isPhotoFlow) {
+      p.faydaVerified = true;
+      p.faydaLocked = true;
+    }
     p.faydaIdNumber = faydaIdNumber;
+    if (photoFileId) p.photoFileId = photoFileId;
+    if (photoUrl) {
+      p.photoUrl = photoUrl;
+      p.photos = [{ id: `photo-${Date.now()}`, url: photoUrl, isPrimary: true }, ...(p.photos || [])];
+    }
     if (extracted.firstName) p.firstName = extracted.firstName;
     if (extracted.middleName) p.middleName = extracted.middleName;
     if (extracted.lastName) p.lastName = extracted.lastName;
@@ -843,10 +945,10 @@ app.post('/api/v1/verification/start', async (req, res) => {
   } else {
     p = {
       userId,
-      firstName: extracted.firstName || extracted.fullName || 'Member',
+      firstName: extracted.firstName || extracted.fullName || u.telegramFirstName || 'Member',
       middleName: extracted.middleName || null,
       lastName: extracted.lastName || null,
-      fullName: extracted.fullName || extracted.firstName || 'Member',
+      fullName: extracted.fullName || extracted.firstName || u.telegramFirstName || 'Member',
       dateOfBirth: extractedDob,
       age: extractedAge,
       gender: resolvedGender,
@@ -858,14 +960,18 @@ app.post('/api/v1/verification/start', async (req, res) => {
       relationshipGoal: 'MARRIAGE',
       interests: [],
       isVerified: true,
-      faydaVerified: true,
-      faydaLocked: true,
+      faydaVerified: !isPhotoFlow,
+      faydaLocked: !isPhotoFlow,
       faydaIdNumber,
-      photos: [],
+      photoFileId: photoFileId || undefined,
+      photoUrl: photoUrl || undefined,
+      photos: photoUrl ? [{ id: `photo-${Date.now()}`, url: photoUrl, isPrimary: true }] : [],
     };
     state.profiles.set(userId, p);
   }
-  u.hasProfile = true;
+  if (!isPhotoFlow) {
+    u.hasProfile = true;
+  }
 
   const finalGender = resolvedGender || (p?.gender ? String(p.gender).toUpperCase() : null);
   if (finalGender) {
@@ -892,14 +998,14 @@ app.post('/api/v1/verification/start', async (req, res) => {
     return res.status(500).json({ success: false, message: 'Failed to save verification to Neon.' });
   }
 
-  console.log(`[VERIFICATION] Fayda QR verified for user ${userId}: ${faydaIdNumber}`);
+  console.log(`[VERIFICATION] Verified user ${userId} via ${provider}`);
 
   res.json({
     verificationId: `ver-${Date.now()}`,
     status: 'VERIFIED',
     isVerified: true,
-    faydaVerified: true,
-    provider: 'FAYDA',
+    faydaVerified: Boolean(u.faydaVerified),
+    provider,
     faydaIdNumber,
     faydaGender: finalGender,
     extractedData: extracted,
@@ -950,15 +1056,136 @@ function hasDeclinedRequest(userA, userB) {
   return false;
 }
 
+const ETHIOPIAN_CITIES_SET = new Set([
+  'addis ababa', 'adama', 'bahir dar', 'gondar', 'jimma', 'hawassa', 'harar', 'dire dawa', 'tigray', 'all ethiopia',
+]);
+
+function stripSensitiveFields(profile) {
+  if (!profile || typeof profile !== 'object') return profile;
+  const copy = { ...profile };
+  delete copy.sensitive;
+  delete copy.sensitiveStatus;
+  delete copy.sensitive_status;
+  delete copy.virgin;
+  delete copy.virginity;
+  return copy;
+}
+
 function sanitizeProfilePhotos(profile, viewerId) {
+  const viewerUser = viewerId ? state.users.get(viewerId) : null;
+  const viewerIsVerified = Boolean(viewerUser && viewerUser.isVerified);
   const isPrivate = state.photoPrivacy.get(profile.userId) === 'PRIVATE';
-  const permitted = isPrivate ? hasPhotoPermission(profile.userId, viewerId) : true;
+  const permitted = viewerIsVerified && (isPrivate ? hasPhotoPermission(profile.userId, viewerId) : true);
+  const clean = stripSensitiveFields(profile);
+  const photosLocked = !viewerIsVerified || (isPrivate && !permitted);
   return {
-    ...profile,
+    ...clean,
     photoVisibility: isPrivate ? 'PRIVATE' : 'PUBLIC',
     isPrivatePhoto: isPrivate && !permitted,
-    photos: isPrivate && !permitted ? [] : profile.photos || [],
+    photosLocked,
+    photos: photosLocked ? [] : clean.photos || [],
+    photoUrl: photosLocked ? null : clean.photoUrl || clean.photos?.[0]?.url || null,
+    primaryPhoto: photosLocked ? null : clean.primaryPhoto || null,
+    photoFileId: photosLocked ? null : clean.photoFileId || null,
   };
+}
+
+function evaluateCandidateMatch(viewerProfile, viewerPrefs, candidate) {
+  const candAge = Number(candidate?.age);
+  if (!Number.isFinite(candAge) || candAge < 18) return { matched: false, score: 0 };
+
+  const norm = (v) => String(v || '').trim().toLowerCase();
+
+  // Type 1: Age (pick one: Above my age, Under my age, Any)
+  const agePref = norm(viewerPrefs?.agePref || viewerPrefs?.age_pref);
+  if (agePref && agePref !== 'any') {
+    const myAge = Number(viewerProfile?.age);
+    if (Number.isFinite(myAge)) {
+      if (agePref.includes('above') && !(candAge > myAge)) return { matched: false, score: 0 };
+      if (agePref.includes('under') && !(candAge < myAge)) return { matched: false, score: 0 };
+    }
+  }
+
+  // Type 2: Physical (pick many - OR within type)
+  const physList = Array.isArray(viewerPrefs?.physical) ? viewerPrefs.physical.map(norm).filter(Boolean) : [];
+  if (physList.length > 0) {
+    const myH = Number(viewerProfile?.height);
+    const candH = Number(candidate?.height);
+    const candSkin = norm(candidate?.skin);
+    const candBody = norm(candidate?.body);
+    const ok = physList.some((opt) => {
+      if (opt === 'taller than me') return Number.isFinite(myH) && Number.isFinite(candH) && candH > myH;
+      if (opt === 'shorter than me') return Number.isFinite(myH) && Number.isFinite(candH) && candH < myH;
+      if (['dark', 'light', 'intermediate', 'white'].includes(opt)) return candSkin === opt;
+      if (['fat', 'skinny'].includes(opt)) return candBody === opt;
+      return false;
+    });
+    if (!ok) return { matched: false, score: 0 };
+  }
+
+  // Type 3: Work and money (pick many - OR within type)
+  const workList = Array.isArray(viewerPrefs?.workMoney || viewerPrefs?.work_money)
+    ? (viewerPrefs.workMoney || viewerPrefs.work_money).map(norm).filter(Boolean)
+    : [];
+  if (workList.length > 0) {
+    const mySal = Number(viewerProfile?.salary);
+    const candSal = Number(candidate?.salary);
+    const candWorkStatus = norm(candidate?.workStatus || candidate?.work_status);
+    const candWork = norm(candidate?.work || candidate?.jobName);
+    const ok = workList.some((opt) => {
+      if (opt === 'student') return candWorkStatus === 'student' || candWork === 'student';
+      if (opt === 'no work') return candWorkStatus === 'no work' || candWork === 'no work';
+      if (opt === 'has work') {
+        return candWorkStatus === 'has work' || (Boolean(candWork) && candWork !== 'student' && candWork !== 'no work');
+      }
+      if (opt === 'above my salary') return Number.isFinite(mySal) && Number.isFinite(candSal) && candSal > mySal;
+      if (opt === 'below my salary') return Number.isFinite(mySal) && Number.isFinite(candSal) && candSal < mySal;
+      return false;
+    });
+    if (!ok) return { matched: false, score: 0 };
+  }
+
+  // Type 4: Location (pick many - OR within type)
+  const locList = Array.isArray(viewerPrefs?.locations) ? viewerPrefs.locations.map(norm).filter(Boolean) : [];
+  if (locList.length > 0) {
+    const candLoc = norm(candidate?.location || candidate?.city);
+    const isEth = ETHIOPIAN_CITIES_SET.has(candLoc);
+    const ok = locList.some((opt) => {
+      if (opt === 'all ethiopia') return isEth;
+      if (opt === 'not ethiopia') return Boolean(candLoc) && !isEth;
+      return candLoc === opt;
+    });
+    if (!ok) return { matched: false, score: 0 };
+  }
+
+  // Type 5: Relationship goal (pick many - OR within type)
+  const goalList = Array.isArray(viewerPrefs?.goals) ? viewerPrefs.goals.map(norm).filter(Boolean) : [];
+  if (goalList.length > 0) {
+    const candGoal = norm(candidate?.goal || candidate?.relationshipGoal);
+    const ok = goalList.some((opt) => {
+      if (opt === 'available for all' || candGoal === 'available for all') return Boolean(candGoal);
+      return candGoal === opt;
+    });
+    if (!ok) return { matched: false, score: 0 };
+  }
+
+  // Type 6: Religion (pick many - OR within type)
+  const relList = Array.isArray(viewerPrefs?.religions) ? viewerPrefs.religions.map(norm).filter(Boolean) : [];
+  if (relList.length > 0) {
+    const candRel = norm(candidate?.religion);
+    if (!relList.includes(candRel)) return { matched: false, score: 0 };
+  }
+
+  // Type 7: Sensitive (optional, off by default, private)
+  const sensEnabled = Boolean(viewerPrefs?.sensitiveEnabled ?? viewerPrefs?.sensitive_enabled);
+  const sensList = Array.isArray(viewerPrefs?.sensitive) ? viewerPrefs.sensitive.map(norm).filter(Boolean) : [];
+  if (sensEnabled && sensList.length > 0) {
+    const candSens = norm(candidate?.sensitiveStatus || candidate?.sensitive_status || candidate?.sensitive);
+    if (!sensList.includes(candSens)) return { matched: false, score: 0 };
+  }
+
+  const score = (candidate?.isVerified ? 10 : 0) + (candidate?.bio ? 2 : 0) + ((candidate?.photos || []).length > 0 ? 3 : 0);
+  return { matched: true, score };
 }
 
 // Calculate 0-100% profile completeness
@@ -1034,7 +1261,7 @@ function calculateProfileCompleteness(user, profile) {
   };
 }
 
-// Discovery feed (enforces Fayda-verified opposite-gender filtering; falls back to ?preferredGender=FEMALE|MALE for guests)
+// Discovery feed (18+ only; locks photos when viewer is unverified; strips private sensitive fields)
 function filterProfilesByGender(list, preferredGender, excludeUserId = '') {
   const g = preferredGender ? String(preferredGender).toUpperCase() : '';
   const myBlocks = excludeUserId ? state.blocks.get(excludeUserId) || new Set() : new Set();
@@ -1045,6 +1272,8 @@ function filterProfilesByGender(list, preferredGender, excludeUserId = '') {
       const otherBlocks = state.blocks.get(p.userId) || new Set();
       if (excludeUserId && otherBlocks.has(excludeUserId)) return false;
       if (excludeUserId && hasDeclinedRequest(excludeUserId, p.userId)) return false;
+      const age = Number(p.age);
+      if (!Number.isFinite(age) || age < 18) return false;
       if (g === 'MALE' || g === 'FEMALE') {
         return String(p.gender || '').toUpperCase() === g;
       }
@@ -1057,28 +1286,9 @@ app.get('/api/v1/discovery', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
   const userId = token ? token.replace('token-', '') : '';
-  const u = userId ? state.users.get(userId) : null;
-  const p = userId ? state.profiles.get(userId) : null;
-  if (!u || !u.isVerified) {
-    return res.status(403).json({
-      success: false,
-      error: 'VERIFICATION_REQUIRED',
-      message: 'Verify your Fayda National ID to unlock full discovery.',
-    });
-  }
-
-  const completeness = calculateProfileCompleteness(u, p);
-  if (!completeness.isComplete) {
-    return res.status(403).json({
-      success: false,
-      error: 'PROFILE_INCOMPLETE',
-      message: 'Your profile must be 100% fulfilled to explore profiles.',
-      percentage: completeness.percentage,
-      missing: completeness.missing,
-    });
-  }
-
-  const lockedGender = getLockedFaydaGender(userId);
+  const viewerProfile = userId ? state.profiles.get(userId) : null;
+  const viewerGender = viewerProfile?.gender ? String(viewerProfile.gender).toUpperCase() : null;
+  const lockedGender = getLockedFaydaGender(userId) || viewerGender;
   const enforcedPreferredGender = oppositeGender(lockedGender) || req.query?.preferredGender;
   const profiles = filterProfilesByGender(
     Array.from(state.profiles.values()),
@@ -1092,33 +1302,44 @@ app.get('/api/v1/discovery/preview', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
   const userId = token ? token.replace('token-', '') : '';
-  const u = userId ? state.users.get(userId) : null;
-  const p = userId ? state.profiles.get(userId) : null;
-
-  if (userId) {
-    const completeness = calculateProfileCompleteness(u, p);
-    if (!completeness.isComplete) {
-      return res.status(403).json({
-        success: false,
-        error: 'PROFILE_INCOMPLETE',
-        message: 'Your profile must be 100% fulfilled to explore profiles.',
-        percentage: completeness.percentage,
-        missing: completeness.missing,
-      });
-    }
-  }
-
-  const lockedGender = userId ? getLockedFaydaGender(userId) : null;
+  const viewerProfile = userId ? state.profiles.get(userId) : null;
+  const viewerGender = viewerProfile?.gender ? String(viewerProfile.gender).toUpperCase() : null;
+  const lockedGender = userId ? (getLockedFaydaGender(userId) || viewerGender) : null;
   const enforcedPreferredGender = oppositeGender(lockedGender) || req.query?.preferredGender;
   const profiles = filterProfilesByGender(
     Array.from(state.profiles.values()),
     enforcedPreferredGender,
     userId
-  ).map((p) => ({
-    ...p,
-    photos: (p.photos || []).map((ph) => ({ ...ph, url: ph.url })),
-  }));
+  ).slice(0, 5);
   res.json({ profiles });
+});
+
+// Top 5 Matches using exact OR-within-type / AND-between-types / 18+ / sensitive-private rules
+app.get('/api/v1/matches/top5', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.replace('Bearer ', '');
+  const userId = token ? token.replace('token-', '') : '';
+  const viewerProfile = userId ? state.profiles.get(userId) || {} : {};
+  const viewerPrefs = userId ? state.preferences.get(userId) || {} : {};
+  const viewerGender = viewerProfile?.gender ? String(viewerProfile.gender).toUpperCase() : null;
+  const targetGender = oppositeGender(getLockedFaydaGender(userId) || viewerGender) || req.query?.preferredGender;
+
+  const baseCandidates = filterProfilesByGender(
+    Array.from(state.profiles.values()),
+    targetGender,
+    userId
+  );
+  // Evaluate against raw candidate (including private sensitive fields for matching, before sanitization)
+  const scored = [];
+  for (const sanitized of baseCandidates) {
+    const rawCand = state.profiles.get(sanitized.userId) || sanitized;
+    const resMatch = evaluateCandidateMatch(viewerProfile, viewerPrefs, rawCand);
+    if (resMatch.matched) {
+      scored.push({ profile: sanitized, score: resMatch.score });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score);
+  res.json({ matches: scored.slice(0, 5).map((item) => item.profile) });
 });
 
 // Likes & Matching
@@ -1943,6 +2164,218 @@ app.get('/api/v1/admin/payments', (req, res) => {
   res.json({ success: true, payments: Array.from(state.payments.values()) });
 });
 
+function seedDefaultProfilesIfEmpty() {
+  if (state.profiles.size > 0) return;
+  const samples = [
+    {
+      userId: 'seed-f-1',
+      firstName: 'Selamawit',
+      age: 24,
+      gender: 'FEMALE',
+      religion: 'Orthodox',
+      workStatus: 'Has work',
+      work: 'Software Engineer',
+      salary: 35000,
+      location: 'Addis Ababa',
+      city: 'Addis Ababa',
+      skin: 'Intermediate',
+      height: 1.68,
+      body: 'Average',
+      goal: 'Long term',
+      relationshipGoal: 'Long term',
+      bio: 'Coffee lover in Bole, enjoys Ethio-jazz and weekend hikes.',
+      isVerified: true,
+      photos: [{ id: 'p-f1', url: 'https://images.unsplash.com/photo-1531123897727-8f129e1688ce?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
+    },
+    {
+      userId: 'seed-f-2',
+      firstName: 'Mekdes',
+      age: 22,
+      gender: 'FEMALE',
+      religion: 'Protestant',
+      workStatus: 'Student',
+      work: 'Student',
+      salary: 5000,
+      location: 'Hawassa',
+      city: 'Hawassa',
+      skin: 'Light',
+      height: 1.65,
+      body: 'Skinny',
+      goal: 'Friends',
+      relationshipGoal: 'Friends',
+      bio: 'Medical student by Lake Hawassa. Love reading and nature.',
+      isVerified: true,
+      photos: [{ id: 'p-f2', url: 'https://images.unsplash.com/photo-1523824921871-d6f1a15151f1?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
+    },
+    {
+      userId: 'seed-f-3',
+      firstName: 'Hanna',
+      age: 27,
+      gender: 'FEMALE',
+      religion: 'Orthodox',
+      workStatus: 'Has work',
+      work: 'Architect',
+      salary: 50000,
+      location: 'Addis Ababa',
+      city: 'Addis Ababa',
+      skin: 'Light',
+      height: 1.72,
+      body: 'Average',
+      goal: 'Marriage',
+      relationshipGoal: 'Marriage',
+      bio: 'Designing spaces in Addis. Looking for genuine connection.',
+      isVerified: true,
+      photos: [{ id: 'p-f3', url: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
+    },
+    {
+      userId: 'seed-f-4',
+      firstName: 'Fatuma',
+      age: 25,
+      gender: 'FEMALE',
+      religion: 'Muslim',
+      workStatus: 'Has work',
+      work: 'Pharmacist',
+      salary: 25000,
+      location: 'Adama',
+      city: 'Adama',
+      skin: 'Dark',
+      height: 1.66,
+      body: 'Average',
+      goal: 'Marriage',
+      relationshipGoal: 'Marriage',
+      bio: 'Family-oriented, kind, and loves cooking traditional dishes.',
+      isVerified: true,
+      photos: [{ id: 'p-f4', url: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
+    },
+    {
+      userId: 'seed-f-5',
+      firstName: 'Rahel',
+      age: 29,
+      gender: 'FEMALE',
+      religion: 'Catholic',
+      workStatus: 'Has work',
+      work: 'NGO Coordinator',
+      salary: 60000,
+      location: 'Bahir Dar',
+      city: 'Bahir Dar',
+      skin: 'Intermediate',
+      height: 1.70,
+      body: 'Average',
+      goal: 'Partner',
+      relationshipGoal: 'Partner',
+      bio: 'Passionate about community impact and Lake Tana sunsets.',
+      isVerified: true,
+      photos: [{ id: 'p-f5', url: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
+    },
+    {
+      userId: 'seed-m-1',
+      firstName: 'Dawit',
+      age: 28,
+      gender: 'MALE',
+      religion: 'Orthodox',
+      workStatus: 'Has work',
+      work: 'Product Designer',
+      salary: 45000,
+      location: 'Addis Ababa',
+      city: 'Addis Ababa',
+      skin: 'Intermediate',
+      height: 1.81,
+      body: 'Average',
+      goal: 'Marriage',
+      relationshipGoal: 'Marriage',
+      bio: 'Building digital products in Addis. Big fan of buna and football.',
+      isVerified: true,
+      photos: [{ id: 'p-m1', url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
+    },
+    {
+      userId: 'seed-m-2',
+      firstName: 'Yonas',
+      age: 26,
+      gender: 'MALE',
+      religion: 'Protestant',
+      workStatus: 'Has work',
+      work: 'Civil Engineer',
+      salary: 30000,
+      location: 'Hawassa',
+      city: 'Hawassa',
+      skin: 'Dark',
+      height: 1.78,
+      body: 'Average',
+      goal: 'Long term',
+      relationshipGoal: 'Long term',
+      bio: 'Enjoy morning runs, music, and meaningful conversations.',
+      isVerified: true,
+      photos: [{ id: 'p-m2', url: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
+    },
+    {
+      userId: 'seed-m-3',
+      firstName: 'Ahmed',
+      age: 30,
+      gender: 'MALE',
+      religion: 'Muslim',
+      workStatus: 'Has work',
+      work: 'Business Owner',
+      salary: 80000,
+      location: 'Dire Dawa',
+      city: 'Dire Dawa',
+      skin: 'Light',
+      height: 1.83,
+      body: 'Average',
+      goal: 'Marriage',
+      relationshipGoal: 'Marriage',
+      bio: 'Entrepreneur who loves travel, history, and calm evenings.',
+      isVerified: true,
+      photos: [{ id: 'p-m3', url: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
+    },
+    {
+      userId: 'seed-m-4',
+      firstName: 'Bereket',
+      age: 23,
+      gender: 'MALE',
+      religion: 'Orthodox',
+      workStatus: 'Student',
+      work: 'Student',
+      salary: 3000,
+      location: 'Gondar',
+      city: 'Gondar',
+      skin: 'Intermediate',
+      height: 1.75,
+      body: 'Skinny',
+      goal: 'Friends',
+      relationshipGoal: 'Friends',
+      bio: 'Computer science student in Gondar, curious about AI and art.',
+      isVerified: true,
+      photos: [{ id: 'p-m4', url: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
+    },
+    {
+      userId: 'seed-m-5',
+      firstName: 'Samuel',
+      age: 32,
+      gender: 'MALE',
+      religion: 'None',
+      workStatus: 'Has work',
+      work: 'Senior Developer',
+      salary: 100000,
+      location: 'Not Ethiopia',
+      city: 'Not Ethiopia',
+      skin: 'Dark',
+      height: 1.85,
+      body: 'Average',
+      goal: 'Available for all',
+      relationshipGoal: 'Available for all',
+      bio: 'Diaspora tech lead visiting Addis often.',
+      isVerified: true,
+      photos: [{ id: 'p-m5', url: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=800&q=80', isPrimary: true }],
+    },
+  ];
+  for (const s of samples) {
+    s.primaryPhoto = s.photos[0];
+    s.photoUrl = s.photos[0].url;
+    state.profiles.set(s.userId, s);
+  }
+  console.log(`[SEED] Loaded ${samples.length} sample 18+ profiles for Explore & Matches`);
+}
+
 // Start Server (ensuring Neon schema & hydrating persistent state first)
 async function startServer() {
   try {
@@ -1951,6 +2384,7 @@ async function startServer() {
   } catch (err) {
     console.error('[NEON] Startup init warning:', err.message);
   }
+  seedDefaultProfilesIfEmpty();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`====================================================`);

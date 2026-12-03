@@ -74,7 +74,6 @@ async def show_post(
     )
 
 
-@router.message(Command("posts"))
 async def cmd_posts(
     message: Message,
     state: FSMContext,

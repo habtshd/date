@@ -137,6 +137,49 @@ class BackendApiClient:
     # ------------------------------------------------------------------
     # Auth
     # ------------------------------------------------------------------
+    async def telegram_init(
+        self,
+        session: UserSession,
+        telegram_user_id: int | str,
+        username: Optional[str] = None,
+        first_name: Optional[str] = None,
+        language: Optional[str] = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"telegramUserId": str(telegram_user_id)}
+        if username is not None:
+            payload["username"] = username
+        if first_name is not None:
+            payload["firstName"] = first_name
+        if language is not None:
+            payload["language"] = language
+        data = await self._request(
+            "POST",
+            "/auth/telegram-init",
+            json_body=payload,
+            retry_on_401=False,
+        )
+        user_data = data.get("user") if isinstance(data.get("user"), dict) else data
+        session.access_token = str(data.get("accessToken") or session.access_token or "")
+        session.refresh_token = str(data.get("refreshToken") or session.refresh_token or "")
+        session.user_id = str(user_data.get("id") or session.user_id)
+        session.phone_number = str(user_data.get("phoneNumber") or session.phone_number)
+        if user_data.get("isVerified") or str(user_data.get("verificationStatus") or "").upper() == "VERIFIED":
+            session.verification_status = "VERIFIED"
+            if session.user_state == "new":
+                session.user_state = "verified"
+        if user_data.get("hasProfile"):
+            session.has_profile = True
+        prof = data.get("profile") if isinstance(data.get("profile"), dict) else None
+        if prof:
+            if prof.get("termsAccepted"):
+                session.terms_accepted = True
+            if prof.get("state") == "profile_complete" or prof.get("termsAccepted"):
+                session.user_state = "profile_complete"
+            if prof.get("language"):
+                session.language = str(prof["language"])
+        await self.session_store.save(session)
+        return data
+
     async def send_otp(self, phone_number: str) -> dict[str, Any]:
         return await self._request(
             "POST",
@@ -423,6 +466,34 @@ class BackendApiClient:
         await self.session_store.save(session)
         return data
 
+    async def verify_with_photo(
+        self,
+        session: UserSession,
+        *,
+        photo_file_id: str = "",
+        photo_url: str = "",
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "provider": "PHOTO",
+            "photoFileId": photo_file_id,
+            "photoUrl": photo_url,
+        }
+        data = await self._request(
+            "POST",
+            "/verification/start",
+            session=session,
+            json_body=body,
+        )
+        session.verification_status = "VERIFIED"
+        if session.user_state == "new":
+            session.user_state = "verified"
+        if photo_file_id:
+            session.photo_file_id = photo_file_id
+        if photo_url:
+            session.photo_url = photo_url
+        await self.session_store.save(session)
+        return data
+
     async def get_verification_status(self, session: UserSession) -> dict[str, Any]:
         data = await self._request("GET", "/verification/status", session=session)
         status = str(data.get("status") or ("VERIFIED" if data.get("isVerified") else "UNVERIFIED"))
@@ -456,6 +527,10 @@ class BackendApiClient:
     async def get_matches(self, session: UserSession) -> list[dict[str, Any]]:
         data = await self._request("GET", "/matches", session=session)
         return list(data.get("matches") or [])
+
+    async def get_top5_matches(self, session: UserSession) -> list[dict[str, Any]]:
+        data = await self._request("GET", "/matches/top5", session=session)
+        return list(data.get("matches") or data.get("items") or [])
 
     async def unmatch(self, session: UserSession, match_id: str) -> None:
         await self._request("DELETE", f"/matches/{match_id}", session=session)

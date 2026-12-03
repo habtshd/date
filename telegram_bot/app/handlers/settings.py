@@ -48,7 +48,6 @@ async def render_settings(
     )
 
 
-@router.message(Command("settings"))
 async def cmd_settings(
     message: Message,
     state: FSMContext,

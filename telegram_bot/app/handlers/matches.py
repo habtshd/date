@@ -26,7 +26,6 @@ from .helpers import ensure_user_ready, handle_api_error, require_fayda_verified
 router = Router(name="matches")
 
 
-@router.message(Command("matches"))
 async def cmd_matches(
     message: Message,
     state: FSMContext,

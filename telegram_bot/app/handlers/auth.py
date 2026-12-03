@@ -35,7 +35,6 @@ from .helpers import handle_api_error, rich_answer
 router = Router(name="auth")
 
 
-@router.message(CommandStart())
 async def cmd_start(
     message: Message,
     state: FSMContext,
@@ -391,7 +390,6 @@ async def cb_logout(
     await callback.answer("Logged out")
 
 
-@router.message(Command("logout"))
 async def cmd_logout(
     message: Message,
     state: FSMContext,

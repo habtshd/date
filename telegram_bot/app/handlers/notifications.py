@@ -16,7 +16,6 @@ from .helpers import ensure_user_ready, handle_api_error, rich_answer
 router = Router(name="notifications")
 
 
-@router.message(Command("notifications"))
 async def cmd_notifications(
     message: Message,
     state: FSMContext,
