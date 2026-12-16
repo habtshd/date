@@ -1449,7 +1449,8 @@ async def handle_verification_photo(
 
     draft = dict(session.profile_draft or {})
     if qr.full_name or qr.first_name:
-        draft["name"] = str(qr.first_name or qr.full_name)
+        # Fayda legal name overwrites whatever the user typed or Telegram supplied.
+        draft["name"] = str(qr.full_name or qr.first_name)
     if resolved_age is not None:
         draft["age"] = resolved_age
     if qr.gender in ("MALE", "FEMALE"):
