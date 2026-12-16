@@ -1095,18 +1095,37 @@ def _build_multi_pref_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-# Height wording in Amharic depends on the user's own gender:
-# a man is looking for a woman ("የምትረዝም"), a woman for a man ("የሚረዝም").
-_AM_PHYSICAL_FOR_FEMALE_PARTNER: dict[str, str] = {
+# Amharic wording for partner-facing options depends on the user's own gender:
+# a man is looking for a woman (feminine forms), a woman for a man (masculine forms).
+_AM_PARTNER_FEMALE: dict[str, str] = {
     "Taller than me": "ከኔ የምትረዝም",
     "Shorter than me": "ከኔ የምታጥር",
+    "Not virgin": "ድንግል ያልሆነች",
+    "Divorced": "የተፋታች",
+    "Have baby": "ልጅ ያላት",
 }
+_AM_PARTNER_MALE: dict[str, str] = {
+    "Taller than me": "ከኔ የሚረዝም",
+    "Shorter than me": "ከኔ የሚያጥር",
+    "Not virgin": "ድንግል ያልሆነ",
+    "Divorced": "የተፋታ",
+    "Have baby": "ልጅ ያለው",
+}
+
+
+def _partner_overrides(user_gender: str | None) -> dict[str, str] | None:
+    """Gender-aware Amharic labels: men see female-partner forms, women see male-partner forms."""
+    g = str(user_gender or "").strip().lower()
+    if g == "male":
+        return _AM_PARTNER_FEMALE
+    if g == "female":
+        return _AM_PARTNER_MALE
+    return None  # unknown/other: keep the neutral labels from AM_LABELS
 
 
 def flow_pref_physical_keyboard(
     selected: set[str], lang: str = "en", user_gender: str | None = None
 ) -> InlineKeyboardMarkup:
-    overrides = _AM_PHYSICAL_FOR_FEMALE_PARTNER if str(user_gender or "").lower() == "male" else None
     return _build_multi_pref_keyboard(
         PREF_PHYSICAL_OPTIONS,
         selected,
@@ -1114,7 +1133,7 @@ def flow_pref_physical_keyboard(
         "flow:pref:phys_next",
         cols=2,
         lang=lang,
-        am_overrides=overrides,
+        am_overrides=_partner_overrides(user_gender),
     )
 
 
@@ -1162,7 +1181,9 @@ def flow_pref_religion_keyboard(selected: set[str], lang: str = "en") -> InlineK
     )
 
 
-def flow_pref_sensitive_keyboard(selected: set[str], lang: str = "en") -> InlineKeyboardMarkup:
+def flow_pref_sensitive_keyboard(
+    selected: set[str], lang: str = "en", user_gender: str | None = None
+) -> InlineKeyboardMarkup:
     return _build_multi_pref_keyboard(
         PREF_SENSITIVE_OPTIONS,
         selected,
@@ -1171,6 +1192,7 @@ def flow_pref_sensitive_keyboard(selected: set[str], lang: str = "en") -> Inline
         cols=2,
         next_label="Done ✅",
         lang=lang,
+        am_overrides=_partner_overrides(user_gender),
     )
 
 

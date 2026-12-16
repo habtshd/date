@@ -1036,7 +1036,9 @@ async def _prompt_pref_sensitive(
         else f"{pe('✨')} <b>Match Preferences (7/7) — Partner Background</b> <i>(pick many)</i>\n\n"
         "Select preferred background options (kept private), then tap <b>Done</b>:"
     )
-    kb = flow_pref_sensitive_keyboard(sel, lang=lang)
+    kb = flow_pref_sensitive_keyboard(
+        sel, lang=lang, user_gender=(session.profile_draft or {}).get("gender")
+    )
     if edit_in_place:
         await target.edit_text(text, reply_markup=kb)
     else:
