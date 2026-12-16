@@ -1091,6 +1091,8 @@ def _build_multi_pref_keyboard(
         rows.append(row)
     if extra_rows:
         rows.extend(extra_rows)
+    # Every preference form gets a Preview button that opens an editable summary.
+    rows.append([ibtn(tr_label("Preview", lang), "flow:pv:pref", emoji="👁")])
     rows.append([ibtn(tr_label(next_label, lang), next_cb, style="primary")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

@@ -1928,7 +1928,11 @@ async def cb_prof_goal(callback: CallbackQuery, state: FSMContext, store: Sessio
             else f"{pe('🎉')} <b>Congratulations! You've finished your info.</b>\n\nLet's start picking your partner preferences."
         )
         start_label = "▶️ የአጋር ምርጫ ጀምር" if lang == "am" else "▶️ Start partner preferences"
-        await rich_answer(callback.message, format_flow_profile_preview(session.profile_draft or {}, lang))
+        await rich_answer(
+            callback.message,
+            format_flow_profile_preview(session.profile_draft or {}, lang),
+            reply_markup=_preview_edit_keyboard("profile", lang),
+        )
         await rich_answer(
             callback.message,
             done_text,
@@ -1937,6 +1941,42 @@ async def cb_prof_goal(callback: CallbackQuery, state: FSMContext, store: Sessio
                 inline_keyboard=[[ibtn(start_label, "flow:pref:start", style="success")]]
             ),
         )
+    await callback.answer()
+
+
+def _preview_edit_keyboard(form: str, lang: str = "en") -> InlineKeyboardMarkup:
+    label = "✏️ ቀይር" if lang == "am" else "✏️ Edit"
+    return InlineKeyboardMarkup(inline_keyboard=[[ibtn(label, f"flow:pv:edit:{form}", style="primary")]])
+
+
+@router.callback_query(F.data == "flow:pv:pref")
+async def cb_preview_pref(callback: CallbackQuery, store: SessionStore) -> None:
+    """Show the current partner-preference answers with an Edit button."""
+    session = await store.get(callback.from_user.id)
+    if callback.message:
+        await rich_answer(
+            callback.message,
+            format_flow_prefs_preview(session.preferences_draft or {}, session.language),
+            reply_markup=_preview_edit_keyboard("pref", session.language),
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "flow:pv:edit:pref")
+async def cb_preview_edit_pref(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
+    """Reopen the partner-preference form at the first question."""
+    session = await store.get(callback.from_user.id)
+    if callback.message:
+        await _prompt_pref_age(callback.message, state, session)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "flow:pv:edit:profile")
+async def cb_preview_edit_profile(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
+    """Reopen the personal-info form at the first question."""
+    session = await store.get(callback.from_user.id)
+    if callback.message:
+        await _prompt_name(callback.message, state, lang=session.language)
     await callback.answer()
 
 
@@ -2156,7 +2196,11 @@ async def cb_pref_done(
     await store.save(session)
     await callback.answer("ምርጫዎች ተቀምጠዋል" if lang == "am" else "Preferences saved")
     if callback.message:
-        await rich_answer(callback.message, format_flow_prefs_preview(session.preferences_draft or {}, lang))
+        await rich_answer(
+            callback.message,
+            format_flow_prefs_preview(session.preferences_draft or {}, lang),
+            reply_markup=_preview_edit_keyboard("pref", lang),
+        )
         await asyncio.gather(
             _prompt_terms(callback.message, state, session),
             _sync_profile_and_prefs(session, api),
