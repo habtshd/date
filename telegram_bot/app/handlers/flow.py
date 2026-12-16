@@ -884,6 +884,23 @@ async def _prompt_goal(target: Message, state: FSMContext, lang: str = "en") -> 
     )
 
 
+def _partner_am(text: str, session: UserSession) -> str:
+    """Amharic partner wording: men look for a woman (feminine forms), women for a man (masculine forms)."""
+    g = str((session.profile_draft or {}).get("gender") or "").strip().lower()
+    if g == "male":
+        text = text.replace(
+            "የሚፈልጉትን ከተሞች ወይም ክልሎች ይምረጡ:",
+            "የሚፈልጓት ሴት የት ከተማ የምትኖር ትሁን?\nከተሞች ወይም ክልሎችን ይምረጡ:",
+        )
+        return text.replace("የሚፈልጉትን", "የምትፈልጓትን").replace("የሚፈልጉት", "የምትፈልጓት")
+    if g == "female":
+        text = text.replace(
+            "የሚፈልጉትን ከተሞች ወይም ክልሎች ይምረጡ:",
+            "የሚፈልጉት ወንድ የት ከተማ የሚኖር ይሁን?\nከተሞች ወይም ክልሎችን ይምረጡ:",
+        )
+    return text
+
+
 async def _prompt_pref_age(target: Message, state: FSMContext, session: UserSession) -> None:
     await state.set_state(OnboardingStates.waiting_for_pref_age)
     lang = session.language
@@ -917,6 +934,8 @@ async def _prompt_pref_physical(
         else "📏 <b>Match Preferences (2/6) — Physical</b> <i>(pick many)</i>\n\n"
         "Select any options that match (OR within this type):"
     )
+    if lang == "am":
+        text = _partner_am(text, session)
     kb = flow_pref_physical_keyboard(
         sel, lang=lang, user_gender=(session.profile_draft or {}).get("gender")
     )
@@ -943,6 +962,8 @@ async def _prompt_pref_work_money(
         else "💼 <b>Match Preferences (3/6) — Work &amp; Money</b> <i>(pick many)</i>\n\n"
         "Select preferred work or salary options:"
     )
+    if lang == "am":
+        text = _partner_am(text, session)
     kb = flow_pref_work_money_keyboard(
         sel, lang=lang, user_gender=(session.profile_draft or {}).get("gender")
     )
@@ -969,6 +990,8 @@ async def _prompt_pref_location(
         else f"{pe('📍')} <b>Match Preferences (4/6) — Location</b> <i>(pick many)</i>\n\n"
         "Select preferred cities or regions:"
     )
+    if lang == "am":
+        text = _partner_am(text, session)
     kb = flow_pref_location_keyboard(sel, lang=lang)
     if edit_in_place:
         await target.edit_text(text, reply_markup=kb)
@@ -1017,6 +1040,8 @@ async def _prompt_pref_religion(
         else "⛪ <b>Match Preferences (5/6) — Religion</b> <i>(pick many)</i>\n\n"
         "Select preferred religions:"
     )
+    if lang == "am":
+        text = _partner_am(text, session)
     kb = flow_pref_religion_keyboard(sel, lang=lang)
     if edit_in_place:
         await target.edit_text(text, reply_markup=kb)
@@ -1041,6 +1066,8 @@ async def _prompt_pref_sensitive(
         else f"{pe('✨')} <b>Match Preferences (6/6) — Partner Background</b> <i>(pick many)</i>\n\n"
         "Select preferred background options (kept private), then tap <b>Done</b>:"
     )
+    if lang == "am":
+        text = _partner_am(text, session)
     kb = flow_pref_sensitive_keyboard(
         sel, lang=lang, user_gender=(session.profile_draft or {}).get("gender")
     )
