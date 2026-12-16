@@ -60,6 +60,8 @@ from ..formatters import (
     calculate_age,
     format_flow_bio_prompt,
     format_flow_congrats,
+    format_flow_prefs_preview,
+    format_flow_profile_preview,
     format_flow_help,
     format_flow_main_menu,
     format_flow_profile_card,
@@ -1926,6 +1928,7 @@ async def cb_prof_goal(callback: CallbackQuery, state: FSMContext, store: Sessio
             else f"{pe('🎉')} <b>Congratulations! You've finished your info.</b>\n\nLet's start picking your partner preferences."
         )
         start_label = "▶️ የአጋር ምርጫ ጀምር" if lang == "am" else "▶️ Start partner preferences"
+        await rich_answer(callback.message, format_flow_profile_preview(session.profile_draft or {}, lang))
         await rich_answer(
             callback.message,
             done_text,
@@ -2149,6 +2152,7 @@ async def cb_pref_done(
     await store.save(session)
     await callback.answer("ምርጫዎች ተቀምጠዋል" if lang == "am" else "Preferences saved")
     if callback.message:
+        await rich_answer(callback.message, format_flow_prefs_preview(session.preferences_draft or {}, lang))
         await asyncio.gather(
             _prompt_terms(callback.message, state, session),
             _sync_profile_and_prefs(session, api),
