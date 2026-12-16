@@ -907,7 +907,7 @@ async def _prompt_goal(target: Message, state: FSMContext, lang: str = "en") -> 
 
 
 def _partner_am(text: str, session: UserSession) -> str:
-    """Amharic partner wording: men look for a woman (feminine forms), women for a man (masculine forms)."""
+    """Amharic partner wording: men look for a woman (ሴት, feminine forms), women for a man (ወንድ, masculine forms)."""
     g = str((session.profile_draft or {}).get("gender") or "").strip().lower()
     if g == "male":
         text = text.replace(
@@ -915,17 +915,17 @@ def _partner_am(text: str, session: UserSession) -> str:
             "የሚፈልጓት ሴት የት ከተማ የምትኖር ትሁን?\nከተሞች ወይም ክልሎችን ይምረጡ:",
         )
         text = text.replace("የሚፈልጉትን", "የምትፈልጓትን").replace("የሚፈልጉት", "የምትፈልጓት")
-        return text.replace("የምትፈልጓትን ሃይማኖት", "የምትፈልጓትን ሴት ሃይማኖት").replace(
-            "የምትፈልጓትን ሁኔታ", "የምትፈልጓትን ሴት ሁኔታ"
-        )
+        for noun_after in ("አማራጮች", "የስራ", "ሃይማኖት", "ሁኔታ"):
+            text = text.replace(f"የምትፈልጓትን {noun_after}", f"የምትፈልጓትን ሴት {noun_after}")
+        return text
     if g == "female":
         text = text.replace(
             "የሚፈልጉትን ከተሞች ወይም ክልሎች ይምረጡ:",
             "የሚፈልጉት ወንድ የት ከተማ የሚኖር ይሁን?\nከተሞች ወይም ክልሎችን ይምረጡ:",
         )
-        return text.replace("የሚፈልጉትን ሃይማኖት", "የሚፈልጉትን ወንድ ሃይማኖት").replace(
-            "የሚፈልጉትን ሁኔታ", "የሚፈልጉትን ወንድ ሁኔታ"
-        )
+        for noun_after in ("አማራጮች", "የስራ", "ሃይማኖት", "ሁኔታ"):
+            text = text.replace(f"የሚፈልጉትን {noun_after}", f"የሚፈልጉትን ወንድ {noun_after}")
+        return text
     return text
 
 
