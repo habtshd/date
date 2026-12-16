@@ -1912,6 +1912,30 @@ async def cb_prof_goal(callback: CallbackQuery, state: FSMContext, store: Sessio
     session.profile_draft["goal"] = goal
     await store.save(session)
     if callback.message:
+        # Part 1 (your info) is finished: congratulate, then start Part 2 (partner preferences).
+        lang = session.language
+        done_text = (
+            f"{pe('🎉')} <b>እንኳን ደስ አለዎት! የግል መረጃዎ ተጠናቋል።</b>\n\nአሁን የአጋር ምርጫዎን መምረጥ እንጀምር።"
+            if lang == "am"
+            else f"{pe('🎉')} <b>Congratulations! You've finished your info.</b>\n\nLet's start picking your partner preferences."
+        )
+        start_label = "▶️ የአጋር ምርጫ ጀምር" if lang == "am" else "▶️ Start partner preferences"
+        await rich_answer(
+            callback.message,
+            done_text,
+            message_effect_id=EFFECT_CONFETTI,
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[[ibtn(start_label, "flow:pref:start", style="success")]]
+            ),
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "flow:pref:start")
+async def cb_pref_start(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
+    """Step 2 (partner preferences) starts only when the user taps the button."""
+    session = await store.get(callback.from_user.id)
+    if callback.message:
         await _prompt_pref_age(callback.message, state, session)
     await callback.answer()
 
