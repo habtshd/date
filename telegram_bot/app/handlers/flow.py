@@ -1712,8 +1712,9 @@ async def cb_prof_work(callback: CallbackQuery, state: FSMContext, store: Sessio
     if choice == WORK_STATUS_STUDENT:
         session.profile_draft["work"] = WORK_STATUS_STUDENT
         await store.save(session)
+        # Students have no salary, so skip the salary form.
         if callback.message:
-            await _prompt_salary(callback.message, state, lang=lang)
+            await _prompt_location(callback.message, state, lang=lang)
     elif choice == WORK_STATUS_NO_WORK:
         session.profile_draft["work"] = WORK_STATUS_NO_WORK
         await store.save(session)
@@ -1980,7 +1981,11 @@ async def cb_back(callback: CallbackQuery, state: FSMContext, store: SessionStor
     elif key == "work":
         await _prompt_work(target, state, lang=lang)
     elif key == "salary":
-        await _prompt_salary(target, state, lang=lang)
+        # From location, "previous" is salary, or work when the user is a student (salary was skipped).
+        if session.profile_draft.get("work_status") == WORK_STATUS_STUDENT:
+            await _prompt_work(target, state, lang=lang)
+        else:
+            await _prompt_salary(target, state, lang=lang)
     elif key == "location":
         await _prompt_location(target, state, lang=lang)
     elif key == "skin":
