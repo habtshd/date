@@ -749,11 +749,16 @@ async def _prompt_name(
     lang: str = "en",
 ) -> None:
     await state.set_state(OnboardingStates.waiting_for_name)
-    text = (
-        f"{pe('👤')} <b>መገለጫ (1/9) — ስም</b>\n\nስምዎን ይጻፉ ወይም ከታች ያለውን ይምረጡ:"
-        if lang == "am"
-        else f"{pe('👤')} <b>Profile (1/9) — Name</b>\n\nType your display name or pick a quick option below:"
-    )
+    has_suggestion = bool(tg_first_name.strip())
+    if lang == "am":
+        hint = "ስምዎን ይጻፉ ወይም ከታች ያለውን ይምረጡ:" if has_suggestion else "ስምዎን ይጻፉ:"
+    else:
+        hint = (
+            "Type your display name or pick a quick option below:"
+            if has_suggestion
+            else "Type your display name:"
+        )
+    text = f"{pe('👤')} <b>{'መገለጫ (1/9) — ስም' if lang == 'am' else 'Profile (1/9) — Name'}</b>\n\n{hint}"
     await rich_answer(
         target,
         text,
