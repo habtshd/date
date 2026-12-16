@@ -44,6 +44,11 @@ from .constants import (
 )
 
 
+def preview_button(callback: str = "flow:pv:profile") -> InlineKeyboardButton:
+    """Preview button shown on onboarding forms (Amharic + English label)."""
+    return ibtn("ቅድመ እይታ / Preview", callback, emoji="👁")
+
+
 def ibtn(
     text: str,
     callback_data: str | None = None,
@@ -1092,7 +1097,7 @@ def _build_multi_pref_keyboard(
     if extra_rows:
         rows.extend(extra_rows)
     # Every preference form gets a Preview button that opens an editable summary.
-    rows.append([ibtn(tr_label("Preview", lang), "flow:pv:pref", emoji="👁")])
+    rows.append([preview_button("flow:pv:pref")])
     rows.append([ibtn(tr_label(next_label, lang), next_cb, style="primary")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

@@ -103,6 +103,7 @@ from ..keyboards import (
     flow_verify_keyboard,
     flow_work_keyboard,
     ibtn,
+    preview_button,
 )
 from ..matching import find_top_matches, sanitize_profile_for_viewer
 from ..states import OnboardingStates, VerificationStates
@@ -739,7 +740,7 @@ async def _prompt_name(
     await rich_answer(
         target,
         text,
-        reply_markup=flow_name_keyboard(tg_first_name, lang=lang),
+        reply_markup=with_preview(flow_name_keyboard(tg_first_name, lang=lang)),
     )
 
 
@@ -753,7 +754,7 @@ async def _prompt_age(target: Message, state: FSMContext, lang: str = "en") -> N
     await rich_answer(
         target,
         text,
-        reply_markup=flow_age_keyboard(lang=lang),
+        reply_markup=with_preview(flow_age_keyboard(lang=lang)),
     )
 
 
@@ -767,7 +768,7 @@ async def _prompt_gender(target: Message, state: FSMContext, lang: str = "en") -
     await rich_answer(
         target,
         text,
-        reply_markup=flow_gender_keyboard(lang=lang),
+        reply_markup=with_preview(flow_gender_keyboard(lang=lang)),
     )
 
 
@@ -781,7 +782,7 @@ async def _prompt_religion(target: Message, state: FSMContext, lang: str = "en")
     await rich_answer(
         target,
         text,
-        reply_markup=flow_religion_keyboard(lang=lang),
+        reply_markup=with_preview(flow_religion_keyboard(lang=lang)),
     )
 
 
@@ -795,7 +796,7 @@ async def _prompt_work(target: Message, state: FSMContext, lang: str = "en") -> 
     await rich_answer(
         target,
         text,
-        reply_markup=flow_work_keyboard(lang=lang),
+        reply_markup=with_preview(flow_work_keyboard(lang=lang)),
     )
 
 
@@ -809,7 +810,7 @@ async def _prompt_salary(target: Message, state: FSMContext, lang: str = "en") -
     await rich_answer(
         target,
         text,
-        reply_markup=flow_salary_keyboard(lang=lang),
+        reply_markup=with_preview(flow_salary_keyboard(lang=lang)),
     )
 
 
@@ -823,7 +824,7 @@ async def _prompt_location(target: Message, state: FSMContext, lang: str = "en")
     await rich_answer(
         target,
         text,
-        reply_markup=flow_location_keyboard(lang=lang),
+        reply_markup=with_preview(flow_location_keyboard(lang=lang)),
     )
 
 
@@ -837,7 +838,7 @@ async def _prompt_skin(target: Message, state: FSMContext, lang: str = "en") -> 
     await rich_answer(
         target,
         text,
-        reply_markup=flow_skin_keyboard(lang=lang),
+        reply_markup=with_preview(flow_skin_keyboard(lang=lang)),
     )
 
 
@@ -851,7 +852,7 @@ async def _prompt_height(target: Message, state: FSMContext, lang: str = "en") -
     await rich_answer(
         target,
         text,
-        reply_markup=flow_height_keyboard(lang=lang),
+        reply_markup=with_preview(flow_height_keyboard(lang=lang)),
     )
 
 
@@ -865,7 +866,7 @@ async def _prompt_body(target: Message, state: FSMContext, lang: str = "en") -> 
     await rich_answer(
         target,
         text,
-        reply_markup=flow_body_keyboard(lang=lang),
+        reply_markup=with_preview(flow_body_keyboard(lang=lang)),
     )
 
 
@@ -879,7 +880,7 @@ async def _prompt_goal(target: Message, state: FSMContext, lang: str = "en") -> 
     await rich_answer(
         target,
         text,
-        reply_markup=flow_goal_keyboard(lang=lang),
+        reply_markup=with_preview(flow_goal_keyboard(lang=lang)),
     )
 
 
@@ -895,7 +896,7 @@ async def _prompt_pref_age(target: Message, state: FSMContext, session: UserSess
     await rich_answer(
         target,
         text,
-        reply_markup=flow_pref_age_keyboard(sel, lang=lang),
+        reply_markup=with_preview(flow_pref_age_keyboard(sel, lang=lang)),
     )
 
 
@@ -1619,7 +1620,7 @@ async def msg_prof_name(message: Message, state: FSMContext, store: SessionStore
             "እባክዎ ትክክለኛ ስም ያስገቡ (2–50 ፊደላት):"
             if lang == "am"
             else "Please enter a valid name (2–50 characters):",
-            reply_markup=flow_name_keyboard(message.from_user.first_name or "", lang=lang),
+            reply_markup=with_preview(flow_name_keyboard(message.from_user.first_name or "", lang=lang)),
         )
         return
     session.profile_draft["name"] = name
@@ -1653,7 +1654,7 @@ async def msg_prof_age(message: Message, state: FSMContext, store: SessionStore)
             "እባክዎ ትክክለኛ ዕድሜ ቁጥር (18+) ያስገቡ ወይም ቁልፍ ይምረጡ:"
             if lang == "am"
             else "Please enter a valid age number (18+) or pick a button:",
-            reply_markup=flow_age_keyboard(lang=lang),
+            reply_markup=with_preview(flow_age_keyboard(lang=lang)),
         )
         return
     age = int(raw)
@@ -1663,7 +1664,7 @@ async def msg_prof_age(message: Message, state: FSMContext, store: SessionStore)
             "🔞 <b>18+ ብቻ</b>\n\nአጋርን ለመጠቀም ቢያንስ <b>18 ዓመት</b> መሆን አለብዎት።"
             if lang == "am"
             else "🔞 <b>18+ Only</b>\n\nYou must be at least <b>18 years old</b> to use Agar.",
-            reply_markup=flow_age_keyboard(lang=lang),
+            reply_markup=with_preview(flow_age_keyboard(lang=lang)),
         )
         return
     if age > MAX_AGE:
@@ -1672,7 +1673,7 @@ async def msg_prof_age(message: Message, state: FSMContext, store: SessionStore)
             f"እባክዎ በ {MIN_AGE} እና {MAX_AGE} መካከል ያለ ዕድሜ ያስገቡ:"
             if lang == "am"
             else f"Please enter an age between {MIN_AGE} and {MAX_AGE}:",
-            reply_markup=flow_age_keyboard(lang=lang),
+            reply_markup=with_preview(flow_age_keyboard(lang=lang)),
         )
         return
     session.profile_draft["age"] = age
@@ -1728,7 +1729,7 @@ async def cb_prof_work(callback: CallbackQuery, state: FSMContext, store: Sessio
                 "💼 <b>የስራ ስም</b>\n\nየስራ መደብዎን ይጻፉ ወይም ከታች ይምረጡ:"
                 if lang == "am"
                 else "💼 <b>Job Name</b>\n\nType your job title or select a preset:",
-                reply_markup=flow_job_name_keyboard(lang=lang),
+                reply_markup=with_preview(flow_job_name_keyboard(lang=lang)),
             )
     await callback.answer()
 
@@ -1774,7 +1775,7 @@ async def msg_prof_job(message: Message, state: FSMContext, store: SessionStore)
             "እባክዎ የስራ መደብዎን ይጻፉ ወይም ቁልፍ ይምረጡ:"
             if lang == "am"
             else "Please enter your job title or pick a button:",
-            reply_markup=flow_job_name_keyboard(lang=lang),
+            reply_markup=with_preview(flow_job_name_keyboard(lang=lang)),
         )
         return
     session.profile_draft["work_status"] = WORK_STATUS_HAS_WORK
@@ -1948,6 +1949,24 @@ def _preview_edit_keyboard(form: str, lang: str = "en") -> InlineKeyboardMarkup:
     label = "✏️ ቀይር" if lang == "am" else "✏️ Edit"
     return InlineKeyboardMarkup(inline_keyboard=[[ibtn(label, f"flow:pv:edit:{form}", style="primary")]])
 
+
+def with_preview(kb: Optional[InlineKeyboardMarkup]) -> InlineKeyboardMarkup:
+    """Append the Preview button to a form's keyboard (keyboards may be None)."""
+    rows = list(kb.inline_keyboard) if kb is not None else []
+    rows.append([preview_button()])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@router.callback_query(F.data == "flow:pv:profile")
+async def cb_preview_profile(callback: CallbackQuery, store: SessionStore) -> None:
+    session = await store.get(callback.from_user.id)
+    if callback.message:
+        await rich_answer(
+            callback.message,
+            format_flow_profile_preview(session.profile_draft or {}, session.language),
+            reply_markup=_preview_edit_keyboard("profile", session.language),
+        )
+    await callback.answer()
 
 @router.callback_query(F.data == "flow:pv:pref")
 async def cb_preview_pref(callback: CallbackQuery, store: SessionStore) -> None:
