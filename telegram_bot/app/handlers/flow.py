@@ -224,7 +224,24 @@ async def _sync_profile_and_prefs(session: UserSession, api: BackendApiClient) -
     for idx, res in enumerate(results):
         if isinstance(res, Exception):
             label = ("save_profile", "save_preferences", "photo_privacy")[idx]
-            logger.debug("%s sync warning: %s", label, res)
+            logger.warning("%s sync warning: %s", label, res)
+
+
+async def step_sync_middleware(handler, event, data):
+    """Save each onboarding answer to the backend (Neon) right after the step is handled."""
+    result = await handler(event, data)
+    store = data.get("store")
+    api = data.get("api")
+    user = getattr(event, "from_user", None)
+    if store is None or api is None or user is None:
+        return result
+    try:
+        session = await store.get(user.id)
+        if session.access_token and (session.profile_draft or session.preferences_draft):
+            await _sync_profile_and_prefs(session, api)
+    except Exception as exc:  # never break the bot flow over a sync problem
+        logger.warning("step sync failed for %s: %s", getattr(user, "id", "?"), exc)
+    return result
 
 
 async def _ensure_synced_to_backend(session: UserSession, api: BackendApiClient) -> bool:
