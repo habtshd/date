@@ -1103,6 +1103,9 @@ _AM_PARTNER_FEMALE: dict[str, str] = {
     "Not virgin": "ድንግል ያልሆነች",
     "Divorced": "የተፋታች",
     "Have baby": "ልጅ ያላት",
+    "Has work": "ስራ ያላት",
+    "No work": "ስራ የሌላት",
+    "Student": "ተማሪ የሆነች",
 }
 _AM_PARTNER_MALE: dict[str, str] = {
     "Taller than me": "ከኔ የሚረዝም",
@@ -1110,6 +1113,9 @@ _AM_PARTNER_MALE: dict[str, str] = {
     "Not virgin": "ድንግል ያልሆነ",
     "Divorced": "የተፋታ",
     "Have baby": "ልጅ ያለው",
+    "Has work": "ስራ ያለው",
+    "No work": "ስራ የሌለው",
+    "Student": "ተማሪ የሆነ",
 }
 
 
@@ -1137,7 +1143,9 @@ def flow_pref_physical_keyboard(
     )
 
 
-def flow_pref_work_money_keyboard(selected: set[str], lang: str = "en") -> InlineKeyboardMarkup:
+def flow_pref_work_money_keyboard(
+    selected: set[str], lang: str = "en", user_gender: str | None = None
+) -> InlineKeyboardMarkup:
     return _build_multi_pref_keyboard(
         PREF_WORK_MONEY_OPTIONS,
         selected,
@@ -1145,6 +1153,7 @@ def flow_pref_work_money_keyboard(selected: set[str], lang: str = "en") -> Inlin
         "flow:pref:work_next",
         cols=2,
         lang=lang,
+        am_overrides=_partner_overrides(user_gender),
     )
 
 

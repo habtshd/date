@@ -940,7 +940,9 @@ async def _prompt_pref_work_money(
         else "💼 <b>Match Preferences (3/7) — Work &amp; Money</b> <i>(pick many)</i>\n\n"
         "Select preferred work or salary options:"
     )
-    kb = flow_pref_work_money_keyboard(sel, lang=lang)
+    kb = flow_pref_work_money_keyboard(
+        sel, lang=lang, user_gender=(session.profile_draft or {}).get("gender")
+    )
     if edit_in_place:
         await target.edit_text(text, reply_markup=kb)
     else:
