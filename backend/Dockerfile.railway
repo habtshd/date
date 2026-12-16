@@ -1,5 +1,6 @@
 # Railway image for the standalone backend (backend/standalone-server.js).
-# Uses a glibc base so native npm modules (argon2, bcrypt) install from prebuilt binaries.
+# Uses a glibc base; the build toolchain is installed so native npm modules
+# (argon2, bcrypt) can compile if no prebuilt binary is used.
 FROM node:20-bookworm-slim
 
 WORKDIR /app
@@ -7,9 +8,11 @@ WORKDIR /app
 ENV NODE_ENV=production
 
 COPY package.json package-lock.json ./
-# --ignore-scripts: standalone-server.js does not load argon2/bcrypt (src/ only),
-# so their native builds are skipped. Their compile needs Python, which this image lacks.
-RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 make g++ \
+    && npm ci --omit=dev --no-audit --no-fund \
+    && apt-get purge -y --auto-remove python3 make g++ \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY . .
 
