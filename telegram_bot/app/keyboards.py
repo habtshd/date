@@ -44,9 +44,9 @@ from .constants import (
 )
 
 
-def preview_button(callback: str = "flow:pv:profile") -> InlineKeyboardButton:
-    """Preview button shown on onboarding forms (Amharic + English label)."""
-    return ibtn("ቅድመ እይታ / Preview", callback, emoji="👁")
+def back_button(prev_key: str) -> InlineKeyboardButton:
+    """Previous-question button shown on onboarding forms."""
+    return ibtn("ቀዳሚ / Previous", f"flow:back:{prev_key}", emoji="⬅️")
 
 
 def ibtn(
@@ -1069,6 +1069,15 @@ def flow_pref_age_keyboard(selected: str = "", lang: str = "en") -> InlineKeyboa
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+_PREF_PREV: dict[str, str] = {
+    "flow:pref:phys": "pref_age",
+    "flow:pref:work": "pref_physical",
+    "flow:pref:loc": "pref_work",
+    "flow:pref:rel": "pref_location",
+    "flow:pref:sens": "pref_religion",
+}
+
+
 def _build_multi_pref_keyboard(
     options: tuple[str, ...],
     selected: set[str],
@@ -1096,8 +1105,9 @@ def _build_multi_pref_keyboard(
         rows.append(row)
     if extra_rows:
         rows.extend(extra_rows)
-    # Every preference form gets a Preview button that opens an editable summary.
-    rows.append([preview_button("flow:pv:pref")])
+    prev = _PREF_PREV.get(prefix)
+    if prev:
+        rows.append([back_button(prev)])
     rows.append([ibtn(tr_label(next_label, lang), next_cb, style="primary")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
