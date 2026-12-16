@@ -7,7 +7,9 @@ WORKDIR /app
 ENV NODE_ENV=production
 
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
+# --ignore-scripts: standalone-server.js does not load argon2/bcrypt (src/ only),
+# so their native builds are skipped. Their compile needs Python, which this image lacks.
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 COPY . .
 
