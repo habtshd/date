@@ -1074,6 +1074,7 @@ def _build_multi_pref_keyboard(
     next_label: str = "Next ➡️",
     extra_rows: list[list[InlineKeyboardButton]] | None = None,
     lang: str = "en",
+    am_overrides: dict[str, str] | None = None,
 ) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for i in range(0, len(options), cols):
@@ -1082,7 +1083,7 @@ def _build_multi_pref_keyboard(
             is_sel = opt in selected
             row.append(
                 ibtn(
-                    f"{'✅ ' if is_sel else ''}{tr_label(opt, lang)}",
+                    f"{'✅ ' if is_sel else ''}{(am_overrides or {}).get(opt) if lang == 'am' and opt in (am_overrides or {}) else tr_label(opt, lang)}",
                     f"{prefix}:{idx}",
                     style="success" if is_sel else None,
                 )
@@ -1094,7 +1095,18 @@ def _build_multi_pref_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def flow_pref_physical_keyboard(selected: set[str], lang: str = "en") -> InlineKeyboardMarkup:
+# Height wording in Amharic depends on the user's own gender:
+# a man is looking for a woman ("የምትረዝም"), a woman for a man ("የሚረዝም").
+_AM_PHYSICAL_FOR_FEMALE_PARTNER: dict[str, str] = {
+    "Taller than me": "ከኔ የምትረዝም",
+    "Shorter than me": "ከኔ የምታጥር",
+}
+
+
+def flow_pref_physical_keyboard(
+    selected: set[str], lang: str = "en", user_gender: str | None = None
+) -> InlineKeyboardMarkup:
+    overrides = _AM_PHYSICAL_FOR_FEMALE_PARTNER if str(user_gender or "").lower() == "male" else None
     return _build_multi_pref_keyboard(
         PREF_PHYSICAL_OPTIONS,
         selected,
@@ -1102,6 +1114,7 @@ def flow_pref_physical_keyboard(selected: set[str], lang: str = "en") -> InlineK
         "flow:pref:phys_next",
         cols=2,
         lang=lang,
+        am_overrides=overrides,
     )
 
 

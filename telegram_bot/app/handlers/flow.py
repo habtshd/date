@@ -914,7 +914,9 @@ async def _prompt_pref_physical(
         else "📏 <b>Match Preferences (2/7) — Physical</b> <i>(pick many)</i>\n\n"
         "Select any options that match (OR within this type):"
     )
-    kb = flow_pref_physical_keyboard(sel, lang=lang)
+    kb = flow_pref_physical_keyboard(
+        sel, lang=lang, user_gender=(session.profile_draft or {}).get("gender")
+    )
     if edit_in_place:
         await target.edit_text(text, reply_markup=kb)
     else:
