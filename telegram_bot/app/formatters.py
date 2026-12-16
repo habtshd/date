@@ -972,7 +972,6 @@ def format_flow_prefs_preview(prefs: dict[str, Any], lang: str = "en") -> str:
         ("physical", "አካላዊ ሁኔታ", "Physical"),
         ("work_money", "ስራ/ገቢ", "Work/money"),
         ("locations", "አካባቢ", "Locations"),
-        ("goals", "ዓላማ", "Goals"),
         ("religions", "ሃይማኖት", "Religion"),
         ("sensitive", "የአጋር ሁኔታ", "Background"),
     ]

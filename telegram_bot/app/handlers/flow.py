@@ -888,9 +888,9 @@ async def _prompt_pref_age(target: Message, state: FSMContext, session: UserSess
     lang = session.language
     sel = str((session.preferences_draft or {}).get("age_pref") or "")
     text = (
-        f"{pe('👤')} <b>የአጋር ምርጫ (1/7) — ዕድሜ</b> <i>(አንዱን ይምረጡ)</i>\n\n• <b>ህግ:—</b> ሁልጊዜ <b>18+</b>"
+        f"{pe('👤')} <b>የአጋር ምርጫ (1/6) — ዕድሜ</b> <i>(አንዱን ይምረጡ)</i>\n\n• <b>ህግ:—</b> ሁልጊዜ <b>18+</b>"
         if lang == "am"
-        else f"{pe('👤')} <b>Match Preferences (1/7) — Age</b> <i>(pick one)</i>\n\n• <b>Rule:—</b> Always <b>18+</b>"
+        else f"{pe('👤')} <b>Match Preferences (1/6) — Age</b> <i>(pick one)</i>\n\n• <b>Rule:—</b> Always <b>18+</b>"
     )
     await rich_answer(
         target,
@@ -910,10 +910,10 @@ async def _prompt_pref_physical(
     lang = session.language
     sel = set((session.preferences_draft or {}).get("physical") or [])
     text = (
-        "📏 <b>የአጋር ምርጫ (2/7) — አካላዊ ሁኔታ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
+        "📏 <b>የአጋር ምርጫ (2/6) — አካላዊ ሁኔታ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
         "የሚፈልጉትን አማራጮች ይምረጡ:"
         if lang == "am"
-        else "📏 <b>Match Preferences (2/7) — Physical</b> <i>(pick many)</i>\n\n"
+        else "📏 <b>Match Preferences (2/6) — Physical</b> <i>(pick many)</i>\n\n"
         "Select any options that match (OR within this type):"
     )
     kb = flow_pref_physical_keyboard(
@@ -936,10 +936,10 @@ async def _prompt_pref_work_money(
     lang = session.language
     sel = set((session.preferences_draft or {}).get("work_money") or [])
     text = (
-        "💼 <b>የአጋር ምርጫ (3/7) — ስራ እና ገቢ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
+        "💼 <b>የአጋር ምርጫ (3/6) — ስራ እና ገቢ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
         "የሚፈልጉትን የስራ ወይም የደመወዝ አማራጭ ይምረጡ:"
         if lang == "am"
-        else "💼 <b>Match Preferences (3/7) — Work &amp; Money</b> <i>(pick many)</i>\n\n"
+        else "💼 <b>Match Preferences (3/6) — Work &amp; Money</b> <i>(pick many)</i>\n\n"
         "Select preferred work or salary options:"
     )
     kb = flow_pref_work_money_keyboard(
@@ -962,10 +962,10 @@ async def _prompt_pref_location(
     lang = session.language
     sel = set((session.preferences_draft or {}).get("locations") or [])
     text = (
-        f"{pe('📍')} <b>የአጋር ምርጫ (4/7) — አካባቢ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
+        f"{pe('📍')} <b>የአጋር ምርጫ (4/6) — አካባቢ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
         "የሚፈልጉትን ከተሞች ወይም ክልሎች ይምረጡ:"
         if lang == "am"
-        else f"{pe('📍')} <b>Match Preferences (4/7) — Location</b> <i>(pick many)</i>\n\n"
+        else f"{pe('📍')} <b>Match Preferences (4/6) — Location</b> <i>(pick many)</i>\n\n"
         "Select preferred cities or regions:"
     )
     kb = flow_pref_location_keyboard(sel, lang=lang)
@@ -1010,10 +1010,10 @@ async def _prompt_pref_religion(
     lang = session.language
     sel = set((session.preferences_draft or {}).get("religions") or [])
     text = (
-        "⛪ <b>የአጋር ምርጫ (6/7) — ሃይማኖት</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
+        "⛪ <b>የአጋር ምርጫ (5/6) — ሃይማኖት</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
         "የሚፈልጉትን ሃይማኖት ይምረጡ:"
         if lang == "am"
-        else "⛪ <b>Match Preferences (6/7) — Religion</b> <i>(pick many)</i>\n\n"
+        else "⛪ <b>Match Preferences (5/6) — Religion</b> <i>(pick many)</i>\n\n"
         "Select preferred religions:"
     )
     kb = flow_pref_religion_keyboard(sel, lang=lang)
@@ -1034,10 +1034,10 @@ async def _prompt_pref_sensitive(
     lang = session.language
     sel = set((session.preferences_draft or {}).get("sensitive") or [])
     text = (
-        f"{pe('✨')} <b>የአጋር ምርጫ (7/7) — የአጋር ሁኔታ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
+        f"{pe('✨')} <b>የአጋር ምርጫ (6/6) — የአጋር ሁኔታ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
         "የሚፈልጉትን ሁኔታ ይምረጡ (በመገለጫ ላይ አይታይም)፣ ከዚያ <b>ተጠናቋል</b> ይጫኑ:"
         if lang == "am"
-        else f"{pe('✨')} <b>Match Preferences (7/7) — Partner Background</b> <i>(pick many)</i>\n\n"
+        else f"{pe('✨')} <b>Match Preferences (6/6) — Partner Background</b> <i>(pick many)</i>\n\n"
         "Select preferred background options (kept private), then tap <b>Done</b>:"
     )
     kb = flow_pref_sensitive_keyboard(
@@ -2053,9 +2053,13 @@ async def cb_pref_loc_next(callback: CallbackQuery, state: FSMContext, store: Se
             show_alert=True,
         )
         return
+    # Partner goal follows the user's own relationship goal, so that step is skipped.
+    own_goal = (session.profile_draft or {}).get("goal")
+    session.preferences_draft["goals"] = [own_goal] if own_goal else []
+    await store.save(session)
     await callback.answer()
     if callback.message:
-        await _prompt_pref_goal(callback.message, state, session)
+        await _prompt_pref_religion(callback.message, state, session)
 
 
 @router.callback_query(F.data.startswith("flow:pref:goal:"))
