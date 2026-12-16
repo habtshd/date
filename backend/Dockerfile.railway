@@ -16,6 +16,9 @@ RUN apt-get update \
 
 COPY . .
 
+# Local DB folder must be writable by the non-root user (fixes EACCES mkdir /app/data).
+RUN mkdir -p /app/data && chown -R node:node /app/data
+
 USER node
 
 CMD ["node", "standalone-server.js"]
