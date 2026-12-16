@@ -1,0 +1,16 @@
+# Railway image for the standalone backend (backend/standalone-server.js).
+# Uses a glibc base so native npm modules (argon2, bcrypt) install from prebuilt binaries.
+FROM node:20-bookworm-slim
+
+WORKDIR /app
+
+ENV NODE_ENV=production
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
+
+COPY . .
+
+USER node
+
+CMD ["node", "standalone-server.js"]
