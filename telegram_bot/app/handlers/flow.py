@@ -27,7 +27,7 @@ from typing import Any, Awaitable, Optional
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, ReplyKeyboardRemove
 
 from ..api_client import ApiError, BackendApiClient
 from ..constants import (
@@ -69,9 +69,12 @@ from ..formatters import (
     format_flow_upload_photo_prompt,
     format_flow_verify_prompt,
     format_flow_welcome,
+    normalize_ethiopian_phone,
     pe,
 )
 from ..keyboards import (
+    CONTACT_SKIP_LABELS,
+    flow_share_contact_keyboard,
     flow_age_keyboard,
     flow_bio_keyboard,
     flow_body_keyboard,
@@ -1314,13 +1317,107 @@ async def cb_select_language(
         tasks.append(register_chat_commands(bot_obj, chat.id, session.language))
 
     if callback.message:
-        if returning_home:
+        if _needs_contact(session):
+            await store.save(session)
+            await state.set_state(OnboardingStates.waiting_for_contact)
+            tasks.append(_prompt_share_contact(callback.message, session.language))
+        elif returning_home:
             tasks.append(_send_main_menu(callback.message, session, state))
         else:
             await state.set_state(OnboardingStates.exploring_preview)
             tasks.append(_show_explore_card(callback.message, session, store, onboarding_mode=True))
     if tasks:
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+# ---------------------------------------------------------------------------
+# Share contact (saves the user's real phone number to the backend)
+# ---------------------------------------------------------------------------
+
+def _needs_contact(session: UserSession) -> bool:
+    """True until the backend has a real phone number for this user."""
+    return not str(session.phone_number or "").startswith("+251")
+
+
+async def _prompt_share_contact(target: Message, lang: str) -> None:
+    text = (
+        "📱 <b>ስልክ ቁጥርዎን ያጋሩ</b>\n\n"
+        "ከታች ያለውን <b>📲 ስልክ ቁጥሬን አጋራ</b> ቁልፍ ይጫኑ። ቁጥርዎ ለመለያዎ ደህንነት እና ለመግቢያ ኮድ ብቻ ያገለግላል፤ ለሌሎች አይታይም።"
+        if lang == "am"
+        else "📱 <b>Share your phone number</b>\n\n"
+        "Tap <b>📲 Share my phone number</b> below. It keeps your account secure and lets us send login codes. "
+        "Other members never see it."
+    )
+    await rich_answer(target, text, reply_markup=flow_share_contact_keyboard(lang))
+
+
+async def _continue_after_contact(
+    message: Message, state: FSMContext, session: UserSession, store: SessionStore
+) -> None:
+    if session.is_profile_complete:
+        await _send_main_menu(message, session, state)
+    else:
+        await state.set_state(OnboardingStates.exploring_preview)
+        await _show_explore_card(message, session, store, onboarding_mode=True)
+
+
+@router.message(OnboardingStates.waiting_for_contact, F.contact)
+async def msg_share_contact(
+    message: Message,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    if message.from_user is None or message.contact is None:
+        return
+    session = await store.get(message.from_user.id)
+    lang = session.language
+    # Only accept the user's own contact card, not someone else's.
+    if message.contact.user_id != message.from_user.id:
+        await rich_answer(
+            message,
+            "⚠️ እባክዎ የራስዎን ቁጥር በቁልፉ ያጋሩ።" if lang == "am" else "⚠️ Please share your own number using the button.",
+            reply_markup=flow_share_contact_keyboard(lang),
+        )
+        return
+    phone = normalize_ethiopian_phone(message.contact.phone_number or "", "+251")
+    if not phone:
+        await rich_answer(
+            message,
+            "⚠️ ይህ የኢትዮጵያ ስልክ ቁጥር አይደለም።" if lang == "am" else "⚠️ That isn't an Ethiopian phone number.",
+            reply_markup=flow_share_contact_keyboard(lang),
+        )
+        return
+    try:
+        session = await api.verify_telegram_contact(
+            session=session,
+            phone_number=phone,
+            telegram_user_id=message.from_user.id,
+            username=message.from_user.username,
+            first_name=message.from_user.first_name,
+        )
+        done = "✅ ስልክ ቁጥርዎ ተቀምጧል።" if lang == "am" else "✅ Your phone number is saved."
+    except ApiError as exc:
+        logger.warning("contact save failed for %s: %s", message.from_user.id, exc)
+        done = (
+            "⚠️ ቁጥሩን አሁን ማስቀመጥ አልተቻለም፤ በኋላ እንደገና እንጠይቃለን።"
+            if lang == "am"
+            else "⚠️ Couldn't save your number right now. We'll ask again later."
+        )
+    await message.answer(done, reply_markup=ReplyKeyboardRemove())
+    await _continue_after_contact(message, state, session, store)
+
+
+@router.message(OnboardingStates.waiting_for_contact)
+async def msg_share_contact_other(message: Message, state: FSMContext, store: SessionStore) -> None:
+    if message.from_user is None:
+        return
+    session = await store.get(message.from_user.id)
+    if (message.text or "").strip() in CONTACT_SKIP_LABELS:
+        await message.answer("👍", reply_markup=ReplyKeyboardRemove())
+        await _continue_after_contact(message, state, session, store)
+        return
+    await _prompt_share_contact(message, session.language)
 
 
 @router.callback_query(F.data == "flow:lang_menu")

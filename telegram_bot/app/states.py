@@ -31,6 +31,7 @@ class OnboardingStates(StatesGroup):
     waiting_for_photo_privacy = State()
     # Brand-new demonstration flow states
     waiting_for_language = State()
+    waiting_for_contact = State()
     exploring_preview = State()
     waiting_for_name = State()
     waiting_for_age = State()

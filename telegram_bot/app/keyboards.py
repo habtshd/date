@@ -1319,3 +1319,17 @@ def flow_matches_keyboard(
 
 
 
+
+
+CONTACT_SKIP_LABELS = ("⏭ Skip for now", "⏭ ለአሁን እለፍ")
+
+
+def flow_share_contact_keyboard(lang: str = "en") -> ReplyKeyboardMarkup:
+    """Reply keyboard with Telegram's native Share Contact button."""
+    share = "📲 ስልክ ቁጥሬን አጋራ" if lang == "am" else "📲 Share my phone number"
+    skip = CONTACT_SKIP_LABELS[1] if lang == "am" else CONTACT_SKIP_LABELS[0]
+    return ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(text=share, request_contact=True)], [KeyboardButton(text=skip)]],
+        resize_keyboard=True,
+        one_time_keyboard=True,
+    )

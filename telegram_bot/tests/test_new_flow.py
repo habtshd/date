@@ -66,6 +66,7 @@ from app.handlers.flow import (
     cb_pref_start,
     cb_prof_job_custom,
     cb_select_language,
+    msg_share_contact,
     cb_skip_verify,
     cb_terms_agree,
     cb_terms_disagree,
@@ -321,6 +322,13 @@ async def test_onboarding_flow_handlers_end_to_end() -> None:
     api.save_profile = AsyncMock(return_value={})
     api.save_preferences = AsyncMock(return_value={})
 
+    async def _fake_verify_contact(session, phone_number, **_kw):
+        session.phone_number = phone_number
+        await store.save(session)
+        return session
+
+    api.verify_telegram_contact = AsyncMock(side_effect=_fake_verify_contact)
+
     fsm_storage = MemoryStorage()
     state = FSMContext(storage=fsm_storage, key=StorageKey(bot_id=1, chat_id=100, user_id=100))
 
@@ -351,9 +359,17 @@ async def test_onboarding_flow_handlers_end_to_end() -> None:
     cb.message = make_msg()
     cb.answer = AsyncMock()
     await cb_select_language(cb, state, store, api)
+    # 2a. New users are asked to share their phone number first
+    assert await state.get_state() == OnboardingStates.waiting_for_contact.state
+    contact_msg = make_msg()
+    contact_msg.contact = SimpleNamespace(user_id=100, phone_number="251901779055")
+    await msg_share_contact(contact_msg, state, store, api)
+    assert api.verify_telegram_contact.await_args.kwargs["phone_number"] == "+251901779055"
+    assert (await store.get(100)).phone_number == "+251901779055"
+    # 2b. Then on to Explore (Top 5 locked)
     assert await state.get_state() == OnboardingStates.exploring_preview.state
-    assert cb.message.answer_photo.await_args.kwargs["has_spoiler"] is True
-    assert "Photos Locked" in cb.message.answer_photo.await_args.kwargs["caption"]
+    assert contact_msg.answer_photo.await_args.kwargs["has_spoiler"] is True
+    assert "Photos Locked" in contact_msg.answer_photo.await_args.kwargs["caption"]
 
     # 3a. Non-Fayda image is rejected during Fayda verification (not verified by random upload)
     fayda_msg = make_msg()
