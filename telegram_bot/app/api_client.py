@@ -130,7 +130,7 @@ class BackendApiClient:
             params=params,
         )
 
-        if response.status_code == 401 and retry_on_401 and session and session.refresh_token:
+        if response.status_code == 401 and retry_on_401 and session and (session.refresh_token or session.telegram_id):
             refreshed = await self._try_refresh(session)
             if refreshed:
                 return await self._request(

@@ -96,6 +96,9 @@ function resetLockedConversations() {
 // client can no longer act as another user by writing "token-<their id>".
 const AUTH_TOKEN_SECRET =
   process.env.AUTH_TOKEN_SECRET || require('crypto').randomBytes(32).toString('hex');
+if (!process.env.AUTH_TOKEN_SECRET && (process.env.NODE_ENV === 'production' || process.env.RAILWAY_ENVIRONMENT)) {
+  throw new Error('AUTH_TOKEN_SECRET must be set in production.');
+}
 if (!process.env.AUTH_TOKEN_SECRET) {
   console.warn('[AUTH] AUTH_TOKEN_SECRET not set — using a random secret; tokens reset on every restart.');
 }
@@ -612,7 +615,8 @@ app.post('/api/v1/auth/verify-otp', async (req, res) => {
 
 // Current User Me
 app.get(['/api/v1/users/me', '/api/v1/auth/me'], async (req, res) => {
-  const userId = getAuthUserId(req) || 'usr-default';
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const user = await ensureUserInMemoryAndNeon(userId);
   const lockedGender = getLockedFaydaGender(user.id);
   const responseUser = lockedGender
@@ -623,7 +627,8 @@ app.get(['/api/v1/users/me', '/api/v1/auth/me'], async (req, res) => {
 });
 
 app.patch(['/api/v1/users/me', '/api/v1/auth/me'], async (req, res) => {
-  const userId = getAuthUserId(req) || 'usr-default';
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const user = await ensureUserInMemoryAndNeon(userId);
   const { username, email, portal, telegramUsername, telegramFirstName } = req.body || {};
   if (username !== undefined) user.username = username;
@@ -637,7 +642,8 @@ app.patch(['/api/v1/users/me', '/api/v1/auth/me'], async (req, res) => {
 
 // Profile endpoints
 app.get('/api/v1/profile', async (req, res) => {
-  const userId = getAuthUserId(req) || 'usr-default';
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const user = await ensureUserInMemoryAndNeon(userId);
   let profile = state.profiles.get(userId);
   if (!profile) {
@@ -835,7 +841,8 @@ app.get('/api/v1/profile/interests', (req, res) => {
 });
 
 app.post('/api/v1/profile/interests', async (req, res) => {
-  const userId = getAuthUserId(req) || 'usr-default';
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
 
   const rawIds = Array.isArray(req.body?.interestIds)
     ? req.body.interestIds
@@ -937,6 +944,9 @@ app.post('/api/v1/profile/photos/complete', async (req, res) => {
   }
 
   let finalKey = storageKey ? String(storageKey) : `profiles/${userId}/${Date.now()}.jpg`;
+  if (!finalKey.startsWith(`profiles/${userId}/`)) {
+    return res.status(403).json({ success: false, message: 'storageKey must belong to the current user.' });
+  }
   if (finalKey.startsWith('data:')) {
     return res.status(400).json({ success: false, message: 'Raw Base64 cannot be stored as storageKey.' });
   }
@@ -1054,7 +1064,8 @@ app.patch('/api/v1/profile/photos/:id/primary', async (req, res) => {
 
 // Verification endpoints (supports both Photo Upload verification and Fayda QR verification)
 app.post('/api/v1/verification/start', async (req, res) => {
-  const userId = getAuthUserId(req) || 'usr-default';
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const provider = String(req.body?.provider || 'PHOTO').toUpperCase();
   const submittedFan = req.body?.faydaIdNumber ? String(req.body.faydaIdNumber).trim() : '';
   const photoFileId = req.body?.photoFileId ? String(req.body.photoFileId).trim() : '';
@@ -1180,7 +1191,8 @@ app.post('/api/v1/verification/start', async (req, res) => {
 app.get('/api/v1/verification/status', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token ? (verifyUserToken(token) || 'usr-default') : 'usr-default';
+  const userId = token ? verifyUserToken(token) : '';
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
 
   const u = state.users.get(userId);
   const verified = Boolean(u && u.isVerified);
@@ -2326,7 +2338,8 @@ app.get('/api/v1/posts', (req, res) => {
 });
 
 app.post('/api/v1/posts', async (req, res) => {
-  const userId = getAuthUserId(req) || 'usr-me';
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const prof = state.profiles.get(userId);
   const { content, category, imageUrl, imageBase64 } = req.body || {};
   if (!content || !content.trim()) {
@@ -2434,7 +2447,8 @@ app.use('/api/v1/admin', (req, res, next) => {
 
 app.post('/api/v1/admin/login', (req, res) => {
   const pin = String(req.body?.pin || req.body?.password || '').trim();
-  const expectedPin = process.env.ADMIN_PIN || 'admin123';
+  const expectedPin = process.env.ADMIN_PIN || '';
+  if (!expectedPin) return res.status(503).json({ success: false, message: 'Admin login is disabled: ADMIN_PIN is not set.' });
   if (pin !== expectedPin) {
     return res.status(401).json({ success: false, error: 'INVALID_ADMIN_CREDENTIALS', message: 'Invalid Admin PIN/password.' });
   }
