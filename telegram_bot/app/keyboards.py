@@ -44,6 +44,11 @@ from .constants import (
 )
 
 
+def back_button(prev_key: str) -> InlineKeyboardButton:
+    """Previous-question button shown on onboarding forms."""
+    return ibtn("ቀዳሚ / Previous", f"flow:back:{prev_key}", emoji="⬅️")
+
+
 def ibtn(
     text: str,
     callback_data: str | None = None,
@@ -1064,6 +1069,15 @@ def flow_pref_age_keyboard(selected: str = "", lang: str = "en") -> InlineKeyboa
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+_PREF_PREV: dict[str, str] = {
+    "flow:pref:phys": "pref_age",
+    "flow:pref:work": "pref_physical",
+    "flow:pref:loc": "pref_work",
+    "flow:pref:rel": "pref_location",
+    "flow:pref:sens": "pref_religion",
+}
+
+
 def _build_multi_pref_keyboard(
     options: tuple[str, ...],
     selected: set[str],
@@ -1074,6 +1088,7 @@ def _build_multi_pref_keyboard(
     next_label: str = "Next ➡️",
     extra_rows: list[list[InlineKeyboardButton]] | None = None,
     lang: str = "en",
+    am_overrides: dict[str, str] | None = None,
 ) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for i in range(0, len(options), cols):
@@ -1082,7 +1097,7 @@ def _build_multi_pref_keyboard(
             is_sel = opt in selected
             row.append(
                 ibtn(
-                    f"{'✅ ' if is_sel else ''}{tr_label(opt, lang)}",
+                    f"{'✅ ' if is_sel else ''}{(am_overrides or {}).get(opt) if lang == 'am' and opt in (am_overrides or {}) else tr_label(opt, lang)}",
                     f"{prefix}:{idx}",
                     style="success" if is_sel else None,
                 )
@@ -1090,11 +1105,50 @@ def _build_multi_pref_keyboard(
         rows.append(row)
     if extra_rows:
         rows.extend(extra_rows)
+    prev = _PREF_PREV.get(prefix)
+    if prev:
+        rows.append([back_button(prev)])
     rows.append([ibtn(tr_label(next_label, lang), next_cb, style="primary")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def flow_pref_physical_keyboard(selected: set[str], lang: str = "en") -> InlineKeyboardMarkup:
+# Amharic wording for partner-facing options depends on the user's own gender:
+# a man is looking for a woman (feminine forms), a woman for a man (masculine forms).
+_AM_PARTNER_FEMALE: dict[str, str] = {
+    "Taller than me": "ከኔ የምትረዝም",
+    "Shorter than me": "ከኔ የምታጥር",
+    "Not virgin": "ድንግል ያልሆነች",
+    "Divorced": "የተፋታች",
+    "Have baby": "ልጅ ያላት",
+    "Has work": "ስራ ያላት",
+    "No work": "ስራ የሌላት",
+    "Student": "ተማሪ የሆነች",
+}
+_AM_PARTNER_MALE: dict[str, str] = {
+    "Taller than me": "ከኔ የሚረዝም",
+    "Shorter than me": "ከኔ የሚያጥር",
+    "Not virgin": "ድንግል ያልሆነ",
+    "Divorced": "የተፋታ",
+    "Have baby": "ልጅ ያለው",
+    "Has work": "ስራ ያለው",
+    "No work": "ስራ የሌለው",
+    "Student": "ተማሪ የሆነ",
+}
+
+
+def _partner_overrides(user_gender: str | None) -> dict[str, str] | None:
+    """Gender-aware Amharic labels: men see female-partner forms, women see male-partner forms."""
+    g = str(user_gender or "").strip().lower()
+    if g == "male":
+        return _AM_PARTNER_FEMALE
+    if g == "female":
+        return _AM_PARTNER_MALE
+    return None  # unknown/other: keep the neutral labels from AM_LABELS
+
+
+def flow_pref_physical_keyboard(
+    selected: set[str], lang: str = "en", user_gender: str | None = None
+) -> InlineKeyboardMarkup:
     return _build_multi_pref_keyboard(
         PREF_PHYSICAL_OPTIONS,
         selected,
@@ -1102,10 +1156,13 @@ def flow_pref_physical_keyboard(selected: set[str], lang: str = "en") -> InlineK
         "flow:pref:phys_next",
         cols=2,
         lang=lang,
+        am_overrides=_partner_overrides(user_gender),
     )
 
 
-def flow_pref_work_money_keyboard(selected: set[str], lang: str = "en") -> InlineKeyboardMarkup:
+def flow_pref_work_money_keyboard(
+    selected: set[str], lang: str = "en", user_gender: str | None = None
+) -> InlineKeyboardMarkup:
     return _build_multi_pref_keyboard(
         PREF_WORK_MONEY_OPTIONS,
         selected,
@@ -1113,6 +1170,7 @@ def flow_pref_work_money_keyboard(selected: set[str], lang: str = "en") -> Inlin
         "flow:pref:work_next",
         cols=2,
         lang=lang,
+        am_overrides=_partner_overrides(user_gender),
     )
 
 
@@ -1149,7 +1207,9 @@ def flow_pref_religion_keyboard(selected: set[str], lang: str = "en") -> InlineK
     )
 
 
-def flow_pref_sensitive_keyboard(selected: set[str], lang: str = "en") -> InlineKeyboardMarkup:
+def flow_pref_sensitive_keyboard(
+    selected: set[str], lang: str = "en", user_gender: str | None = None
+) -> InlineKeyboardMarkup:
     return _build_multi_pref_keyboard(
         PREF_SENSITIVE_OPTIONS,
         selected,
@@ -1158,6 +1218,7 @@ def flow_pref_sensitive_keyboard(selected: set[str], lang: str = "en") -> Inline
         cols=2,
         next_label="Done ✅",
         lang=lang,
+        am_overrides=_partner_overrides(user_gender),
     )
 
 

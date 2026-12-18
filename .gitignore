@@ -28,3 +28,7 @@ backend/data/
 .DS_Store
 Thumbs.db
 .neon
+
+# Bot session store (contains user tokens)
+*.db
+*.sqlite3

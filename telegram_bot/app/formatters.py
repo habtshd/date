@@ -6,7 +6,7 @@ from datetime import date, datetime
 from html import escape
 from typing import Any
 
-from .constants import CUSTOM_EMOJI_IDS, GENDERS, POST_CATEGORY_ICONS, RELATIONSHIP_GOALS
+from .constants import CUSTOM_EMOJI_IDS, GENDERS, POST_CATEGORY_ICONS, RELATIONSHIP_GOALS, tr_label
 
 
 def pe(emoji: str) -> str:
@@ -931,3 +931,54 @@ def format_flow_help(lang: str = "en") -> str:
     )
 
 
+
+
+def _preview_value(value: Any, lang: str) -> str:
+    if isinstance(value, (list, tuple, set)):
+        items = [tr_label(str(v), lang) for v in value if v not in (None, "")]
+        return ", ".join(items) if items else "—"
+    if value in (None, ""):
+        return "—"
+    return escape(tr_label(str(value), lang))
+
+
+def format_flow_profile_preview(draft: dict[str, Any], lang: str = "en") -> str:
+    """Preview of the personal-info form, shown before the partner-preference step."""
+    rows = [
+        ("name", "ስም", "Name"),
+        ("age", "ዕድሜ", "Age"),
+        ("gender", "ጾታ", "Gender"),
+        ("religion", "ሃይማኖት", "Religion"),
+        ("work_status", "የስራ ሁኔታ", "Work status"),
+        ("location", "አካባቢ", "Location"),
+        ("skin", "የቆዳ ቀለም", "Skin"),
+        ("height", "ቁመት", "Height"),
+        ("body", "የሰውነት ይዘት", "Body"),
+        ("goal", "የግንኙነት ዓላማ", "Goal"),
+    ]
+    am = lang == "am"
+    title = "<b>📋 የመገለጫዎ ማጠቃለያ</b>" if am else "<b>📋 Your profile summary</b>"
+    lines = [title, ""]
+    for key, am_label, en_label in rows:
+        label = am_label if am else en_label
+        lines.append(f"• <b>{label}:</b> {_preview_value(draft.get(key), lang)}")
+    return "\n".join(lines)
+
+
+def format_flow_prefs_preview(prefs: dict[str, Any], lang: str = "en") -> str:
+    """Preview of the partner-preference form, shown before the terms step."""
+    rows = [
+        ("age_pref", "ዕድሜ", "Age"),
+        ("physical", "አካላዊ ሁኔታ", "Physical"),
+        ("work_money", "ስራ/ገቢ", "Work/money"),
+        ("locations", "አካባቢ", "Locations"),
+        ("religions", "ሃይማኖት", "Religion"),
+        ("sensitive", "የአጋር ሁኔታ", "Background"),
+    ]
+    am = lang == "am"
+    title = "<b>💞 የአጋር ምርጫ ማጠቃለያ</b>" if am else "<b>💞 Partner preference summary</b>"
+    lines = [title, ""]
+    for key, am_label, en_label in rows:
+        label = am_label if am else en_label
+        lines.append(f"• <b>{label}:</b> {_preview_value(prefs.get(key), lang)}")
+    return "\n".join(lines)

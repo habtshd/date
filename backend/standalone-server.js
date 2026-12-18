@@ -91,10 +91,55 @@ function resetLockedConversations() {
   state.conversations.clear();
 }
 
+// ─── Signed access tokens ────────────────────────────────────────────────────
+// Format: token-<userId>.<hmac>. The HMAC proves the backend issued the token, so a
+// client can no longer act as another user by writing "token-<their id>".
+const AUTH_TOKEN_SECRET =
+  process.env.AUTH_TOKEN_SECRET || require('crypto').randomBytes(32).toString('hex');
+if (!process.env.AUTH_TOKEN_SECRET && (process.env.NODE_ENV === 'production' || process.env.RAILWAY_ENVIRONMENT)) {
+  throw new Error('AUTH_TOKEN_SECRET must be set in production.');
+}
+if (!process.env.AUTH_TOKEN_SECRET) {
+  console.warn('[AUTH] AUTH_TOKEN_SECRET not set — using a random secret; tokens reset on every restart.');
+}
+
+function signUserToken(userId) {
+  const id = String(userId);
+  const sig = require('crypto').createHmac('sha256', AUTH_TOKEN_SECRET).update(id).digest('base64url');
+  return `token-${id}.${sig}`;
+}
+
+function verifyUserToken(token) {
+  const raw = String(token || '').trim();
+  if (!raw.startsWith('token-')) return '';
+  const body = raw.slice('token-'.length);
+  const dot = body.lastIndexOf('.');
+  if (dot <= 0) return '';
+  const id = body.slice(0, dot);
+  const expected = signUserToken(id);
+  const a = Buffer.from(raw);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !require('crypto').timingSafeEqual(a, b)) return '';
+  return id;
+}
+
+// Bot-only login routes: the Telegram bot proves itself with a shared secret header,
+// so nobody else can get a token just by sending someone's Telegram ID.
+const BOT_API_SECRET = process.env.BOT_API_SECRET || '';
+if (!BOT_API_SECRET) {
+  console.warn('[AUTH] BOT_API_SECRET not set — Telegram login routes are open to any caller.');
+}
+function isBotRequest(req) {
+  if (!BOT_API_SECRET) return true;
+  const got = Buffer.from(String(req.headers['x-bot-secret'] || ''));
+  const want = Buffer.from(BOT_API_SECRET);
+  return got.length === want.length && require('crypto').timingSafeEqual(got, want);
+}
+
 function getAuthUserId(req) {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-  return token ? token.replace(/^token-/, '') : '';
+  return token ? verifyUserToken(token) : '';
 }
 
 function resolveUserTelegramId(userId) {
@@ -283,12 +328,38 @@ app.get('/api/v1/games/leaderboard', async (req, res) => {
   res.json({ success: true, leaderboard });
 });
 
+// OTP delivery: there is no SMS provider, so the code goes to the user's Telegram chat
+// through the bot (TELEGRAM_BOT_TOKEN). Returns false when it can't be delivered.
+async function deliverOtp(phoneNumber, otpCode) {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN || '';
+  const user = Array.from(state.users.values()).find((u) => u.phoneNumber === phoneNumber);
+  const chatId = user ? resolveUserTelegramId(user.id) : null;
+  if (!botToken || !chatId) return false;
+  try {
+    const resp = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text: `Your Agar verification code: ${otpCode}` }),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
 // Auth: Send OTP
-app.post('/api/v1/auth/send-otp', (req, res) => {
+app.post('/api/v1/auth/send-otp', async (req, res) => {
   const { phoneNumber } = req.body || {};
+  if (!phoneNumber) return res.status(400).json({ success: false, message: 'phoneNumber is required.' });
   const otpCode = process.env.OTP_DEFAULT_CODE || String(Math.floor(100000 + Math.random() * 900000));
-  console.log(`[AUTH] SMS OTP for ${phoneNumber}: ${otpCode}`);
   state.otps.set(phoneNumber, otpCode);
+  if (!process.env.OTP_DEFAULT_CODE && !(await deliverOtp(phoneNumber, otpCode))) {
+    state.otps.delete(phoneNumber);
+    return res.status(503).json({
+      success: false,
+      message: 'Could not send the code. Please log in with Telegram (share your contact in the bot).',
+    });
+  }
   res.json({
     success: true,
     message: 'Verification code sent successfully.',
@@ -297,6 +368,7 @@ app.post('/api/v1/auth/send-otp', (req, res) => {
 
 // Auth: Seamless Telegram User Init (no phone OTP required to start onboarding)
 app.post('/api/v1/auth/telegram-init', async (req, res) => {
+  if (!isBotRequest(req)) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const { telegramUserId, telegramId, username, firstName, language } = req.body || {};
   const tgId = telegramUserId || telegramId;
   if (!tgId) {
@@ -371,7 +443,7 @@ app.post('/api/v1/auth/telegram-init', async (req, res) => {
 
   const profile = state.profiles.get(user.id) || null;
   const preferences = state.preferences.get(user.id) || null;
-  const token = `token-${user.id}`;
+  const token = signUserToken(user.id);
   res.json({
     accessToken: token,
     refreshToken: `refresh-${user.id}`,
@@ -384,6 +456,7 @@ app.post('/api/v1/auth/telegram-init', async (req, res) => {
 
 // Auth: Instant Telegram Contact Verification (No SMS required)
 app.post(['/api/v1/auth/telegram-verify', '/api/v1/auth/telegram-contact-verify'], async (req, res) => {
+  if (!isBotRequest(req)) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const { phoneNumber, telegramUserId, telegramId, username, firstName, email } = req.body || {};
   const tgId = telegramUserId || telegramId || null;
   if (!phoneNumber) {
@@ -458,7 +531,7 @@ app.post(['/api/v1/auth/telegram-verify', '/api/v1/auth/telegram-contact-verify'
   persistAsync('telegram-verify upsertUser', neonDb.upsertUser(user));
 
   console.log(`[AUTH] Telegram contact verified for ${phoneNumber} (User: ${user.id}, TG: ${tgId || 'unknown'})`);
-  const token = `token-${user.id}`;
+  const token = signUserToken(user.id);
   const lockedGender = getLockedFaydaGender(user.id);
   res.json({
     accessToken: token,
@@ -468,11 +541,15 @@ app.post(['/api/v1/auth/telegram-verify', '/api/v1/auth/telegram-contact-verify'
 });
 
 // Auth: Register (alias)
-app.post('/api/v1/auth/register', (req, res) => {
+app.post('/api/v1/auth/register', async (req, res) => {
   const { phoneNumber } = req.body || {};
+  if (!phoneNumber) return res.status(400).json({ success: false, message: 'phoneNumber is required.' });
   const otpCode = process.env.OTP_DEFAULT_CODE || String(Math.floor(100000 + Math.random() * 900000));
-  console.log(`[AUTH] Registration OTP for ${phoneNumber}: ${otpCode}`);
   state.otps.set(phoneNumber, otpCode);
+  if (!process.env.OTP_DEFAULT_CODE && !(await deliverOtp(phoneNumber, otpCode))) {
+    state.otps.delete(phoneNumber);
+    return res.status(503).json({ success: false, message: 'Could not send the code. Please log in with Telegram.' });
+  }
   res.json({ success: true, message: 'Verification code sent.' });
 });
 
@@ -557,7 +634,7 @@ app.post('/api/v1/auth/verify-otp', async (req, res) => {
 
   persistAsync('verify-otp upsertUser', neonDb.upsertUser(user));
 
-  const token = `token-${user.id}`;
+  const token = signUserToken(user.id);
   const lockedGender = getLockedFaydaGender(user.id);
   res.json({
     accessToken: token,
@@ -568,7 +645,8 @@ app.post('/api/v1/auth/verify-otp', async (req, res) => {
 
 // Current User Me
 app.get(['/api/v1/users/me', '/api/v1/auth/me'], async (req, res) => {
-  const userId = getAuthUserId(req) || 'usr-default';
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const user = await ensureUserInMemoryAndNeon(userId);
   const lockedGender = getLockedFaydaGender(user.id);
   const responseUser = lockedGender
@@ -579,7 +657,8 @@ app.get(['/api/v1/users/me', '/api/v1/auth/me'], async (req, res) => {
 });
 
 app.patch(['/api/v1/users/me', '/api/v1/auth/me'], async (req, res) => {
-  const userId = getAuthUserId(req) || 'usr-default';
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const user = await ensureUserInMemoryAndNeon(userId);
   const { username, email, portal, telegramUsername, telegramFirstName } = req.body || {};
   if (username !== undefined) user.username = username;
@@ -593,7 +672,8 @@ app.patch(['/api/v1/users/me', '/api/v1/auth/me'], async (req, res) => {
 
 // Profile endpoints
 app.get('/api/v1/profile', async (req, res) => {
-  const userId = getAuthUserId(req) || 'usr-default';
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const user = await ensureUserInMemoryAndNeon(userId);
   let profile = state.profiles.get(userId);
   if (!profile) {
@@ -791,7 +871,8 @@ app.get('/api/v1/profile/interests', (req, res) => {
 });
 
 app.post('/api/v1/profile/interests', async (req, res) => {
-  const userId = getAuthUserId(req) || 'usr-default';
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
 
   const rawIds = Array.isArray(req.body?.interestIds)
     ? req.body.interestIds
@@ -844,7 +925,8 @@ app.post('/api/v1/profile/interests', async (req, res) => {
 
 // Presigned S3 upload URL (Neon Object Storage)
 app.post('/api/v1/profile/photos/upload-url', async (req, res) => {
-  const userId = getAuthUserId(req) || 'usr-default';
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const mimeType = String(req.body?.mimeType || 'image/jpeg');
   const ext = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg';
   const key = `profiles/${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
@@ -867,6 +949,9 @@ app.post('/api/v1/profile/photos/upload-url', async (req, res) => {
 app.put('/upload/*', async (req, res) => {
   const key = req.params[0];
   if (!key) return res.status(400).send('Missing key');
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).send('Unauthorized');
+  if (!key.startsWith(`profiles/${userId}/`)) return res.status(403).send('Forbidden');
   const mimeType = req.headers['content-type'] || 'image/jpeg';
   const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || '');
   try {
@@ -880,7 +965,8 @@ app.put('/upload/*', async (req, res) => {
 
 // Complete photo upload -> saves S3 object metadata & URL in Neon Postgres
 app.post('/api/v1/profile/photos/complete', async (req, res) => {
-  const userId = getAuthUserId(req) || 'usr-default';
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const { storageKey, isPrimary = true, mimeType = 'image/jpeg', sizeBytes = null, base64Data = null } = req.body || {};
 
   if (!storageKey && !base64Data) {
@@ -888,6 +974,9 @@ app.post('/api/v1/profile/photos/complete', async (req, res) => {
   }
 
   let finalKey = storageKey ? String(storageKey) : `profiles/${userId}/${Date.now()}.jpg`;
+  if (!finalKey.startsWith(`profiles/${userId}/`)) {
+    return res.status(403).json({ success: false, message: 'storageKey must belong to the current user.' });
+  }
   if (finalKey.startsWith('data:')) {
     return res.status(400).json({ success: false, message: 'Raw Base64 cannot be stored as storageKey.' });
   }
@@ -899,7 +988,7 @@ app.post('/api/v1/profile/photos/complete', async (req, res) => {
       await neonDb.uploadBufferToS3(finalKey, buf, mimeType);
     }
 
-    const signedUrl = await neonDb.getPresignedDownloadUrl(finalKey, 604800);
+    const signedUrl = await neonDb.getPhotoUrl(finalKey);
     const photoId = `photo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const newPhoto = {
       id: photoId,
@@ -971,6 +1060,7 @@ app.post('/api/v1/profile/photos/complete', async (req, res) => {
 app.get('/api/v1/photos/file/*', async (req, res) => {
   const key = req.params[0];
   if (!key) return res.status(400).json({ error: 'Missing key' });
+  if (!key.startsWith('profiles/') || key.includes('..')) return res.status(404).json({ error: 'Not found' });
   try {
     const url = await neonDb.getPresignedDownloadUrl(key, 3600);
     res.redirect(302, url);
@@ -1005,7 +1095,8 @@ app.patch('/api/v1/profile/photos/:id/primary', async (req, res) => {
 
 // Verification endpoints (supports both Photo Upload verification and Fayda QR verification)
 app.post('/api/v1/verification/start', async (req, res) => {
-  const userId = getAuthUserId(req) || 'usr-default';
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const provider = String(req.body?.provider || 'PHOTO').toUpperCase();
   const submittedFan = req.body?.faydaIdNumber ? String(req.body.faydaIdNumber).trim() : '';
   const photoFileId = req.body?.photoFileId ? String(req.body.photoFileId).trim() : '';
@@ -1131,7 +1222,8 @@ app.post('/api/v1/verification/start', async (req, res) => {
 app.get('/api/v1/verification/status', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : 'usr-default';
+  const userId = token ? verifyUserToken(token) : '';
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
 
   const u = state.users.get(userId);
   const verified = Boolean(u && u.isVerified);
@@ -1442,7 +1534,7 @@ function filterProfilesByGender(list, preferredGender, excludeUserId = '') {
 app.get('/api/v1/discovery', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+  const userId = token ? (verifyUserToken(token) || '') : '';
   const viewerProfile = userId ? state.profiles.get(userId) : null;
   const viewerGender = viewerProfile?.gender ? String(viewerProfile.gender).toUpperCase() : null;
   const lockedGender = getLockedFaydaGender(userId) || viewerGender;
@@ -1458,7 +1550,7 @@ app.get('/api/v1/discovery', (req, res) => {
 app.get('/api/v1/discovery/preview', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+  const userId = token ? (verifyUserToken(token) || '') : '';
   const viewerProfile = userId ? state.profiles.get(userId) : null;
   const viewerGender = viewerProfile?.gender ? String(viewerProfile.gender).toUpperCase() : null;
   const lockedGender = userId ? (getLockedFaydaGender(userId) || viewerGender) : null;
@@ -1475,7 +1567,7 @@ app.get('/api/v1/discovery/preview', (req, res) => {
 app.get('/api/v1/matches/top5', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+  const userId = token ? (verifyUserToken(token) || '') : '';
   const viewerProfile = userId ? state.profiles.get(userId) || {} : {};
   const viewerPrefs = userId ? state.preferences.get(userId) || {} : {};
   const viewerGender = viewerProfile?.gender ? String(viewerProfile.gender).toUpperCase() : null;
@@ -1503,7 +1595,7 @@ app.get('/api/v1/matches/top5', (req, res) => {
 app.post('/api/v1/likes/:userId', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const actorId = token ? token.replace('token-', '') : '';
+  const actorId = token ? (verifyUserToken(token) || '') : '';
   const actor = actorId ? state.users.get(actorId) : null;
   if (!actor || !actor.isVerified) {
     return res.status(403).json({
@@ -1514,6 +1606,19 @@ app.post('/api/v1/likes/:userId', (req, res) => {
   }
 
   const targetId = req.params.userId;
+  if (targetId === actorId) {
+    return res.status(400).json({ success: false, message: 'You cannot like yourself.' });
+  }
+  if (!state.users.has(targetId) && !state.profiles.has(targetId)) {
+    return res.status(404).json({ success: false, message: 'User not found.' });
+  }
+  const likeKey = `${actorId}->${targetId}`;
+  if (state.likes.has(likeKey)) {
+    return res.json({ matched: false, alreadyLiked: true });
+  }
+  state.likes.add(likeKey);
+  state.passes?.delete(likeKey);
+  scheduleLocalDbSave();
   const targetProfile = state.profiles.get(targetId);
   const senderProfile = state.profiles.get(actorId);
   const senderName = senderProfile?.firstName || 'A verified member';
@@ -1556,6 +1661,10 @@ app.post('/api/v1/likes/:userId', (req, res) => {
 });
 
 app.post('/api/v1/passes/:userId', (req, res) => {
+  const actorId = getAuthUserId(req);
+  if (!actorId) return res.status(401).json({ success: false, message: 'Unauthorized' });
+  if (!state.passes) state.passes = new Set();
+  state.passes.add(`${actorId}->${req.params.userId}`);
   res.json({ success: true });
 });
 
@@ -1567,7 +1676,7 @@ app.post('/api/v1/passes/:userId', (req, res) => {
 app.post('/api/v1/connections/request/:targetUserId', async (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const senderId = token ? token.replace('token-', '') : '';
+  const senderId = token ? (verifyUserToken(token) || '') : '';
   const sender = senderId ? state.users.get(senderId) : null;
   const targetUserId = req.params.targetUserId;
 
@@ -1652,7 +1761,7 @@ app.post('/api/v1/connections/request/:targetUserId', async (req, res) => {
 app.get('/api/v1/connections/incoming', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+  const userId = token ? (verifyUserToken(token) || '') : '';
   const incoming = Array.from(state.connectionRequests.values())
     .filter((r) => r.receiverId === userId && r.status === 'PENDING')
     .map((r) => {
@@ -1672,7 +1781,7 @@ app.get('/api/v1/connections/incoming', (req, res) => {
 app.get('/api/v1/connections/sent', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+  const userId = token ? (verifyUserToken(token) || '') : '';
   const sent = Array.from(state.connectionRequests.values())
     .filter((r) => r.senderId === userId)
     .map((r) => {
@@ -1757,7 +1866,7 @@ app.post('/api/v1/connections/:id/respond', async (req, res) => {
 app.post('/api/v1/connections/:id/pay', async (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+  const userId = token ? (verifyUserToken(token) || '') : '';
   const connReq = state.connectionRequests.get(req.params.id);
 
   if (!connReq) {
@@ -1837,7 +1946,7 @@ app.post('/api/v1/connections/:id/pay', async (req, res) => {
 app.get('/api/v1/connections/unlocked', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+  const userId = token ? (verifyUserToken(token) || '') : '';
   const unlocked = Array.from(state.connectionRequests.values())
     .filter((r) => (r.senderId === userId || r.receiverId === userId) && r.status === 'PAID')
     .map((r) => {
@@ -2277,7 +2386,8 @@ app.get('/api/v1/posts', (req, res) => {
 });
 
 app.post('/api/v1/posts', async (req, res) => {
-  const userId = getAuthUserId(req) || 'usr-me';
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const prof = state.profiles.get(userId);
   const { content, category, imageUrl, imageBase64 } = req.body || {};
   if (!content || !content.trim()) {
@@ -2375,15 +2485,24 @@ app.post('/api/v1/reports', async (req, res) => {
 });
 
 // Admin Command Desk APIs
+// Every admin route except login needs the signed admin token from /admin/login.
+const ADMIN_TOKEN_SUBJECT = 'admin:standalone';
+app.use('/api/v1/admin', (req, res, next) => {
+  if (req.path === '/login') return next();
+  if (getAuthUserId(req) === ADMIN_TOKEN_SUBJECT) return next();
+  return res.status(401).json({ success: false, error: 'ADMIN_AUTH_REQUIRED', message: 'Admin login required.' });
+});
+
 app.post('/api/v1/admin/login', (req, res) => {
   const pin = String(req.body?.pin || req.body?.password || '').trim();
-  const expectedPin = process.env.ADMIN_PIN || 'admin123';
+  const expectedPin = process.env.ADMIN_PIN || '';
+  if (!expectedPin) return res.status(503).json({ success: false, message: 'Admin login is disabled: ADMIN_PIN is not set.' });
   if (pin !== expectedPin) {
     return res.status(401).json({ success: false, error: 'INVALID_ADMIN_CREDENTIALS', message: 'Invalid Admin PIN/password.' });
   }
   res.json({
     success: true,
-    accessToken: 'admin-token-standalone',
+    accessToken: signUserToken(ADMIN_TOKEN_SUBJECT),
     admin: { id: 'admin-1', role: 'ADMIN', email: req.body?.email || 'admin@agar.et' },
   });
 });
