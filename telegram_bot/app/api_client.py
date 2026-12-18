@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from typing import Any, Optional
 from urllib.parse import urlparse
@@ -116,6 +117,10 @@ class BackendApiClient:
         headers: dict[str, str] = {"Accept": "application/json"}
         if session and session.access_token:
             headers["Authorization"] = f"Bearer {session.access_token}"
+        # Only sent to our backend (never to presigned storage URLs).
+        bot_secret = os.environ.get("BOT_API_SECRET", "")
+        if bot_secret:
+            headers["X-Bot-Secret"] = bot_secret
 
         response = await self._send_raw(
             method,
@@ -164,7 +169,7 @@ class BackendApiClient:
                 json={"refreshToken": session.refresh_token},
             )
             if resp.status_code >= 400:
-                return False
+                return await self._relogin_with_telegram(session)
             data = resp.json()
             new_access = data.get("accessToken") or ""
             new_refresh = data.get("refreshToken") or session.refresh_token
@@ -175,7 +180,19 @@ class BackendApiClient:
             await self.session_store.save(session)
             return True
         except Exception:
+            return await self._relogin_with_telegram(session)
+
+    async def _relogin_with_telegram(self, session: UserSession) -> bool:
+        """Get a fresh signed token when the stored one is rejected (e.g. old unsigned tokens)."""
+        if not session.telegram_id:
             return False
+        old_token = session.access_token
+        try:
+            await self.telegram_init(session, telegram_user_id=session.telegram_id)
+        except Exception as exc:
+            logger.warning("re-login for %s failed: %s", session.telegram_id, exc)
+            return False
+        return bool(session.access_token and session.access_token != old_token)
 
     # ------------------------------------------------------------------
     # Auth

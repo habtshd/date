@@ -91,10 +91,52 @@ function resetLockedConversations() {
   state.conversations.clear();
 }
 
+// ─── Signed access tokens ────────────────────────────────────────────────────
+// Format: token-<userId>.<hmac>. The HMAC proves the backend issued the token, so a
+// client can no longer act as another user by writing "token-<their id>".
+const AUTH_TOKEN_SECRET =
+  process.env.AUTH_TOKEN_SECRET || require('crypto').randomBytes(32).toString('hex');
+if (!process.env.AUTH_TOKEN_SECRET) {
+  console.warn('[AUTH] AUTH_TOKEN_SECRET not set — using a random secret; tokens reset on every restart.');
+}
+
+function signUserToken(userId) {
+  const id = String(userId);
+  const sig = require('crypto').createHmac('sha256', AUTH_TOKEN_SECRET).update(id).digest('base64url');
+  return `token-${id}.${sig}`;
+}
+
+function verifyUserToken(token) {
+  const raw = String(token || '').trim();
+  if (!raw.startsWith('token-')) return '';
+  const body = raw.slice('token-'.length);
+  const dot = body.lastIndexOf('.');
+  if (dot <= 0) return '';
+  const id = body.slice(0, dot);
+  const expected = signUserToken(id);
+  const a = Buffer.from(raw);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !require('crypto').timingSafeEqual(a, b)) return '';
+  return id;
+}
+
+// Bot-only login routes: the Telegram bot proves itself with a shared secret header,
+// so nobody else can get a token just by sending someone's Telegram ID.
+const BOT_API_SECRET = process.env.BOT_API_SECRET || '';
+if (!BOT_API_SECRET) {
+  console.warn('[AUTH] BOT_API_SECRET not set — Telegram login routes are open to any caller.');
+}
+function isBotRequest(req) {
+  if (!BOT_API_SECRET) return true;
+  const got = Buffer.from(String(req.headers['x-bot-secret'] || ''));
+  const want = Buffer.from(BOT_API_SECRET);
+  return got.length === want.length && require('crypto').timingSafeEqual(got, want);
+}
+
 function getAuthUserId(req) {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-  return token ? token.replace(/^token-/, '') : '';
+  return token ? verifyUserToken(token) : '';
 }
 
 function resolveUserTelegramId(userId) {
@@ -297,6 +339,7 @@ app.post('/api/v1/auth/send-otp', (req, res) => {
 
 // Auth: Seamless Telegram User Init (no phone OTP required to start onboarding)
 app.post('/api/v1/auth/telegram-init', async (req, res) => {
+  if (!isBotRequest(req)) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const { telegramUserId, telegramId, username, firstName, language } = req.body || {};
   const tgId = telegramUserId || telegramId;
   if (!tgId) {
@@ -371,7 +414,7 @@ app.post('/api/v1/auth/telegram-init', async (req, res) => {
 
   const profile = state.profiles.get(user.id) || null;
   const preferences = state.preferences.get(user.id) || null;
-  const token = `token-${user.id}`;
+  const token = signUserToken(user.id);
   res.json({
     accessToken: token,
     refreshToken: `refresh-${user.id}`,
@@ -384,6 +427,7 @@ app.post('/api/v1/auth/telegram-init', async (req, res) => {
 
 // Auth: Instant Telegram Contact Verification (No SMS required)
 app.post(['/api/v1/auth/telegram-verify', '/api/v1/auth/telegram-contact-verify'], async (req, res) => {
+  if (!isBotRequest(req)) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const { phoneNumber, telegramUserId, telegramId, username, firstName, email } = req.body || {};
   const tgId = telegramUserId || telegramId || null;
   if (!phoneNumber) {
@@ -458,7 +502,7 @@ app.post(['/api/v1/auth/telegram-verify', '/api/v1/auth/telegram-contact-verify'
   persistAsync('telegram-verify upsertUser', neonDb.upsertUser(user));
 
   console.log(`[AUTH] Telegram contact verified for ${phoneNumber} (User: ${user.id}, TG: ${tgId || 'unknown'})`);
-  const token = `token-${user.id}`;
+  const token = signUserToken(user.id);
   const lockedGender = getLockedFaydaGender(user.id);
   res.json({
     accessToken: token,
@@ -557,7 +601,7 @@ app.post('/api/v1/auth/verify-otp', async (req, res) => {
 
   persistAsync('verify-otp upsertUser', neonDb.upsertUser(user));
 
-  const token = `token-${user.id}`;
+  const token = signUserToken(user.id);
   const lockedGender = getLockedFaydaGender(user.id);
   res.json({
     accessToken: token,
@@ -1136,7 +1180,7 @@ app.post('/api/v1/verification/start', async (req, res) => {
 app.get('/api/v1/verification/status', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : 'usr-default';
+  const userId = token ? (verifyUserToken(token) || 'usr-default') : 'usr-default';
 
   const u = state.users.get(userId);
   const verified = Boolean(u && u.isVerified);
@@ -1447,7 +1491,7 @@ function filterProfilesByGender(list, preferredGender, excludeUserId = '') {
 app.get('/api/v1/discovery', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+  const userId = token ? (verifyUserToken(token) || '') : '';
   const viewerProfile = userId ? state.profiles.get(userId) : null;
   const viewerGender = viewerProfile?.gender ? String(viewerProfile.gender).toUpperCase() : null;
   const lockedGender = getLockedFaydaGender(userId) || viewerGender;
@@ -1463,7 +1507,7 @@ app.get('/api/v1/discovery', (req, res) => {
 app.get('/api/v1/discovery/preview', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+  const userId = token ? (verifyUserToken(token) || '') : '';
   const viewerProfile = userId ? state.profiles.get(userId) : null;
   const viewerGender = viewerProfile?.gender ? String(viewerProfile.gender).toUpperCase() : null;
   const lockedGender = userId ? (getLockedFaydaGender(userId) || viewerGender) : null;
@@ -1480,7 +1524,7 @@ app.get('/api/v1/discovery/preview', (req, res) => {
 app.get('/api/v1/matches/top5', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+  const userId = token ? (verifyUserToken(token) || '') : '';
   const viewerProfile = userId ? state.profiles.get(userId) || {} : {};
   const viewerPrefs = userId ? state.preferences.get(userId) || {} : {};
   const viewerGender = viewerProfile?.gender ? String(viewerProfile.gender).toUpperCase() : null;
@@ -1508,7 +1552,7 @@ app.get('/api/v1/matches/top5', (req, res) => {
 app.post('/api/v1/likes/:userId', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const actorId = token ? token.replace('token-', '') : '';
+  const actorId = token ? (verifyUserToken(token) || '') : '';
   const actor = actorId ? state.users.get(actorId) : null;
   if (!actor || !actor.isVerified) {
     return res.status(403).json({
@@ -1572,7 +1616,7 @@ app.post('/api/v1/passes/:userId', (req, res) => {
 app.post('/api/v1/connections/request/:targetUserId', async (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const senderId = token ? token.replace('token-', '') : '';
+  const senderId = token ? (verifyUserToken(token) || '') : '';
   const sender = senderId ? state.users.get(senderId) : null;
   const targetUserId = req.params.targetUserId;
 
@@ -1657,7 +1701,7 @@ app.post('/api/v1/connections/request/:targetUserId', async (req, res) => {
 app.get('/api/v1/connections/incoming', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+  const userId = token ? (verifyUserToken(token) || '') : '';
   const incoming = Array.from(state.connectionRequests.values())
     .filter((r) => r.receiverId === userId && r.status === 'PENDING')
     .map((r) => {
@@ -1677,7 +1721,7 @@ app.get('/api/v1/connections/incoming', (req, res) => {
 app.get('/api/v1/connections/sent', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+  const userId = token ? (verifyUserToken(token) || '') : '';
   const sent = Array.from(state.connectionRequests.values())
     .filter((r) => r.senderId === userId)
     .map((r) => {
@@ -1762,7 +1806,7 @@ app.post('/api/v1/connections/:id/respond', async (req, res) => {
 app.post('/api/v1/connections/:id/pay', async (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+  const userId = token ? (verifyUserToken(token) || '') : '';
   const connReq = state.connectionRequests.get(req.params.id);
 
   if (!connReq) {
@@ -1842,7 +1886,7 @@ app.post('/api/v1/connections/:id/pay', async (req, res) => {
 app.get('/api/v1/connections/unlocked', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
-  const userId = token ? token.replace('token-', '') : '';
+  const userId = token ? (verifyUserToken(token) || '') : '';
   const unlocked = Array.from(state.connectionRequests.values())
     .filter((r) => (r.senderId === userId || r.receiverId === userId) && r.status === 'PAID')
     .map((r) => {
@@ -2380,6 +2424,14 @@ app.post('/api/v1/reports', async (req, res) => {
 });
 
 // Admin Command Desk APIs
+// Every admin route except login needs the signed admin token from /admin/login.
+const ADMIN_TOKEN_SUBJECT = 'admin:standalone';
+app.use('/api/v1/admin', (req, res, next) => {
+  if (req.path === '/login') return next();
+  if (getAuthUserId(req) === ADMIN_TOKEN_SUBJECT) return next();
+  return res.status(401).json({ success: false, error: 'ADMIN_AUTH_REQUIRED', message: 'Admin login required.' });
+});
+
 app.post('/api/v1/admin/login', (req, res) => {
   const pin = String(req.body?.pin || req.body?.password || '').trim();
   const expectedPin = process.env.ADMIN_PIN || 'admin123';
@@ -2388,7 +2440,7 @@ app.post('/api/v1/admin/login', (req, res) => {
   }
   res.json({
     success: true,
-    accessToken: 'admin-token-standalone',
+    accessToken: signUserToken(ADMIN_TOKEN_SUBJECT),
     admin: { id: 'admin-1', role: 'ADMIN', email: req.body?.email || 'admin@agar.et' },
   });
 });
