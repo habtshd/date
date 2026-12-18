@@ -25,7 +25,7 @@ from .config import Settings, get_settings
 from .constants import BOT_COMMANDS
 from .handlers import register_routers
 from .handlers.flow import sync_all_sessions_to_backend
-from .handlers.flow import step_sync_middleware
+from .handlers.flow import stale_button_middleware, step_sync_middleware
 from .handlers.helpers import _delete_message_best_effort, _handle_callback_query
 from .storage import SessionStore
 from .telegraph import TelegraphService
@@ -53,6 +53,7 @@ def create_dispatcher(
     dp["ws_manager"] = ws_manager
     dp["telegraph"] = telegraph or TelegraphService()
     dp.callback_query.middleware(_handle_callback_query)
+    dp.callback_query.middleware(stale_button_middleware)
     dp.callback_query.middleware(step_sync_middleware)
     dp.message.middleware(step_sync_middleware)
     register_routers(dp)

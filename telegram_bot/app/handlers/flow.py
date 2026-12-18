@@ -227,8 +227,63 @@ async def _sync_profile_and_prefs(session: UserSession, api: BackendApiClient) -
             logger.warning("%s sync warning: %s", label, res)
 
 
+_LAST_SYNCED: dict[int, str] = {}
+
+
+def _sync_fingerprint(session: UserSession) -> str:
+    import json
+
+    return json.dumps(
+        [_build_profile_payload(session), _build_preferences_payload(session), session.photo_visibility],
+        sort_keys=True,
+        default=str,
+    )
+
+
+# Step buttons only work while the user is on that step; older buttons get a notice.
+_STEP_BUTTON_STATES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("flow:prof:name_tg", ("waiting_for_name",)),
+    ("flow:prof:age:", ("waiting_for_age",)),
+    ("flow:prof:gender:", ("waiting_for_gender",)),
+    ("flow:prof:religion:", ("waiting_for_religion",)),
+    ("flow:prof:work:", ("waiting_for_work_status",)),
+    ("flow:prof:job", ("waiting_for_job_name",)),
+    ("flow:prof:salary", ("waiting_for_salary", "waiting_for_salary_custom")),
+    ("flow:prof:loc:", ("waiting_for_location",)),
+    ("flow:prof:skin:", ("waiting_for_skin",)),
+    ("flow:prof:height", ("waiting_for_height", "waiting_for_height_custom")),
+    ("flow:prof:body:", ("waiting_for_body",)),
+    ("flow:prof:goal:", ("waiting_for_goal",)),
+    ("flow:pref:age:", ("waiting_for_pref_age",)),
+    ("flow:pref:phys", ("waiting_for_pref_physical",)),
+    ("flow:pref:work", ("waiting_for_pref_work_money",)),
+    ("flow:pref:loc", ("waiting_for_pref_location",)),
+    ("flow:pref:rel", ("waiting_for_pref_religion",)),
+    ("flow:pref:sens:", ("waiting_for_pref_sensitive",)),
+    ("flow:pref:done", ("waiting_for_pref_sensitive",)),
+    ("flow:terms:agree", ("waiting_for_terms",)),
+)
+
+
+async def stale_button_middleware(handler, event, data):
+    """Ignore taps on step buttons from messages the user has already moved past."""
+    cb_data = getattr(event, "data", None) or ""
+    state: FSMContext | None = data.get("state")
+    if state is not None and cb_data.startswith("flow:"):
+        allowed = next((states for prefix, states in _STEP_BUTTON_STATES if cb_data.startswith(prefix)), None)
+        if allowed is not None:
+            current = (await state.get_state()) or ""
+            if current.split(":")[-1] not in allowed:
+                try:
+                    await event.answer("This button is from an earlier step. / ይህ ቁልፍ ያለፈ ነው።", show_alert=False)
+                except Exception:
+                    pass
+                return None
+    return await handler(event, data)
+
+
 async def step_sync_middleware(handler, event, data):
-    """Save each onboarding answer to the backend (Neon) right after the step is handled."""
+    """Save onboarding answers to the backend (Neon) after a step, only when they changed."""
     result = await handler(event, data)
     store = data.get("store")
     api = data.get("api")
@@ -238,7 +293,10 @@ async def step_sync_middleware(handler, event, data):
     try:
         session = await store.get(user.id)
         if session.access_token and (session.profile_draft or session.preferences_draft):
-            await _sync_profile_and_prefs(session, api)
+            fp = _sync_fingerprint(session)
+            if _LAST_SYNCED.get(user.id) != fp:
+                await _sync_profile_and_prefs(session, api)
+                _LAST_SYNCED[user.id] = fp
     except Exception as exc:  # never break the bot flow over a sync problem
         logger.warning("step sync failed for %s: %s", getattr(user, "id", "?"), exc)
     return result
@@ -1032,30 +1090,6 @@ async def _prompt_pref_location(
         await rich_answer(target, text, reply_markup=kb)
 
 
-async def _prompt_pref_goal(
-    target: Message,
-    state: FSMContext,
-    session: UserSession,
-    *,
-    edit_in_place: bool = False,
-) -> None:
-    await state.set_state(OnboardingStates.waiting_for_pref_goal)
-    lang = session.language
-    sel = set((session.preferences_draft or {}).get("goals") or [])
-    text = (
-        f"{pe('💖')} <b>የአጋር ምርጫ (5/7) — የግንኙነት ዓላማ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
-        "የሚፈልጉትን የግንኙነት ዓላማ ይምረጡ:"
-        if lang == "am"
-        else f"{pe('💖')} <b>Match Preferences (5/7) — Relationship Goal</b> <i>(pick many)</i>\n\n"
-        "Select preferred relationship goals:"
-    )
-    kb = flow_pref_goal_keyboard(sel, lang=lang)
-    if edit_in_place:
-        await target.edit_text(text, reply_markup=kb)
-    else:
-        await rich_answer(target, text, reply_markup=kb)
-
-
 async def _prompt_pref_religion(
     target: Message,
     state: FSMContext,
@@ -1814,7 +1848,7 @@ async def cb_prof_work(callback: CallbackQuery, state: FSMContext, store: Sessio
                 "💼 <b>የስራ ስም</b>\n\nየስራ መደብዎን ይጻፉ ወይም ከታች ይምረጡ:"
                 if lang == "am"
                 else "💼 <b>Job Name</b>\n\nType your job title or select a preset:",
-                reply_markup=with_back(flow_job_name_keyboard(lang=lang), None),
+                reply_markup=with_back(flow_job_name_keyboard(lang=lang), "work"),
             )
     await callback.answer()
 
@@ -1860,7 +1894,7 @@ async def msg_prof_job(message: Message, state: FSMContext, store: SessionStore)
             "እባክዎ የስራ መደብዎን ይጻፉ ወይም ቁልፍ ይምረጡ:"
             if lang == "am"
             else "Please enter your job title or pick a button:",
-            reply_markup=with_back(flow_job_name_keyboard(lang=lang), None),
+            reply_markup=with_back(flow_job_name_keyboard(lang=lang), "work"),
         )
         return
     session.profile_draft["work_status"] = WORK_STATUS_HAS_WORK
@@ -2093,30 +2127,6 @@ async def cb_back(callback: CallbackQuery, state: FSMContext, store: SessionStor
     await callback.answer()
 
 
-@router.callback_query(F.data == "flow:pv:profile")
-async def cb_preview_profile(callback: CallbackQuery, store: SessionStore) -> None:
-    session = await store.get(callback.from_user.id)
-    if callback.message:
-        await rich_answer(
-            callback.message,
-            format_flow_profile_preview(session.profile_draft or {}, session.language),
-            reply_markup=_preview_edit_keyboard("profile", session.language),
-        )
-    await callback.answer()
-
-@router.callback_query(F.data == "flow:pv:pref")
-async def cb_preview_pref(callback: CallbackQuery, store: SessionStore) -> None:
-    """Show the current partner-preference answers with an Edit button."""
-    session = await store.get(callback.from_user.id)
-    if callback.message:
-        await rich_answer(
-            callback.message,
-            format_flow_prefs_preview(session.preferences_draft or {}, session.language),
-            reply_markup=_preview_edit_keyboard("pref", session.language),
-        )
-    await callback.answer()
-
-
 @router.callback_query(F.data == "flow:pv:edit:pref")
 async def cb_preview_edit_pref(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
     """Reopen the partner-preference form at the first question."""
@@ -2252,32 +2262,6 @@ async def cb_pref_loc_next(callback: CallbackQuery, state: FSMContext, store: Se
     own_goal = (session.profile_draft or {}).get("goal")
     session.preferences_draft["goals"] = [own_goal] if own_goal else []
     await store.save(session)
-    await callback.answer()
-    if callback.message:
-        await _prompt_pref_religion(callback.message, state, session)
-
-
-@router.callback_query(F.data.startswith("flow:pref:goal:"))
-async def cb_pref_goal_toggle(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
-    session = await store.get(callback.from_user.id)
-    _toggle_pref_item(session, "goals", PREF_GOAL_OPTIONS, callback.data.split(":")[-1])
-    await store.save(session)
-    if callback.message:
-        await _prompt_pref_goal(callback.message, state, session, edit_in_place=True)
-    await callback.answer()
-
-
-@router.callback_query(F.data == "flow:pref:goal_next")
-async def cb_pref_goal_next(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
-    session = await store.get(callback.from_user.id)
-    if not (session.preferences_draft or {}).get("goals"):
-        await callback.answer(
-            "እባክዎ ቢያንስ አንድ የግንኙነት ዓላማ ይምረጡ።"
-            if session.language == "am"
-            else "Please select at least one relationship goal.",
-            show_alert=True,
-        )
-        return
     await callback.answer()
     if callback.message:
         await _prompt_pref_religion(callback.message, state, session)

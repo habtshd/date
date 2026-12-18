@@ -599,6 +599,21 @@ async function getPresignedDownloadUrl(key, expiresIn = 604800) {
   return getSignedUrl(s3, cmd, { expiresIn });
 }
 
+// Stable photo link: points at the backend's redirect route, which signs a fresh
+// short-lived URL on every view, so stored links never expire.
+function publicBaseUrl() {
+  if (process.env.PUBLIC_BASE_URL) return process.env.PUBLIC_BASE_URL.replace(/\/+$/, '');
+  if (process.env.RAILWAY_PUBLIC_DOMAIN) return `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`;
+  return '';
+}
+
+async function getPhotoUrl(key) {
+  if (!key) return null;
+  const base = publicBaseUrl();
+  if (base) return `${base}/api/v1/photos/file/${key}`;
+  return getPresignedDownloadUrl(key, 604800);
+}
+
 async function uploadBufferToS3(key, buffer, mimeType = 'image/jpeg') {
   if (!s3) return null;
   await s3.send(
@@ -911,7 +926,7 @@ async function hydrateStateFromNeon(state, postsArr) {
       let signedUrl = ph.storage_url || '';
       if (ph.storage_key && s3) {
         try {
-          signedUrl = await getPresignedDownloadUrl(ph.storage_key, 604800);
+          signedUrl = await getPhotoUrl(ph.storage_key);
         } catch {
           // keep stored URL as fallback
         }
@@ -1176,6 +1191,7 @@ async function checkNeonHealth() {
 }
 
 module.exports = {
+  getPhotoUrl,
   pool,
   s3,
   BUCKET,

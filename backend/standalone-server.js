@@ -328,12 +328,38 @@ app.get('/api/v1/games/leaderboard', async (req, res) => {
   res.json({ success: true, leaderboard });
 });
 
+// OTP delivery: there is no SMS provider, so the code goes to the user's Telegram chat
+// through the bot (TELEGRAM_BOT_TOKEN). Returns false when it can't be delivered.
+async function deliverOtp(phoneNumber, otpCode) {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN || '';
+  const user = Array.from(state.users.values()).find((u) => u.phoneNumber === phoneNumber);
+  const chatId = user ? resolveUserTelegramId(user.id) : null;
+  if (!botToken || !chatId) return false;
+  try {
+    const resp = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text: `Your Agar verification code: ${otpCode}` }),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
 // Auth: Send OTP
-app.post('/api/v1/auth/send-otp', (req, res) => {
+app.post('/api/v1/auth/send-otp', async (req, res) => {
   const { phoneNumber } = req.body || {};
+  if (!phoneNumber) return res.status(400).json({ success: false, message: 'phoneNumber is required.' });
   const otpCode = process.env.OTP_DEFAULT_CODE || String(Math.floor(100000 + Math.random() * 900000));
-  console.log(`[AUTH] SMS OTP for ${phoneNumber}: ${otpCode}`);
   state.otps.set(phoneNumber, otpCode);
+  if (!process.env.OTP_DEFAULT_CODE && !(await deliverOtp(phoneNumber, otpCode))) {
+    state.otps.delete(phoneNumber);
+    return res.status(503).json({
+      success: false,
+      message: 'Could not send the code. Please log in with Telegram (share your contact in the bot).',
+    });
+  }
   res.json({
     success: true,
     message: 'Verification code sent successfully.',
@@ -515,11 +541,15 @@ app.post(['/api/v1/auth/telegram-verify', '/api/v1/auth/telegram-contact-verify'
 });
 
 // Auth: Register (alias)
-app.post('/api/v1/auth/register', (req, res) => {
+app.post('/api/v1/auth/register', async (req, res) => {
   const { phoneNumber } = req.body || {};
+  if (!phoneNumber) return res.status(400).json({ success: false, message: 'phoneNumber is required.' });
   const otpCode = process.env.OTP_DEFAULT_CODE || String(Math.floor(100000 + Math.random() * 900000));
-  console.log(`[AUTH] Registration OTP for ${phoneNumber}: ${otpCode}`);
   state.otps.set(phoneNumber, otpCode);
+  if (!process.env.OTP_DEFAULT_CODE && !(await deliverOtp(phoneNumber, otpCode))) {
+    state.otps.delete(phoneNumber);
+    return res.status(503).json({ success: false, message: 'Could not send the code. Please log in with Telegram.' });
+  }
   res.json({ success: true, message: 'Verification code sent.' });
 });
 
@@ -958,7 +988,7 @@ app.post('/api/v1/profile/photos/complete', async (req, res) => {
       await neonDb.uploadBufferToS3(finalKey, buf, mimeType);
     }
 
-    const signedUrl = await neonDb.getPresignedDownloadUrl(finalKey, 604800);
+    const signedUrl = await neonDb.getPhotoUrl(finalKey);
     const photoId = `photo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const newPhoto = {
       id: photoId,
@@ -1030,6 +1060,7 @@ app.post('/api/v1/profile/photos/complete', async (req, res) => {
 app.get('/api/v1/photos/file/*', async (req, res) => {
   const key = req.params[0];
   if (!key) return res.status(400).json({ error: 'Missing key' });
+  if (!key.startsWith('profiles/') || key.includes('..')) return res.status(404).json({ error: 'Not found' });
   try {
     const url = await neonDb.getPresignedDownloadUrl(key, 3600);
     res.redirect(302, url);
@@ -1575,6 +1606,19 @@ app.post('/api/v1/likes/:userId', (req, res) => {
   }
 
   const targetId = req.params.userId;
+  if (targetId === actorId) {
+    return res.status(400).json({ success: false, message: 'You cannot like yourself.' });
+  }
+  if (!state.users.has(targetId) && !state.profiles.has(targetId)) {
+    return res.status(404).json({ success: false, message: 'User not found.' });
+  }
+  const likeKey = `${actorId}->${targetId}`;
+  if (state.likes.has(likeKey)) {
+    return res.json({ matched: false, alreadyLiked: true });
+  }
+  state.likes.add(likeKey);
+  state.passes?.delete(likeKey);
+  scheduleLocalDbSave();
   const targetProfile = state.profiles.get(targetId);
   const senderProfile = state.profiles.get(actorId);
   const senderName = senderProfile?.firstName || 'A verified member';
@@ -1617,6 +1661,10 @@ app.post('/api/v1/likes/:userId', (req, res) => {
 });
 
 app.post('/api/v1/passes/:userId', (req, res) => {
+  const actorId = getAuthUserId(req);
+  if (!actorId) return res.status(401).json({ success: false, message: 'Unauthorized' });
+  if (!state.passes) state.passes = new Set();
+  state.passes.add(`${actorId}->${req.params.userId}`);
   res.json({ success: true });
 });
 
