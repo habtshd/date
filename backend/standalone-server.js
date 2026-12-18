@@ -844,7 +844,8 @@ app.post('/api/v1/profile/interests', async (req, res) => {
 
 // Presigned S3 upload URL (Neon Object Storage)
 app.post('/api/v1/profile/photos/upload-url', async (req, res) => {
-  const userId = getAuthUserId(req) || 'usr-default';
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const mimeType = String(req.body?.mimeType || 'image/jpeg');
   const ext = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg';
   const key = `profiles/${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
@@ -867,6 +868,9 @@ app.post('/api/v1/profile/photos/upload-url', async (req, res) => {
 app.put('/upload/*', async (req, res) => {
   const key = req.params[0];
   if (!key) return res.status(400).send('Missing key');
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).send('Unauthorized');
+  if (!key.startsWith(`profiles/${userId}/`)) return res.status(403).send('Forbidden');
   const mimeType = req.headers['content-type'] || 'image/jpeg';
   const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || '');
   try {
@@ -880,7 +884,8 @@ app.put('/upload/*', async (req, res) => {
 
 // Complete photo upload -> saves S3 object metadata & URL in Neon Postgres
 app.post('/api/v1/profile/photos/complete', async (req, res) => {
-  const userId = getAuthUserId(req) || 'usr-default';
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const { storageKey, isPrimary = true, mimeType = 'image/jpeg', sizeBytes = null, base64Data = null } = req.body || {};
 
   if (!storageKey && !base64Data) {

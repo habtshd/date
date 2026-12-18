@@ -498,11 +498,15 @@ class BackendApiClient:
         upload_url = str(meta.get("uploadUrl") or "")
         storage_key = str(meta.get("storageKey") or "")
         if upload_url:
+            put_headers = {"Content-Type": mime_type}
+            # The backend's own fallback upload route needs the user's login; presigned S3 URLs don't.
+            if "/upload/" in upload_url and session.access_token:
+                put_headers["Authorization"] = f"Bearer {session.access_token}"
             put_resp = await self._send_raw(
                 "PUT",
                 upload_url,
                 content=image_bytes,
-                headers={"Content-Type": mime_type},
+                headers=put_headers,
             )
             if put_resp.status_code >= 400:
                 raise ApiError(

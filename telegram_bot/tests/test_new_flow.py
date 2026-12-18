@@ -405,7 +405,11 @@ async def test_onboarding_flow_handlers_end_to_end() -> None:
     assert sess.photo_visibility == "PUBLIC"
     assert await state.get_state() == OnboardingStates.waiting_for_religion.state
 
-    # 4. Age < 18 hard check & profile goal finishes user's own profile BEFORE Match Preferences
+    # 4. Age < 18 hard check & profile goal finishes user's own profile BEFORE Match Preferences.
+    # Age entry only applies to users whose age is not locked by Fayda, so unlock it here.
+    sess = await store.get(100)
+    sess.profile_draft["fayda_locked"] = False
+    await store.save(sess)
     underage_msg = make_msg("16")
     await state.set_state(OnboardingStates.waiting_for_age)
     await msg_prof_age(underage_msg, state, store)

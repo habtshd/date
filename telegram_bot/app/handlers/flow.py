@@ -718,6 +718,11 @@ async def _prompt_photo_privacy(
     )
 
 
+def _fayda_locked(session: UserSession) -> bool:
+    """Name, age and gender come from Fayda and must not be changed after verification."""
+    return bool(session.is_verified and (session.profile_draft or {}).get("fayda_locked"))
+
+
 async def _start_profile_questions_after_photo(
     target: Message,
     state: FSMContext,
@@ -1658,6 +1663,11 @@ async def handle_profile_non_photo(message: Message, state: FSMContext, store: S
 @router.callback_query(F.data == "flow:prof:name_tg")
 async def cb_prof_name_tg(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
     session = await store.get(callback.from_user.id)
+    if _fayda_locked(session):
+        if callback.message is not None:
+            await _start_profile_questions_after_photo(callback.message, state, session)
+        await callback.answer()
+        return
     session.profile_draft["name"] = callback.from_user.first_name or "Member"
     await store.save(session)
     if callback.message:
@@ -1668,6 +1678,10 @@ async def cb_prof_name_tg(callback: CallbackQuery, state: FSMContext, store: Ses
 @router.message(OnboardingStates.waiting_for_name)
 async def msg_prof_name(message: Message, state: FSMContext, store: SessionStore) -> None:
     session = await store.get(message.from_user.id)
+    if _fayda_locked(session):
+        if message is not None:
+            await _start_profile_questions_after_photo(message, state, session)
+        return
     lang = session.language
     name = (message.text or "").strip()
     if len(name) < 2 or len(name) > 50:
@@ -1687,6 +1701,11 @@ async def msg_prof_name(message: Message, state: FSMContext, store: SessionStore
 @router.callback_query(F.data.startswith("flow:prof:age:"))
 async def cb_prof_age(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
     session = await store.get(callback.from_user.id)
+    if _fayda_locked(session):
+        if callback.message is not None:
+            await _start_profile_questions_after_photo(callback.message, state, session)
+        await callback.answer()
+        return
     lang = session.language
     age = int(callback.data.split(":")[-1])
     if age < MIN_AGE:
@@ -1702,6 +1721,10 @@ async def cb_prof_age(callback: CallbackQuery, state: FSMContext, store: Session
 @router.message(OnboardingStates.waiting_for_age)
 async def msg_prof_age(message: Message, state: FSMContext, store: SessionStore) -> None:
     session = await store.get(message.from_user.id)
+    if _fayda_locked(session):
+        if message is not None:
+            await _start_profile_questions_after_photo(message, state, session)
+        return
     lang = session.language
     raw = (message.text or "").strip()
     if not raw.isdigit():
@@ -1741,6 +1764,11 @@ async def msg_prof_age(message: Message, state: FSMContext, store: SessionStore)
 async def cb_prof_gender(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
     gender = callback.data.split(":")[-1]
     session = await store.get(callback.from_user.id)
+    if _fayda_locked(session):
+        if callback.message is not None:
+            await _start_profile_questions_after_photo(callback.message, state, session)
+        await callback.answer()
+        return
     session.profile_draft["gender"] = gender
     await store.save(session)
     if callback.message:
@@ -2026,7 +2054,9 @@ async def cb_back(callback: CallbackQuery, state: FSMContext, store: SessionStor
     if target is None:
         await callback.answer()
         return
-    if key == "name":
+    if key in ("name", "age", "gender") and _fayda_locked(session):
+        await _start_profile_questions_after_photo(target, state, session)
+    elif key == "name":
         await _prompt_name(target, state, lang=lang)
     elif key == "age":
         await _prompt_age(target, state, lang=lang)
@@ -2101,7 +2131,7 @@ async def cb_preview_edit_profile(callback: CallbackQuery, state: FSMContext, st
     """Reopen the personal-info form at the first question."""
     session = await store.get(callback.from_user.id)
     if callback.message:
-        await _prompt_name(callback.message, state, lang=session.language)
+        await _start_profile_questions_after_photo(callback.message, state, session)
     await callback.answer()
 
 
