@@ -1,0 +1,63 @@
+2026-12-16 22:17:56,725 [INFO] __main__: Agar Telegram Bot starting polling...
+2026-12-16 22:17:57,788 [INFO] aiogram.dispatcher: Start polling
+2026-12-16 22:17:58,027 [INFO] aiogram.dispatcher: Run polling for bot @Agar2bot id=9010880250 - 'Agar'
+2026-12-16 22:18:02,989 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:18:02,989 [WARNING] aiogram.dispatcher: Sleep for 1.000000 seconds and try again... (tryings = 0, bot id = 9010880250)
+2026-12-16 22:18:06,629 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:18:06,630 [WARNING] aiogram.dispatcher: Sleep for 1.359801 seconds and try again... (tryings = 1, bot id = 9010880250)
+2026-12-16 22:18:12,585 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:18:12,585 [WARNING] aiogram.dispatcher: Sleep for 1.738475 seconds and try again... (tryings = 2, bot id = 9010880250)
+2026-12-16 22:18:16,688 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:18:16,688 [WARNING] aiogram.dispatcher: Sleep for 2.319193 seconds and try again... (tryings = 3, bot id = 9010880250)
+2026-12-16 22:18:22,562 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:18:22,563 [WARNING] aiogram.dispatcher: Sleep for 3.105113 seconds and try again... (tryings = 4, bot id = 9010880250)
+2026-12-16 22:18:30,628 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:18:30,628 [WARNING] aiogram.dispatcher: Sleep for 4.130551 seconds and try again... (tryings = 5, bot id = 9010880250)
+2026-12-16 22:18:39,427 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:18:39,427 [WARNING] aiogram.dispatcher: Sleep for 5.156959 seconds and try again... (tryings = 6, bot id = 9010880250)
+2026-12-16 22:18:48,266 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:18:48,266 [WARNING] aiogram.dispatcher: Sleep for 5.050275 seconds and try again... (tryings = 7, bot id = 9010880250)
+2026-12-16 22:18:59,074 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:18:59,074 [WARNING] aiogram.dispatcher: Sleep for 4.918458 seconds and try again... (tryings = 8, bot id = 9010880250)
+2026-12-16 22:19:07,266 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:19:07,266 [WARNING] aiogram.dispatcher: Sleep for 4.995388 seconds and try again... (tryings = 9, bot id = 9010880250)
+2026-12-16 22:19:17,269 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:19:17,269 [WARNING] aiogram.dispatcher: Sleep for 5.015874 seconds and try again... (tryings = 10, bot id = 9010880250)
+2026-12-16 22:19:26,687 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:19:26,687 [WARNING] aiogram.dispatcher: Sleep for 4.913420 seconds and try again... (tryings = 11, bot id = 9010880250)
+2026-12-16 22:19:35,906 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:19:35,906 [WARNING] aiogram.dispatcher: Sleep for 4.996271 seconds and try again... (tryings = 12, bot id = 9010880250)
+2026-12-16 22:19:45,648 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:19:45,648 [WARNING] aiogram.dispatcher: Sleep for 5.044369 seconds and try again... (tryings = 13, bot id = 9010880250)
+2026-12-16 22:19:55,350 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:19:55,350 [WARNING] aiogram.dispatcher: Sleep for 5.077072 seconds and try again... (tryings = 14, bot id = 9010880250)
+2026-12-16 22:20:04,428 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:20:04,428 [WARNING] aiogram.dispatcher: Sleep for 4.940569 seconds and try again... (tryings = 15, bot id = 9010880250)
+2026-12-16 22:20:14,795 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:20:14,795 [WARNING] aiogram.dispatcher: Sleep for 4.928119 seconds and try again... (tryings = 16, bot id = 9010880250)
+2026-12-16 22:20:23,745 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:20:23,745 [WARNING] aiogram.dispatcher: Sleep for 5.021992 seconds and try again... (tryings = 17, bot id = 9010880250)
+2026-12-16 22:20:32,465 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:20:32,465 [WARNING] aiogram.dispatcher: Sleep for 4.990477 seconds and try again... (tryings = 18, bot id = 9010880250)
+2026-12-16 22:18:58,827 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:18:58,827 [WARNING] aiogram.dispatcher: Sleep for 5.175584 seconds and try again... (tryings = 19, bot id = 9010880250)
+2026-12-16 22:19:09,026 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:19:09,026 [WARNING] aiogram.dispatcher: Sleep for 5.008429 seconds and try again... (tryings = 20, bot id = 9010880250)
+2026-12-16 22:19:17,626 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:19:17,626 [WARNING] aiogram.dispatcher: Sleep for 4.912396 seconds and try again... (tryings = 21, bot id = 9010880250)
+2026-12-16 22:19:27,625 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:19:27,625 [WARNING] aiogram.dispatcher: Sleep for 4.999268 seconds and try again... (tryings = 22, bot id = 9010880250)
+2026-12-16 22:19:37,243 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:19:37,243 [WARNING] aiogram.dispatcher: Sleep for 5.035589 seconds and try again... (tryings = 23, bot id = 9010880250)
+2026-12-16 22:19:46,834 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:19:46,834 [WARNING] aiogram.dispatcher: Sleep for 5.004568 seconds and try again... (tryings = 24, bot id = 9010880250)
+2026-12-16 22:19:55,831 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:19:55,831 [WARNING] aiogram.dispatcher: Sleep for 4.935386 seconds and try again... (tryings = 25, bot id = 9010880250)
+2026-12-16 22:20:06,516 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:20:06,516 [WARNING] aiogram.dispatcher: Sleep for 5.034003 seconds and try again... (tryings = 26, bot id = 9010880250)
+2026-12-16 22:20:14,717 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:20:14,717 [WARNING] aiogram.dispatcher: Sleep for 5.049442 seconds and try again... (tryings = 27, bot id = 9010880250)
+2026-12-16 22:20:24,302 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:20:24,302 [WARNING] aiogram.dispatcher: Sleep for 4.934374 seconds and try again... (tryings = 28, bot id = 9010880250)
+2026-12-16 22:20:33,344 [ERROR] aiogram.dispatcher: Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+2026-12-16 22:20:33,344 [WARNING] aiogram.dispatcher: Sleep for 4.954425 seconds and try again... (tryings = 29, bot id = 9010880250)
