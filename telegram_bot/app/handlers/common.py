@@ -953,7 +953,7 @@ async def cb_acc_payments(
         f"{pe('💳')} <b>Payment History &amp; Receipts</b>\n\n"
         "• <b>Standard Connection Fee:</b> 150 ETB\n"
         "• <b>Refund Policy:</b> Payment becomes final upon contact exchange delivery. Zero charge for declined requests.\n"
-        "• <b>Payment Gateways:</b> Telebirr, CBE Birr\n\n"
+        "• <b>Payment Options:</b> Any Ethiopian bank or wallet — CBE, Bank of Abyssinia, Telebirr, Awash, Dashen and more. Send your receipt screenshot and the bot reads its QR code.\n\n"
         "<blockquote>All verified transactions are permanently logged for audit and transparency.</blockquote>",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
     )

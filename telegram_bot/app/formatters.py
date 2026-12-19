@@ -613,7 +613,8 @@ def format_info_pricing() -> str:
         "• <b>No Payment</b> is ever requested before the other person explicitly accepts your request.\n"
         "• <b>Declined Requests:</b> You are NEVER charged if the other person declines.\n\n"
         "<b>Supported Payment Providers:</b>\n"
-        "• Telebirr • CBE Birr • Commercial Bank of Ethiopia"
+        "• Any Ethiopian bank or wallet: CBE, Bank of Abyssinia, Telebirr, Awash, Dashen and more\n"
+        "• Pay, then send your receipt screenshot — the bot reads its QR code"
     )
 
 

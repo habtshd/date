@@ -1,10 +1,17 @@
-"""Payment handlers: Chapa, Telebirr, CBE Birr, and Manual Bank Transfer."""
+"""Payment handlers: Chapa, Telebirr, CBE Birr, and Manual Bank Transfer.
+
+Manual transfers can be confirmed with a receipt screenshot from any Ethiopian bank or
+wallet (CBE, Bank of Abyssinia, Telebirr, Awash, Dashen, ...): the bot reads the QR code
+on the receipt to get the transaction reference.
+"""
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from html import escape
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
@@ -13,9 +20,12 @@ from ..config import Settings
 from ..constants import EFFECT_CONFETTI
 from ..formatters import normalize_ethiopian_phone, pe
 from ..keyboards import back_to_menu_row, ibtn, manual_accounts_keyboard
+from ..receipt_qr import ReceiptQrError, decode_receipt_qr_from_image
 from ..states import PaymentStates
 from ..storage import SessionStore
 from .helpers import ensure_user_ready, handle_api_error, rich_answer
+
+logger = logging.getLogger(__name__)
 
 router = Router(name="payments")
 
@@ -62,8 +72,11 @@ async def cb_select_payment_method(
                 callback.message,
                 f"{pe('🏦')} <b>Manual Bank / Mobile Transfer ({amount:.0f} ETB)</b>\n\n"
                 f"<blockquote expandable>" + "\n".join(acc_lines) + "</blockquote>\n\n"
-                "Tap any button below to copy the account number, then reply with your "
-                "<b>Transaction Reference</b> or tap <b>Confirm Payment Now</b>:",
+                "Pay from <b>any Ethiopian bank or wallet app</b> — CBE, Bank of Abyssinia, "
+                "Telebirr, Awash, Dashen and others.\n\n"
+                f"{pe('🧾')} Then send a <b>screenshot of your receipt</b> (the bot reads its QR code), "
+                "or type your <b>Transaction Reference</b>.\n"
+                "ከማንኛውም ባንክ ወይም ቴሌብር ከከፈሉ በኋላ የደረሰኙን ፎቶ (QR ያለበትን) ይላኩ።",
                 reply_markup=manual_accounts_keyboard(accounts),
             )
         await callback.answer()
@@ -185,6 +198,83 @@ async def process_manual_ref(
     )
 
 
+async def _handle_receipt_image(
+    message: Message,
+    state: FSMContext,
+    bot: Bot,
+    store: SessionStore,
+    api: BackendApiClient,
+    file_id: str,
+) -> None:
+    session = await ensure_user_ready(message, store, api)
+    if not session:
+        return
+
+    file = await bot.get_file(file_id)
+    buf = await bot.download_file(file.file_path)
+    image_bytes = buf.read()
+    try:
+        receipt = await asyncio.to_thread(decode_receipt_qr_from_image, image_bytes)
+    except ReceiptQrError as exc:
+        logger.warning("Receipt QR scan failed: %s", exc)
+        await rich_answer(
+            message,
+            f"❌ <b>Could Not Read Your Receipt</b>\n\n<blockquote>{escape(str(exc))}</blockquote>\n\n"
+            "Send a clearer screenshot (or send it as a File), or type the transaction reference.",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[[ibtn("Cancel", "nav:chats", emoji="❌", style="danger")]]
+            ),
+        )
+        return
+    finally:
+        del image_bytes
+
+    data = await state.get_data()
+    conv_id = str(data.get("pay_conversation_id") or "")
+    await _complete_payment(
+        message,
+        state,
+        store,
+        api,
+        session,
+        conv_id,
+        "MANUAL",
+        phone=session.phone_number,
+        txn_ref=receipt.reference,
+        receipt_bank=receipt.bank,
+        receipt_url=receipt.url,
+    )
+
+
+@router.message(PaymentStates.waiting_for_manual_ref, F.photo)
+async def process_manual_receipt_photo(
+    message: Message,
+    state: FSMContext,
+    bot: Bot,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    if not message.photo:
+        return
+    await _handle_receipt_image(message, state, bot, store, api, message.photo[-1].file_id)
+
+
+@router.message(PaymentStates.waiting_for_manual_ref, F.document)
+async def process_manual_receipt_document(
+    message: Message,
+    state: FSMContext,
+    bot: Bot,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    if not message.document:
+        return
+    if not (message.document.mime_type or "").lower().startswith("image/"):
+        await message.answer("⚠️ Please send the receipt as a photo or image (JPG/PNG).")
+        return
+    await _handle_receipt_image(message, state, bot, store, api, message.document.file_id)
+
+
 async def _complete_payment(
     message: Message,
     state: FSMContext,
@@ -195,6 +285,8 @@ async def _complete_payment(
     provider: str,
     phone: str | None = None,
     txn_ref: str | None = None,
+    receipt_bank: str | None = None,
+    receipt_url: str | None = None,
 ) -> None:
     try:
         result = await api.create_payment(
@@ -203,6 +295,8 @@ async def _complete_payment(
             provider=provider,
             phone_number=phone,
             transaction_ref=txn_ref,
+            receipt_bank=receipt_bank,
+            receipt_url=receipt_url,
         )
     except ApiError as exc:
         await handle_api_error(message, exc, store, state)
@@ -218,11 +312,12 @@ async def _complete_payment(
         await rich_answer(
             message,
             f"{pe('🎉')} <b>Payment Confirmed — Chat Unlocked!</b>\n\n"
-            f"<blockquote>"
-            f"Amount: <b>150 ETB</b>\n"
+            "<blockquote>"
+            "Amount: <b>150 ETB</b>\n"
             f"Provider: <b>{escape(provider)}</b>\n"
-            f"Reference: <code>{ref}</code>"
-            f"</blockquote>",
+            + (f"Paid via: <b>{escape(receipt_bank)}</b>\n" if receipt_bank else "")
+            + f"Reference: <code>{ref}</code>"
+            "</blockquote>",
             reply_markup=_unlock_success_keyboard(conv_id, raw_ref),
             message_effect_id=EFFECT_CONFETTI,
         )

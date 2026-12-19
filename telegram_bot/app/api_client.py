@@ -724,6 +724,8 @@ class BackendApiClient:
         phone_number: Optional[str] = None,
         transaction_ref: Optional[str] = None,
         amount: float = 150.0,
+        receipt_bank: Optional[str] = None,
+        receipt_url: Optional[str] = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "conversationId": conversation_id,
@@ -734,6 +736,10 @@ class BackendApiClient:
             body["phoneNumber"] = phone_number
         if transaction_ref:
             body["transactionRef"] = transaction_ref
+        if receipt_bank:
+            body["receiptBank"] = receipt_bank
+        if receipt_url:
+            body["receiptUrl"] = receipt_url
         return await self._request("POST", "/payments/create", session=session, json_body=body)
 
     # ------------------------------------------------------------------
