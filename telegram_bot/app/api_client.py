@@ -922,6 +922,10 @@ class BackendApiClient:
         """End a paid connection; both people show up in each other's Explore again."""
         return await self._request("POST", f"/connections/{request_id}/disconnect", session=session)
 
+    async def reconnect_connection(self, session: UserSession, request_id: str) -> dict[str, Any]:
+        """Undo a disconnect (only the person who disconnected, within 10 minutes)."""
+        return await self._request("POST", f"/connections/{request_id}/reconnect", session=session)
+
     async def get_unlocked_connections(
         self, session: UserSession
     ) -> list[dict[str, Any]]:

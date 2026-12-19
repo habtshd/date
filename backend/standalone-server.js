@@ -2008,6 +2008,51 @@ app.post('/api/v1/connections/:id/disconnect', async (req, res) => {
   });
 });
 
+// Undo an accidental disconnect: only the person who disconnected, within a short window,
+// and only if the two of them haven't reconnected some other way meanwhile. No new payment.
+const RECONNECT_WINDOW_MS = 10 * 60 * 1000;
+app.post('/api/v1/connections/:id/reconnect', async (req, res) => {
+  const userId = getAuthUserId(req);
+  const connReq = state.connectionRequests.get(req.params.id);
+  if (!connReq) {
+    return res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'Connection not found.' });
+  }
+  if (connReq.status === 'PAID') {
+    return res.json({ success: true, alreadyConnected: true, request: connReq });
+  }
+  if (connReq.status !== 'DISCONNECTED' || connReq.disconnectedBy !== userId) {
+    return res.status(403).json({ success: false, error: 'UNDO_NOT_ALLOWED', message: 'Only the person who disconnected can undo it.' });
+  }
+  const since = Date.now() - new Date(connReq.disconnectedAt || 0).getTime();
+  if (!(since >= 0 && since <= RECONNECT_WINDOW_MS)) {
+    return res.status(410).json({ success: false, error: 'UNDO_EXPIRED', message: 'Undo is only possible for 10 minutes after disconnecting.' });
+  }
+  const otherId = connReq.senderId === userId ? connReq.receiverId : connReq.senderId;
+  const active = findActiveConnection(userId, otherId);
+  if (active && active.id !== connReq.id) {
+    return res.json({ success: true, alreadyConnected: true, request: active });
+  }
+  connReq.status = 'PAID';
+  connReq.reconnectedAt = new Date().toISOString();
+  connReq.disconnectedAt = null;
+  connReq.disconnectedBy = null;
+  addNotification(otherId, {
+    type: 'CONNECTION_RESTORED',
+    title: 'Connection Restored',
+    body: 'A connection that was ended has been restored.',
+    data: { requestId: connReq.id },
+  });
+  scheduleLocalDbSave();
+  await neonDb.upsertConnectionRequest(connReq).catch(() => {});
+  console.log(`[RECONNECT] ${userId} restored connection ${connReq.id}`);
+  res.json({
+    success: true,
+    request: connReq,
+    otherUserId: otherId,
+    otherTelegramId: resolveUserTelegramId(otherId),
+  });
+});
+
 // Get Unlocked Connections (Step 6)
 app.get('/api/v1/connections/unlocked', (req, res) => {
   const authHeader = req.headers.authorization || '';

@@ -7,6 +7,7 @@ buttons (chat:list, chat:open:*, chat:exit, nav:chats) all lead here.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from html import escape
 
 from aiogram import F, Router
@@ -14,7 +15,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..api_client import ApiError, BackendApiClient
-from ..connections import connections_from_backend, forget_connection
+from ..connections import connections_from_backend, forget_connection, remember_connection
 from ..formatters import pe
 from ..keyboards import back_to_menu_row, ibtn, main_menu_inline_keyboard
 from ..states import ChatStates
@@ -22,6 +23,8 @@ from ..storage import SessionStore, UserSession
 from .helpers import handle_api_error, require_fayda_verified, rich_answer, send_bot_message_safe
 
 router = Router(name="chat")
+
+UNDO_WINDOW = timedelta(minutes=10)
 
 
 def _connections_text(connections: list[dict]) -> str:
@@ -180,12 +183,13 @@ async def cb_disconnect_confirm(
             await handle_api_error(callback, exc, store, state)
             return
         res = {}
-    await forget_connection(store, session.telegram_id, req_id)
+    mine = await forget_connection(store, session.telegram_id, req_id)
 
     # Tell the other person and drop the connection from their copy too.
     other_tg = conn.get("telegram_id") or res.get("otherTelegramId")
+    theirs = None
     if other_tg and str(other_tg).isdigit() and int(other_tg) != session.telegram_id:
-        await forget_connection(store, int(other_tg), req_id)
+        theirs = await forget_connection(store, int(other_tg), req_id)
         try:
             await send_bot_message_safe(
                 callback.bot,
@@ -196,11 +200,92 @@ async def cb_disconnect_confirm(
         except Exception:
             pass
 
+    # Keep what was removed so an accidental disconnect can be undone.
+    session = await store.get(session.telegram_id)
+    session.undo_connections = {
+        k: v for k, v in (session.undo_connections or {}).items() if _undo_still_open(v)
+    }
+    session.undo_connections[req_id] = {
+        "at": datetime.now(timezone.utc).isoformat(),
+        "mine": mine or conn or None,
+        "theirs": theirs,
+        "other_tg": int(other_tg) if other_tg and str(other_tg).isdigit() else None,
+    }
+    await store.save(session)
+
     if callback.message:
         await rich_answer(
             callback.message,
             f"✅ <b>Disconnected from {escape(str(conn.get('name') or 'this person'))}.</b>\n\n"
-            "<blockquote>You'll both show up in Explore again.</blockquote>",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
+            "<blockquote>You'll both show up in Explore again.\n"
+            "Tapped by mistake? Tap <b>Undo</b> within 10 minutes — no new payment needed.\n"
+            "በስህተት ከሆነ በ10 ደቂቃ ውስጥ <b>Undo</b> ይጫኑ።</blockquote>",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [ibtn("Undo", f"conn:undo:{req_id}", emoji="↩️", style="success")],
+                    back_to_menu_row(),
+                ]
+            ),
         )
     await callback.answer("Disconnected")
+
+
+def _undo_still_open(info: dict) -> bool:
+    try:
+        at = datetime.fromisoformat(str(info.get("at")))
+    except (TypeError, ValueError):
+        return False
+    return datetime.now(timezone.utc) - at <= UNDO_WINDOW
+
+
+@router.callback_query(F.data.startswith("conn:undo:"))
+async def cb_undo_disconnect(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    req_id = callback.data.split(":", 2)[2]
+    session = await store.get(callback.from_user.id)
+    info = (session.undo_connections or {}).get(req_id)
+    if not info or not _undo_still_open(info):
+        await callback.answer(
+            "Undo is only possible for 10 minutes. Send a new interest to reconnect.", show_alert=True
+        )
+        return
+    try:
+        res = await api.reconnect_connection(session, req_id)
+    except ApiError as exc:
+        if exc.code in {"UNDO_EXPIRED", "UNDO_NOT_ALLOWED", "NOT_FOUND"}:
+            session.undo_connections.pop(req_id, None)
+            await store.save(session)
+            await callback.answer(exc.message or "This disconnect can't be undone.", show_alert=True)
+            return
+        await handle_api_error(callback, exc, store, state)
+        return
+
+    session.undo_connections.pop(req_id, None)
+    await store.save(session)
+    mine = info.get("mine")
+    if mine and not res.get("alreadyConnected"):
+        await remember_connection(store, session.telegram_id, **mine)
+    other_tg = info.get("other_tg") or res.get("otherTelegramId")
+    if other_tg and str(other_tg).isdigit() and int(other_tg) != session.telegram_id:
+        if info.get("theirs") and not res.get("alreadyConnected"):
+            await remember_connection(store, int(other_tg), **info["theirs"])
+        try:
+            await send_bot_message_safe(
+                callback.bot,
+                int(other_tg),
+                "🤝 <b>Your connection was restored.</b>\n\n"
+                "<blockquote>It was ended by mistake. You can see each other again in Connections.</blockquote>",
+            )
+        except Exception:
+            pass
+
+    await callback.answer("Connection restored")
+    if callback.message:
+        try:
+            await show_chats_list(callback.message, store, api, await store.get(session.telegram_id))
+        except ApiError as exc:
+            await handle_api_error(callback, exc, store, state)

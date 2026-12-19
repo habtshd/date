@@ -10,7 +10,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
 
-from app.api_client import BackendApiClient
+from app.api_client import ApiError, BackendApiClient
 from app.connections import connected_user_ids, forget_connection, remember_connection
 from app.storage import SessionStore
 
@@ -113,4 +113,72 @@ async def test_disconnect_removes_both_sides_and_notifies():
     assert (await store.get(777)).connections == []
     assert cb.bot.send_message.call_args.kwargs["chat_id"] == 777
     assert "Disconnected" in cb.message.answer.call_args[0][0]
+    await store.close()
+
+
+async def _disconnect_then(store, api):
+    from app.handlers.chat import cb_disconnect_confirm
+
+    other = await store.get(777)
+    other.access_token = "tok2"
+    await store.save(other)
+    await _connect(store)
+    await remember_connection(store, 777, request_id="cr-1", user_id="u1", name="Abel",
+                              telegram_username="abel", phone="", telegram_id=501)
+    sess = await store.get(501)
+    api.disconnect_connection = AsyncMock(return_value={"success": True, "otherTelegramId": 777})
+    cb = MagicMock()
+    cb.from_user = SimpleNamespace(id=501, username="u", first_name="U")
+    cb.data = "conn:disconnect_yes:cr-1"
+    cb.message = MagicMock()
+    cb.message.answer = AsyncMock()
+    cb.bot = MagicMock()
+    cb.bot.send_message = AsyncMock()
+    cb.answer = AsyncMock()
+    state = FSMContext(storage=MemoryStorage(), key=StorageKey(bot_id=1, chat_id=501, user_id=501))
+    with patch("app.handlers.chat.require_fayda_verified", AsyncMock(return_value=sess)):
+        await cb_disconnect_confirm(cb, state, store, api)
+    return cb, state
+
+
+@pytest.mark.asyncio
+async def test_undo_restores_connection_for_both_sides():
+    from app.handlers.chat import cb_undo_disconnect
+
+    store = await _store_with_user()
+    api = MagicMock(spec=BackendApiClient)
+    cb, state = await _disconnect_then(store, api)
+    buttons = [b.callback_data for row in cb.message.answer.call_args.kwargs["reply_markup"].inline_keyboard for b in row]
+    assert "conn:undo:cr-1" in buttons
+
+    api.reconnect_connection = AsyncMock(return_value={"success": True, "otherTelegramId": 777})
+    api.get_unlocked_connections = AsyncMock(side_effect=ApiError("down", 500))
+    cb.data = "conn:undo:cr-1"
+    cb.bot.send_message.reset_mock()
+    await cb_undo_disconnect(cb, state, store, api)
+
+    api.reconnect_connection.assert_awaited_once()
+    assert [c["request_id"] for c in (await store.get(501)).connections] == ["cr-1"]
+    assert [c["request_id"] for c in (await store.get(777)).connections] == ["cr-1"]
+    assert (await store.get(501)).undo_connections == {}
+    assert cb.bot.send_message.call_args.kwargs["chat_id"] == 777
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_undo_refused_after_ten_minutes():
+    from app.handlers.chat import cb_undo_disconnect
+
+    store = await _store_with_user()
+    api = MagicMock(spec=BackendApiClient)
+    cb, state = await _disconnect_then(store, api)
+    sess = await store.get(501)
+    sess.undo_connections["cr-1"]["at"] = "2000-01-01T00:00:00+00:00"
+    await store.save(sess)
+    api.reconnect_connection = AsyncMock()
+    cb.data = "conn:undo:cr-1"
+    await cb_undo_disconnect(cb, state, store, api)
+    api.reconnect_connection.assert_not_called()
+    assert "10 minutes" in cb.answer.call_args[0][0]
+    assert (await store.get(501)).connections == []
     await store.close()

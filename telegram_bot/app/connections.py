@@ -52,12 +52,14 @@ async def remember_connection(store: SessionStore, owner_tg_id: int, **fields: A
     await store.save(session)
 
 
-async def forget_connection(store: SessionStore, owner_tg_id: int, request_id: str) -> None:
+async def forget_connection(store: SessionStore, owner_tg_id: int, request_id: str) -> Optional[dict[str, Any]]:
+    """Drop one connection from the owner's session; returns the removed entry (for Undo)."""
     session = await store.get(owner_tg_id)
-    before = len(session.connections or [])
-    session.connections = [c for c in (session.connections or []) if c.get("request_id") != request_id]
-    if len(session.connections) != before:
+    removed = next((c for c in (session.connections or []) if c.get("request_id") == request_id), None)
+    if removed is not None:
+        session.connections = [c for c in session.connections if c.get("request_id") != request_id]
         await store.save(session)
+    return removed
 
 
 def connections_from_backend(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -45,6 +45,8 @@ class UserSession:
     matches_index: int = 0
     # People this user is connected with (paid + verified): name, Telegram, phone, ids.
     connections: list[dict[str, Any]] = field(default_factory=list)
+    # request_id -> what a recent disconnect removed, so Undo can put it back.
+    undo_connections: dict[str, dict[str, Any]] = field(default_factory=dict)
     explore_page_url: str = ""  # this user's Explore Instant View page (edited in place)
 
     @property
