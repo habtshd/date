@@ -213,8 +213,20 @@ def build_feed_nodes(profiles: list[dict[str, Any]], bot_username: str, lang: st
 
         nodes.append({"tag": "hr"})
         nodes.append({"tag": "h3", "children": [f"{name}{f', {age}' if age else ''}"]})
-        photo = _public_photo_url(prof)
-        if photo:
+        photo = str(prof.get("feedPhotoUrl") or "") or _public_photo_url(prof)
+        if photo and prof.get("feedPhotoBlurred"):
+            # Private photo: a blurred copy, the clear one stays inside the bot.
+            caption = "🔒 የግል ፎቶ — በቦቱ ውስጥ ፈቃድ ይጠይቁ" if am else "🔒 Private photo — ask in the bot to see it"
+            nodes.append(
+                {
+                    "tag": "figure",
+                    "children": [
+                        {"tag": "img", "attrs": {"src": photo}},
+                        {"tag": "figcaption", "children": [caption]},
+                    ],
+                }
+            )
+        elif photo:
             nodes.append({"tag": "figure", "children": [{"tag": "img", "attrs": {"src": photo}}]})
         else:
             nodes.append({"tag": "p", "children": [{"tag": "em", "children": ["🔒 Photo is visible in the bot" if not am else "🔒 ፎቶውን በቦቱ ውስጥ ይመልከቱ"]}]})

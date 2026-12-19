@@ -278,3 +278,84 @@ async def test_main_menu_shows_saved_page_at_once_and_refreshes_in_background():
         flow._EXPLORE_SERVICES.clear()
     assert (await store.get(501)).explore_page_url == PAGE
     await store.close()
+
+
+def _jpeg(size=(400, 600)):
+    import io
+
+    from PIL import Image
+
+    img = Image.new("RGB", size)
+    # A sharp checkerboard: lots of detail that blurring must remove.
+    for x in range(0, size[0], 20):
+        for y in range(0, size[1], 20):
+            if (x // 20 + y // 20) % 2:
+                img.paste((255, 255, 255), (x, y, x + 20, y + 20))
+    out = io.BytesIO()
+    img.save(out, format="JPEG")
+    return out.getvalue()
+
+
+def test_private_photo_copy_is_blurred_beyond_recognition():
+    import io
+
+    from PIL import Image, ImageStat
+
+    from app.feed_photos import make_copy
+
+    clear = Image.open(io.BytesIO(make_copy(_jpeg(), "public"))).convert("L")
+    blurred = Image.open(io.BytesIO(make_copy(_jpeg(), "blurred"))).convert("L")
+    assert clear.size == blurred.size == (400, 600)
+    assert ImageStat.Stat(clear).stddev[0] > 100      # sharp black/white squares
+    assert ImageStat.Stat(blurred).stddev[0] < 15     # just a soft grey
+
+
+def test_feed_page_shows_public_photo_and_blurred_private_photo():
+    profiles = [
+        {"userId": "u1", "firstName": "Selam", "feedPhotoUrl": "https://api.example.com/api/v1/feed-photos/a.jpg",
+         "feedPhotoBlurred": False},
+        {"userId": "u2", "firstName": "Hana", "photoVisibility": "PRIVATE",
+         "feedPhotoUrl": "https://api.example.com/api/v1/feed-photos/b.jpg", "feedPhotoBlurred": True},
+    ]
+    dump = json.dumps(build_feed_nodes(profiles, "AgarBot"), ensure_ascii=False)
+    assert "feed-photos/a.jpg" in dump and "feed-photos/b.jpg" in dump
+    assert dump.count("Private photo") == 1
+
+
+@pytest.mark.asyncio
+async def test_photo_copies_are_made_once_and_reused():
+    from app import feed_photos
+
+    feed_photos._cache.clear()
+    stored = {}
+
+    async def fake_feed_photo(key, kind, *, owner_id="", image_base64=None):
+        if image_base64:
+            stored[key] = (kind, image_base64)
+            return f"https://api.example.com/api/v1/feed-photos/{len(stored):032x}.jpg"
+        return ""
+
+    api = MagicMock()
+    api.feed_photo = fake_feed_photo
+    bot = MagicMock()
+
+    async def fake_download(file_id, destination):
+        destination.write(_jpeg())
+
+    bot.download = AsyncMock(side_effect=fake_download)
+    profiles = [
+        {"userId": "u1", "photoFileId": "file-public", "photoVisibility": "PUBLIC"},
+        {"userId": "u2", "photoFileId": "file-private", "photoVisibility": "PRIVATE"},
+        {"userId": "u3"},  # no photo
+    ]
+    await feed_photos.add_feed_photos(bot, api, profiles, wait=5)
+    assert profiles[0]["feedPhotoBlurred"] is False and profiles[0]["feedPhotoUrl"].startswith("https://")
+    assert profiles[1]["feedPhotoBlurred"] is True
+    assert "feedPhotoUrl" not in profiles[2]
+    assert sorted(kind for kind, _ in stored.values()) == ["blurred", "public"]
+
+    again = [{"userId": "u1", "photoFileId": "file-public", "photoVisibility": "PUBLIC"}]
+    await feed_photos.add_feed_photos(bot, api, again, wait=5)
+    assert bot.download.await_count == 2  # not downloaded again
+    assert again[0]["feedPhotoUrl"] == profiles[0]["feedPhotoUrl"]
+    feed_photos._cache.clear()

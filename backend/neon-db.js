@@ -346,6 +346,19 @@ async function ensureSchema() {
     )
   `);
 
+  // Explore page photo copies (clear for public photos, blurred for private ones).
+  await query(`
+    CREATE TABLE IF NOT EXISTS feed_photos (
+      id          TEXT PRIMARY KEY,
+      photo_key   TEXT UNIQUE NOT NULL,
+      owner_id    TEXT,
+      kind        TEXT NOT NULL,
+      data        BYTEA NOT NULL,
+      created_at  TIMESTAMPTZ DEFAULT NOW()
+    )
+  `);
+  await safeQuery(`CREATE INDEX IF NOT EXISTS idx_feed_photos_owner ON feed_photos(owner_id)`);
+
   console.log('[NEON] Postgres schema ready');
 }
 
@@ -1190,7 +1203,33 @@ async function checkNeonHealth() {
   return status;
 }
 
+// ─── Explore page photo copies ──────────────────────────────────────────────
+async function saveFeedPhoto({ id, key, ownerId, kind, data }) {
+  await query(
+    `INSERT INTO feed_photos (id, photo_key, owner_id, kind, data) VALUES ($1,$2,$3,$4,$5)
+     ON CONFLICT (photo_key) DO NOTHING`,
+    [id, key, ownerId || null, kind, data]
+  );
+}
+
+async function getFeedPhoto({ id, key }) {
+  const res = id
+    ? await query('SELECT id, photo_key, owner_id, kind, data FROM feed_photos WHERE id = $1', [id])
+    : await query('SELECT id, photo_key, owner_id, kind, data FROM feed_photos WHERE photo_key = $1', [key]);
+  const row = res?.rows?.[0];
+  return row ? { id: row.id, key: row.photo_key, ownerId: row.owner_id, kind: row.kind, data: row.data } : null;
+}
+
+async function deleteFeedPhotosOf(ownerId) {
+  if (!ownerId) return;
+  await query('DELETE FROM feed_photos WHERE owner_id = $1', [ownerId]);
+}
+
 module.exports = {
+  saveFeedPhoto,
+  getFeedPhoto,
+  deleteFeedPhotosOf,
+  publicBaseUrl,
   getPhotoUrl,
   pool,
   s3,

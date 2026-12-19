@@ -922,6 +922,29 @@ class BackendApiClient:
         """End a paid connection; both people show up in each other's Explore again."""
         return await self._request("POST", f"/connections/{request_id}/disconnect", session=session)
 
+    async def feed_photo(
+        self,
+        key: str,
+        kind: str,
+        *,
+        owner_id: str = "",
+        image_base64: Optional[str] = None,
+    ) -> str:
+        """Web address of an Explore-page photo copy ('' if it isn't stored yet).
+
+        Without ``image_base64`` this only looks it up; with it, the copy is stored.
+        """
+        body: dict[str, Any] = {"key": key, "kind": kind, "ownerId": owner_id}
+        if image_base64:
+            body["imageBase64"] = image_base64
+        try:
+            data = await self._request("POST", "/feed-photos", json_body=body)
+        except ApiError as exc:
+            if exc.status_code == 404:
+                return ""
+            raise
+        return str(data.get("url") or "")
+
     async def reconnect_connection(self, session: UserSession, request_id: str) -> dict[str, Any]:
         """Undo a disconnect (only the person who disconnected, within 10 minutes)."""
         return await self._request("POST", f"/connections/{request_id}/reconnect", session=session)

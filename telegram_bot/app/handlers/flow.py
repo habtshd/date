@@ -114,6 +114,7 @@ from ..keyboards import (
 from ..matching import find_top_matches, sanitize_profile_for_viewer
 from ..states import OnboardingStates, VerificationStates
 from ..connections import connected_user_ids, is_connected_with
+from ..feed_photos import add_feed_photos
 from ..telegraph import _UNGUESSABLE_PATH, TelegraphService
 from ..storage import SessionStore, UserSession
 from .helpers import (
@@ -568,6 +569,8 @@ async def _refresh_explore_page(
         session.discovery_index = 0
         if not profiles:
             return ""
+        # Clear copies of public photos, blurred copies of private ones.
+        await add_feed_photos(bot_obj, api, profiles, wait=12.0 if background else 3.5)
         me = await bot_obj.me()
         url = await telegraph.publish_feed_page(
             str(session.telegram_id),
@@ -632,6 +635,9 @@ async def _send_main_menu(
             explore_url = await asyncio.wait_for(_refresh_explore_page(target, session), timeout=6.0)
         except Exception:
             explore_url = session.explore_page_url or ""
+        if _reusable_explore_url(session):
+            # Photos that weren't ready in time are added to the page shortly after.
+            _refresh_explore_page_later(target, session)
     await rich_answer(
         target,
         format_flow_main_menu(

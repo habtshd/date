@@ -89,6 +89,8 @@ const state = {
   blocks: new Map(),
   connectionRequests: new Map(),
   photoPermissions: new Map(),
+  feedPhotos: new Map(), // id -> { id, key, ownerId, kind, data } (memory cache; Neon keeps them)
+  feedPhotoKeys: new Map(), // photo key -> id
   photoPrivacy: new Map(),
   notifications: new Map(),
 };
@@ -1205,6 +1207,88 @@ app.post('/api/v1/profile/photos/complete', async (req, res) => {
     console.error('[PHOTO COMPLETE] Error:', err.message);
     res.status(500).json({ success: false, message: 'Failed to save photo record in Neon.' });
   }
+});
+
+// ─── Explore page photos ──────────────────────────────────────────────────────
+// The Explore page is a public Telegraph page, which can only show images with a web
+// address. The bot makes a small copy of each photo (clear if the owner made it public,
+// pixelated and blurred if private) and stores it here under a random address.
+const FEED_PHOTO_MAX_BYTES = 1.5 * 1024 * 1024;
+const FEED_PHOTO_KINDS = new Set(['public', 'blurred']);
+
+function feedPhotoUrl(id) {
+  const base = neonDb.publicBaseUrl();
+  return base ? `${base}/api/v1/feed-photos/${id}.jpg` : '';
+}
+
+function rememberFeedPhoto(photo) {
+  state.feedPhotos.set(photo.id, photo);
+  state.feedPhotoKeys.set(photo.key, photo.id);
+  if (state.feedPhotos.size > 2000) {
+    const oldest = state.feedPhotos.keys().next().value; // Neon still has it
+    const old = state.feedPhotos.get(oldest);
+    state.feedPhotos.delete(oldest);
+    if (old) state.feedPhotoKeys.delete(old.key);
+  }
+}
+
+function forgetFeedPhotosOf(ownerId) {
+  for (const [id, photo] of state.feedPhotos) {
+    if (photo.ownerId === ownerId) {
+      state.feedPhotos.delete(id);
+      state.feedPhotoKeys.delete(photo.key);
+    }
+  }
+  neonDb.deleteFeedPhotosOf(ownerId).catch(() => {});
+}
+
+async function findFeedPhoto({ id, key }) {
+  const cachedId = id || state.feedPhotoKeys.get(key);
+  if (cachedId && state.feedPhotos.has(cachedId)) return state.feedPhotos.get(cachedId);
+  const row = await neonDb.getFeedPhoto(id ? { id } : { key }).catch(() => null);
+  if (row) rememberFeedPhoto(row);
+  return row;
+}
+
+// Bot only: look up (no image) or store (with image) a photo copy by its key.
+app.post('/api/v1/feed-photos', async (req, res) => {
+  if (rejectUnlessBot(req, res)) return;
+  const key = String(req.body?.key || '');
+  const kind = String(req.body?.kind || '');
+  if (!/^[a-f0-9]{32,64}$/.test(key) || !FEED_PHOTO_KINDS.has(kind)) {
+    return res.status(400).json({ success: false, error: 'BAD_REQUEST', message: 'key and kind are required.' });
+  }
+  if (!neonDb.publicBaseUrl()) {
+    return res.status(503).json({ success: false, error: 'NO_PUBLIC_URL', message: 'Set PUBLIC_BASE_URL so photos can be linked.' });
+  }
+  const existing = await findFeedPhoto({ key });
+  if (existing) return res.json({ success: true, url: feedPhotoUrl(existing.id) });
+  if (!req.body?.imageBase64) return res.status(404).json({ success: false, error: 'NOT_FOUND' });
+
+  const data = Buffer.from(String(req.body.imageBase64), 'base64');
+  const isJpeg = data.length > 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff;
+  if (!isJpeg || data.length > FEED_PHOTO_MAX_BYTES) {
+    return res.status(400).json({ success: false, error: 'BAD_IMAGE', message: 'Send a JPEG under 1.5 MB.' });
+  }
+  const photo = {
+    id: require('crypto').randomBytes(16).toString('hex'),
+    key,
+    ownerId: req.body?.ownerId ? String(req.body.ownerId).slice(0, 80) : null,
+    kind,
+    data,
+  };
+  rememberFeedPhoto(photo);
+  await neonDb.saveFeedPhoto(photo).catch(() => {});
+  res.json({ success: true, url: feedPhotoUrl(photo.id) });
+});
+
+app.get('/api/v1/feed-photos/:file', async (req, res) => {
+  const match = /^([a-f0-9]{32})\.jpg$/.exec(String(req.params.file || ''));
+  const photo = match ? await findFeedPhoto({ id: match[1] }) : null;
+  if (!photo) return res.status(404).json({ success: false, error: 'NOT_FOUND' });
+  res.set('Content-Type', 'image/jpeg');
+  res.set('Cache-Control', 'public, max-age=604800');
+  res.send(Buffer.isBuffer(photo.data) ? photo.data : Buffer.from(photo.data));
 });
 
 // Serve fresh S3 presigned redirect for any stored object key
@@ -2458,6 +2542,7 @@ app.delete('/api/v1/account', async (req, res) => {
   const userId = getAuthUserId(req);
   const affected = [];
   if (userId) {
+    forgetFeedPhotosOf(userId);
     // End every connection and open interest with this person. The receipt reference is
     // kept (so it can't be reused) but their contact details go.
     for (const cr of state.connectionRequests.values()) {
