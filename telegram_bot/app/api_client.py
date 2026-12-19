@@ -920,13 +920,17 @@ class BackendApiClient:
         request_id: str,
         provider: str = "TELEBIRR",
         reference: str = "",
+        receipt_bank: Optional[str] = None,
     ) -> dict[str, Any]:
         """Verify payment and unlock contact exchange (Step 4 & 5)."""
+        body: dict[str, Any] = {"provider": provider, "reference": reference}
+        if receipt_bank:
+            body["receiptBank"] = receipt_bank
         return await self._request(
             "POST",
             f"/connections/{request_id}/pay",
             session=session,
-            json_body={"provider": provider, "reference": reference},
+            json_body=body,
         )
 
     async def get_unlocked_connections(

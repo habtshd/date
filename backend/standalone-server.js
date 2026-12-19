@@ -1885,10 +1885,26 @@ app.post('/api/v1/connections/:id/pay', async (req, res) => {
     });
   }
 
+  // A connection can only be unlocked with the transaction reference from a real receipt.
+  const receiptRef = req.body?.reference ? String(req.body.reference).trim() : '';
+  const receiptKey = normalizeReceiptRef(receiptRef);
+  if (!receiptKey) {
+    return res.status(400).json({
+      success: false,
+      error: 'RECEIPT_REQUIRED',
+      message: 'Please send your payment receipt or its transaction reference.',
+    });
+  }
+  if (findConnectionByReceiptRef(receiptKey) || findPaymentByReceiptRef(receiptKey)) {
+    console.warn(`[PAYMENT REJECTED] Receipt ${receiptRef} already used (connection ${connReq.id})`);
+    return res.status(409).json(RECEIPT_ALREADY_USED);
+  }
+
   // Complete verified payment (Step 5 & 6)
   connReq.status = 'PAID';
   connReq.paymentProvider = req.body?.provider || 'TELEBIRR';
-  connReq.paymentReference = req.body?.reference || `PAY-${Date.now()}`;
+  connReq.paymentReference = receiptRef;
+  connReq.paymentReceiptBank = req.body?.receiptBank ? String(req.body.receiptBank) : null;
   connReq.paidAt = new Date().toISOString();
 
   // Create mutual unlocked contact and active conversation
@@ -2227,6 +2243,21 @@ function findPaymentByReceiptRef(receiptKey) {
   return null;
 }
 
+// Connection unlocks store their receipt on the request itself (paymentReference).
+function findConnectionByReceiptRef(receiptKey) {
+  if (!receiptKey) return null;
+  for (const cr of state.connectionRequests.values()) {
+    if (cr.status === 'PAID' && normalizeReceiptRef(cr.paymentReference) === receiptKey) return cr;
+  }
+  return null;
+}
+
+const RECEIPT_ALREADY_USED = {
+  success: false,
+  error: 'RECEIPT_ALREADY_USED',
+  message: 'This receipt has already been used for another payment. Please send the receipt for your new payment.',
+};
+
 // Payments: Telebirr, CBE Birr, Chapa Gateways
 app.post(
   [
@@ -2251,7 +2282,20 @@ app.post(
     const userTxnRef = req.body?.transactionRef ? String(req.body.transactionRef).trim() : '';
     const receiptKey = normalizeReceiptRef(userTxnRef);
 
+    // Manual bank/wallet transfers can only be confirmed with the receipt's transaction reference.
+    if (provider === 'MANUAL' && !receiptKey) {
+      return res.status(400).json({
+        success: false,
+        error: 'RECEIPT_REQUIRED',
+        message: 'Please send your payment receipt or its transaction reference.',
+      });
+    }
+
     // A bank/Telebirr receipt reference can only ever pay for one conversation.
+    if (receiptKey && findConnectionByReceiptRef(receiptKey)) {
+      console.warn(`[PAYMENT REJECTED] Receipt ${userTxnRef} already used for a connection unlock`);
+      return res.status(409).json(RECEIPT_ALREADY_USED);
+    }
     if (receiptKey) {
       const used = findPaymentByReceiptRef(receiptKey);
       if (used) {
@@ -2270,11 +2314,7 @@ app.post(
           });
         }
         console.warn(`[PAYMENT REJECTED] Receipt ${userTxnRef} already used (payment ${used.paymentId})`);
-        return res.status(409).json({
-          success: false,
-          error: 'RECEIPT_ALREADY_USED',
-          message: 'This receipt has already been used for another payment. Please send the receipt for your new payment.',
-        });
+        return res.status(409).json(RECEIPT_ALREADY_USED);
       }
     }
 

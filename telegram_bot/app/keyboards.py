@@ -493,7 +493,6 @@ def manual_accounts_keyboard(accounts: list[dict[str, Any]]) -> InlineKeyboardMa
         num = str(acc.get("accountNumber") or "")
         if num:
             rows.append([ibtn(f"Copy {bank}: {num}", copy_text=num, emoji="🏦", style="primary")])
-    rows.append([ibtn("Confirm Payment Now", "pay:manual_quick", emoji="✅", style="success")])
     rows.append([ibtn("Cancel", "nav:chats", emoji="❌", style="danger")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

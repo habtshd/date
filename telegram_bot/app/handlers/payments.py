@@ -20,7 +20,7 @@ from ..config import Settings
 from ..constants import EFFECT_CONFETTI
 from ..formatters import normalize_ethiopian_phone, pe
 from ..keyboards import back_to_menu_row, ibtn, manual_accounts_keyboard
-from ..receipt_qr import ReceiptQrError, decode_receipt_qr_from_image
+from ..receipt_qr import ReceiptQrError, clean_typed_reference, decode_receipt_qr_from_image
 from ..states import PaymentStates
 from ..storage import SessionStore
 from .helpers import ensure_user_ready, handle_api_error, rich_answer
@@ -145,30 +145,13 @@ async def process_payment_phone(
     await _complete_payment(message, state, store, api, session, conv_id, provider, phone=phone)
 
 
-@router.callback_query(PaymentStates.waiting_for_manual_ref, F.data == "pay:manual_quick")
-async def cb_manual_quick(
-    callback: CallbackQuery,
-    state: FSMContext,
-    store: SessionStore,
-    api: BackendApiClient,
-) -> None:
-    session = await ensure_user_ready(callback, store, api)
-    if not session or not callback.message:
-        return
-    data = await state.get_data()
-    conv_id = str(data.get("pay_conversation_id") or "")
-    await _complete_payment(
-        callback.message,
-        state,
-        store,
-        api,
-        session,
-        conv_id,
-        "MANUAL",
-        phone=session.phone_number,
-        txn_ref=None,
+@router.callback_query(F.data == "pay:manual_quick")
+async def cb_manual_quick_removed(callback: CallbackQuery) -> None:
+    """Old 'Confirm Payment Now' buttons still in chats: a receipt is now required."""
+    await callback.answer(
+        "Please send a screenshot of your payment receipt, or type the transaction reference.",
+        show_alert=True,
     )
-    await callback.answer("Confirmed!")
 
 
 @router.message(PaymentStates.waiting_for_manual_ref, F.text)
@@ -181,8 +164,19 @@ async def process_manual_ref(
     session = await ensure_user_ready(message, store, api)
     if not session:
         return
-    raw = (message.text or "").strip()
-    txn_ref = None if raw.lower() in ("confirm", "ok", "done") else raw
+    txn_ref = clean_typed_reference(message.text or "")
+    if not txn_ref:
+        await rich_answer(
+            message,
+            f"{pe('🧾')} <b>Receipt Required</b>\n\n"
+            "<blockquote>Send a <b>screenshot of your payment receipt</b> (the bot reads its QR code), "
+            "or type the <b>transaction reference</b> from it, e.g. <code>FT25123ABCDE</code>.\n"
+            "እባክዎ የክፍያ ደረሰኝዎን ፎቶ ወይም የግብይት ቁጥሩን ይላኩ።</blockquote>",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[[ibtn("Cancel", "nav:chats", emoji="❌", style="danger")]]
+            ),
+        )
+        return
     data = await state.get_data()
     conv_id = str(data.get("pay_conversation_id") or "")
     await _complete_payment(

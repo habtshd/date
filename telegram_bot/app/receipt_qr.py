@@ -154,6 +154,14 @@ def parse_receipt_qr(text: str) -> ReceiptQrData:
     )
 
 
+def clean_typed_reference(text: str) -> Optional[str]:
+    """Return a transaction reference the user typed, or None if it doesn't look like one."""
+    value = (text or "").strip()
+    if not _REF_RE.match(value) or not any(ch.isdigit() for ch in value):
+        return None
+    return value
+
+
 def decode_receipt_qr_from_image(image_bytes: bytes) -> ReceiptQrData:
     """Find the QR on a receipt screenshot and read the bank and transaction reference."""
     try:

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from html import escape
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
@@ -21,6 +22,8 @@ from ..keyboards import (
     photo_permission_ask_keyboard,
     photo_permission_respond_keyboard,
 )
+from ..receipt_qr import ReceiptQrError, clean_typed_reference, decode_receipt_qr_from_image
+from ..states import PaymentStates
 from ..storage import SessionStore
 from .helpers import (
     ensure_user_ready,
@@ -383,6 +386,7 @@ async def cb_conn_block(
 @router.callback_query(F.data.startswith("conn:pay:"))
 async def cb_conn_payment_screen(
     callback: CallbackQuery,
+    state: FSMContext,
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
@@ -394,6 +398,8 @@ async def cb_conn_payment_screen(
     req_id = callback.data.split(":", 2)[2]
     ref = f"CR-{req_id.split('-')[-1].upper()}"
     lang = session.language or "en"
+    await state.set_state(PaymentStates.waiting_for_conn_receipt)
+    await state.update_data(conn_pay_request_id=req_id)
 
     payment_text = (
         f"{pe('💳')} <b>Connection Unlocking Payment</b>\n\n"
@@ -404,11 +410,13 @@ async def cb_conn_payment_screen(
         "• <b>Telebirr:</b> <code>0911223344</code> (Agar Match)\n"
         "• <b>CBE Birr / CBE:</b> <code>1000123456789</code>\n"
         "• You can pay from <b>any Ethiopian bank app</b> (CBE, Abyssinia, Awash, Dashen…).\n\n"
+        f"{pe('🧾')} After paying, send a <b>screenshot of your receipt</b> (the bot reads its QR code), "
+        "or type the <b>transaction reference</b>.\n"
+        "ከከፈሉ በኋላ የደረሰኙን ፎቶ (QR ያለበትን) ወይም የግብይት ቁጥሩን ይላኩ።\n\n"
         "<blockquote>This payment unlocks authorized mutual contact information exchange. Never charge for declined requests.</blockquote>"
     )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
-            [ibtn("Verify & Unlock Contact", f"conn:pay_confirm:{req_id}", emoji="✅", style="success")],
             [ibtn(tr_label("Cancel", lang), f"conn:cancel_pay:{req_id}", emoji="❌", style="danger")],
         ]
     )
@@ -417,50 +425,151 @@ async def cb_conn_payment_screen(
 
 
 @router.callback_query(F.data.startswith("conn:pay_confirm:"))
-async def cb_conn_pay_confirm(
-    callback: CallbackQuery,
+async def cb_conn_pay_confirm_removed(callback: CallbackQuery) -> None:
+    """Old 'Verify & Unlock Contact' buttons still in chats: a receipt is now required."""
+    await callback.answer(
+        "Please send a screenshot of your payment receipt, or type the transaction reference.",
+        show_alert=True,
+    )
+
+
+async def _unlock_connection(
+    message: Message,
+    state: FSMContext,
     store: SessionStore,
     api: BackendApiClient,
+    session,
+    reference: str,
+    receipt_bank: str | None = None,
 ) -> None:
-    """Step 5 & 6: Payment verification & Reveal contact information."""
-    session = await ensure_user_ready(callback, store, api)
-    if not session or not callback.message:
+    """Step 5 & 6: Send the receipt reference to the backend and reveal contact information."""
+    data = await state.get_data()
+    req_id = str(data.get("conn_pay_request_id") or "")
+    lang = session.language or "en"
+    if not req_id:
+        await state.clear()
+        await message.answer("⚠️ This payment session expired. Open your matches and tap Continue to Payment again.")
+        return
+    try:
+        res = await api.pay_connection_request(
+            session, req_id, provider="MANUAL", reference=reference, receipt_bank=receipt_bank
+        )
+    except ApiError as exc:
+        if exc.code in ("RECEIPT_ALREADY_USED", "RECEIPT_REQUIRED"):
+            # Stay on the receipt step so the user can send the right receipt.
+            await rich_answer(
+                message,
+                f"{pe('⚠️')} <b>Receipt Not Accepted</b>\n\n<blockquote>{escape(exc.message)}\n"
+                "ይህ ደረሰኝ አልተቀበለም። እባክዎ የዚህን ክፍያ ደረሰኝ ይላኩ።</blockquote>",
+                reply_markup=InlineKeyboardMarkup(
+                    inline_keyboard=[[ibtn(tr_label("Cancel", lang), f"conn:cancel_pay:{req_id}", emoji="❌", style="danger")]]
+                ),
+            )
+            return
+        await handle_api_error(message, exc, store, state)
         return
 
-    req_id = callback.data.split(":", 2)[2]
-    lang = session.language or "en"
-    try:
-        res = await api.pay_connection_request(session, req_id, provider="TELEBIRR", reference=f"TX-{req_id}")
-        contact = res.get("unlockedContact") or {}
-        other_tg = contact.get("receiverTelegramUsername") or contact.get("senderTelegramUsername") or "Active Member"
-        other_phone = contact.get("receiverPhone") or contact.get("senderPhone") or "+251911223344"
+    await state.clear()
+    contact = res.get("unlockedContact") or {}
+    other_tg = contact.get("receiverTelegramUsername") or contact.get("senderTelegramUsername") or "Active Member"
+    other_phone = contact.get("receiverPhone") or contact.get("senderPhone") or "+251911223344"
+    paid_via = f"• <b>Paid via:</b> {escape(receipt_bank)}\n" if receipt_bank else ""
 
-        success_text = (
-            f"🎉 <b>Your connection is now unlocked!</b>\n\n"
-            "You have both agreed to connect.\n\n"
-            "Here is the contact information that the other person has authorized you to receive:\n\n"
-            f"• <b>Telegram:</b> @{escape(str(other_tg))}\n"
-            f"• <b>Phone:</b> <code>{escape(str(other_phone))}</code>\n\n"
-            "<blockquote>Private photographs remain protected unless explicit permission is requested and granted.</blockquote>\n\n"
-            "<i>Wishing you meaningful conversations!</i>"
+    success_text = (
+        f"🎉 <b>Your connection is now unlocked!</b>\n\n"
+        "You have both agreed to connect.\n\n"
+        f"{paid_via}• <b>Receipt:</b> <code>{escape(reference)}</code>\n\n"
+        "Here is the contact information that the other person has authorized you to receive:\n\n"
+        f"• <b>Telegram:</b> @{escape(str(other_tg))}\n"
+        f"• <b>Phone:</b> <code>{escape(str(other_phone))}</code>\n\n"
+        "<blockquote>Private photographs remain protected unless explicit permission is requested and granted.</blockquote>\n\n"
+        "<i>Wishing you meaningful conversations!</i>"
+    )
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [ibtn("Open Private Chat", f"chat:open:conv-{req_id}", emoji="💬", style="success")],
+            [ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary")],
+        ]
+    )
+    await rich_answer(message, success_text, reply_markup=kb)
+
+
+async def _conn_receipt_image(
+    message: Message,
+    state: FSMContext,
+    bot: Bot,
+    store: SessionStore,
+    api: BackendApiClient,
+    file_id: str,
+) -> None:
+    session = await ensure_user_ready(message, store, api)
+    if not session:
+        return
+    file = await bot.get_file(file_id)
+    buf = await bot.download_file(file.file_path)
+    image_bytes = buf.read()
+    try:
+        receipt = await asyncio.to_thread(decode_receipt_qr_from_image, image_bytes)
+    except ReceiptQrError as exc:
+        await rich_answer(
+            message,
+            f"❌ <b>Could Not Read Your Receipt</b>\n\n<blockquote>{escape(str(exc))}</blockquote>\n\n"
+            "Send a clearer screenshot (or send it as a File), or type the transaction reference.",
         )
-        kb = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [ibtn("Open Private Chat", f"chat:open:conv-{req_id}", emoji="💬", style="success")],
-                [ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary")],
-            ]
+        return
+    finally:
+        del image_bytes
+    await _unlock_connection(message, state, store, api, session, receipt.reference, receipt.bank)
+
+
+@router.message(PaymentStates.waiting_for_conn_receipt, F.photo)
+async def conn_receipt_photo(
+    message: Message, state: FSMContext, bot: Bot, store: SessionStore, api: BackendApiClient
+) -> None:
+    if message.photo:
+        await _conn_receipt_image(message, state, bot, store, api, message.photo[-1].file_id)
+
+
+@router.message(PaymentStates.waiting_for_conn_receipt, F.document)
+async def conn_receipt_document(
+    message: Message, state: FSMContext, bot: Bot, store: SessionStore, api: BackendApiClient
+) -> None:
+    if not message.document:
+        return
+    if not (message.document.mime_type or "").lower().startswith("image/"):
+        await message.answer("⚠️ Please send the receipt as a photo or image (JPG/PNG).")
+        return
+    await _conn_receipt_image(message, state, bot, store, api, message.document.file_id)
+
+
+@router.message(PaymentStates.waiting_for_conn_receipt, F.text)
+async def conn_receipt_text(
+    message: Message, state: FSMContext, store: SessionStore, api: BackendApiClient
+) -> None:
+    session = await ensure_user_ready(message, store, api)
+    if not session:
+        return
+    reference = clean_typed_reference(message.text or "")
+    if not reference:
+        await rich_answer(
+            message,
+            f"{pe('🧾')} <b>Receipt Required</b>\n\n"
+            "<blockquote>Send a <b>screenshot of your payment receipt</b>, or type the "
+            "<b>transaction reference</b> from it, e.g. <code>FT25123ABCDE</code>.\n"
+            "እባክዎ የክፍያ ደረሰኝዎን ፎቶ ወይም የግብይት ቁጥሩን ይላኩ።</blockquote>",
         )
-        await rich_answer(callback.message, success_text, reply_markup=kb)
-        await callback.answer("Connection unlocked! 🎉", show_alert=True)
-    except ApiError as exc:
-        await handle_api_error(callback, exc, store)
+        return
+    await _unlock_connection(message, state, store, api, session, reference)
 
 
 @router.callback_query(F.data.startswith("conn:cancel_pay:"))
 async def cb_conn_cancel_pay(
     callback: CallbackQuery,
     store: SessionStore,
+    state: FSMContext | None = None,
 ) -> None:
+    if state is not None:
+        await state.clear()
     lang = "en"
     if callback.from_user:
         session = await store.get(callback.from_user.id)

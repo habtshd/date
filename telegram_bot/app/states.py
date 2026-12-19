@@ -61,6 +61,7 @@ class ChatStates(StatesGroup):
 class PaymentStates(StatesGroup):
     waiting_for_phone = State()
     waiting_for_manual_ref = State()
+    waiting_for_conn_receipt = State()
 
 
 class PostStates(StatesGroup):
