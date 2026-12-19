@@ -206,3 +206,72 @@ async def test_old_accept_button_after_payment_changes_nothing():
     assert "already connected" in cb.answer.call_args[0][0]
     cb.message.answer.assert_not_called()
     await store.close()
+
+
+@pytest.mark.asyncio
+async def test_deleting_account_removes_them_from_the_other_persons_connections():
+    from app.handlers.chat import delete_account_everywhere
+
+    store = await _store_with_user()
+    await _connect(store)  # 501 <-> 777 (cr-1)
+    await remember_connection(store, 777, request_id="cr-1", user_id="u1", name="Abel",
+                              telegram_username="abel", phone="+251900000001", telegram_id=501)
+    sess = await store.get(501)
+    api = MagicMock(spec=BackendApiClient)
+    api.delete_account = AsyncMock(return_value={"success": True, "affected": [
+        {"requestId": "cr-1", "otherTelegramId": "777", "wasConnected": True}]})
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+    await delete_account_everywhere(bot, store, api, sess)
+
+    assert (await store.get(777)).connections == []  # phone/username gone from their list
+    assert bot.send_message.await_count == 1  # one note, not one per source
+    assert bot.send_message.call_args.kwargs["chat_id"] == 777
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_payment_screen_refuses_when_already_connected():
+    from app.handlers import matches
+
+    store = await _store_with_user()
+    await _connect(store, other_user="u2", req="cr-old")
+    sess = await store.get(501)
+    api = MagicMock(spec=BackendApiClient)
+    api.get_sent_connection_requests = AsyncMock(
+        return_value=[{"id": "cr-new", "status": "ACCEPTED", "receiverId": "u2"}]
+    )
+    state = MagicMock()
+    state.set_state = AsyncMock()
+    state.update_data = AsyncMock()
+    cb = MagicMock()
+    cb.data = "conn:pay:cr-new"
+    cb.message = MagicMock()
+    cb.message.answer = AsyncMock()
+    cb.answer = AsyncMock()
+    with patch.object(matches, "ensure_user_ready", AsyncMock(return_value=sess)):
+        await matches.cb_conn_payment_screen(cb, state, store, api)
+    state.set_state.assert_not_awaited()  # no payment screen
+    assert "already connected" in cb.answer.call_args.args[0]
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_live_update_listener_gives_up_when_backend_has_no_socket():
+    from app import ws_listener
+
+    store = await _store_with_user()
+    mgr = ws_listener.WebSocketManager("ws://nowhere/ws", store, enabled=True)
+    mgr.attach_bot(MagicMock())
+    attempts = []
+
+    def failing_connect(*args, **kwargs):
+        attempts.append(1)
+        raise OSError("no socket here")
+
+    with patch.object(ws_listener.websockets, "connect", failing_connect), patch.object(
+        ws_listener.asyncio, "sleep", AsyncMock()
+    ):
+        await mgr._listen_loop(501)  # returns instead of retrying forever
+    assert len(attempts) == ws_listener.WebSocketManager.MAX_FAILED_CONNECTS
+    await store.close()

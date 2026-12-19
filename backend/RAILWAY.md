@@ -44,5 +44,5 @@ curl https://<your-service>.up.railway.app/health
   Wire an SMS provider before launch.
 - **State:** much of the app state is held in process memory and hydrated from Postgres.
   Restarts can drop in-flight state that was not persisted.
-- The Telegram bot and the web/admin front ends are separate services. They are not
+- The Telegram bot is a separate service. They are not
   covered by this config.

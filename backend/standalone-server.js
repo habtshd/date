@@ -14,12 +14,45 @@ process.on('unhandledRejection', (reason, promise) => {
 });
 
 const app = express();
+
+// Logs only show the last 4 digits of a phone number.
+function maskPhone(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length >= 4 ? `***${digits.slice(-4)}` : '***';
+}
 const PORT = process.env.PORT || 3001;
 
 app.use(cors({ origin: '*' }));
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ limit: '50mb', extended: true }));
-app.use(express.raw({ type: '*/*', limit: '50mb' }));
+// Size limits: photos come as base64 JSON (about 1.33x the file size), so 12 MB fits a 9 MB photo.
+// Raw bodies are only needed for direct photo uploads.
+app.use(express.json({ limit: '12mb' }));
+app.use(express.urlencoded({ limit: '1mb', extended: true }));
+app.use('/upload', express.raw({ type: '*/*', limit: '10mb' }));
+
+// Telegram IDs let people find and message each other directly, skipping the paid unlock.
+// Only the bot (which sends notifications) may receive them; every other reply has them removed.
+const TELEGRAM_ID_KEYS = new Set([
+  'telegramId', 'telegram_id', 'telegramUserId', 'senderTelegramId', 'receiverTelegramId',
+  'otherTelegramId', 'ownerTelegramId', 'requesterTelegramId',
+]);
+function withoutTelegramIds(value, depth = 0) {
+  if (depth > 12 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((v) => withoutTelegramIds(v, depth + 1));
+  if (value instanceof Date || Buffer.isBuffer(value)) return value;
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (TELEGRAM_ID_KEYS.has(k)) continue;
+    out[k] = withoutTelegramIds(v, depth + 1);
+  }
+  return out;
+}
+app.use((req, res, next) => {
+  if (!isBotRequest(req)) {
+    const sendJson = res.json.bind(res);
+    res.json = (body) => sendJson(withoutTelegramIds(body));
+  }
+  next();
+});
 
 // Route rewrite middleware: rewrite /discovery, /matches, /posts to /api/v1/*
 app.use((req, res, next) => {
@@ -127,6 +160,9 @@ function verifyUserToken(token) {
 // Bot-only login routes: the Telegram bot proves itself with a shared secret header,
 // so nobody else can get a token just by sending someone's Telegram ID.
 const BOT_API_SECRET = process.env.BOT_API_SECRET || '';
+if ((process.env.NODE_ENV === 'production' || process.env.RAILWAY_ENVIRONMENT) && ['admin123', '1234', '0000', '123456'].includes(String(process.env.ADMIN_PIN || ''))) {
+  throw new Error('ADMIN_PIN is a default/guessable value. Set a long, unique ADMIN_PIN in production.');
+}
 if (!BOT_API_SECRET) {
   if (process.env.NODE_ENV === 'production' || process.env.RAILWAY_ENVIRONMENT) {
     throw new Error('BOT_API_SECRET must be set in production (the bot sends it on every request).');
@@ -350,20 +386,76 @@ app.get(['/game', '/games'], (req, res) => {
   res.sendFile(path.resolve(__dirname, 'public', 'game.html'));
 });
 
+// Telegram signs the Mini App launch data with the bot token. A score only counts for a
+// Telegram account when that signature checks out; anything else is saved as a guest.
+function verifyTelegramInitData(initData) {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN || '';
+  if (!botToken || !initData || typeof initData !== 'string' || initData.length > 4096) return null;
+  try {
+    const params = new URLSearchParams(initData);
+    const hash = params.get('hash') || '';
+    params.delete('hash');
+    const checkString = Array.from(params.entries())
+      .map(([k, v]) => `${k}=${v}`)
+      .sort()
+      .join('\n');
+    const crypto = require('crypto');
+    const secret = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
+    const expected = crypto.createHmac('sha256', secret).update(checkString).digest('hex');
+    if (hash.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(expected))) return null;
+    const authDate = Number(params.get('auth_date') || 0);
+    if (!authDate || Date.now() / 1000 - authDate > 24 * 60 * 60) return null;
+    const user = JSON.parse(params.get('user') || 'null');
+    return user && user.id ? user : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+const GAME_SCORE_WINDOW_MS = 60 * 1000;
+const GAME_SCORES_PER_WINDOW = 20;
+const gameScoreHits = new Map();
+function tooManyGameScores(key) {
+  const now = Date.now();
+  const hits = (gameScoreHits.get(key) || []).filter((t) => now - t < GAME_SCORE_WINDOW_MS);
+  hits.push(now);
+  gameScoreHits.set(key, hits);
+  if (gameScoreHits.size > 5000) {
+    for (const [k, v] of gameScoreHits) if (!v.some((t) => now - t < GAME_SCORE_WINDOW_MS)) gameScoreHits.delete(k);
+  }
+  return hits.length > GAME_SCORES_PER_WINDOW;
+}
+
 app.post('/api/v1/games/score', async (req, res) => {
-  const { playerId, telegramId, playerName, game, points } = req.body || {};
-  const pts = Math.max(0, Math.min(5000, Number(points || 0)));
-  const pid = String(playerId || telegramId || 'guest');
+  const { playerId, game, points, initData } = req.body || {};
+  const tgUser = verifyTelegramInitData(initData);
+  let pid;
+  let name;
+  let tgId = null;
+  if (tgUser) {
+    pid = String(tgUser.id);
+    tgId = String(tgUser.id);
+    name = String(tgUser.first_name || 'Member').slice(0, 40) + (tgUser.username ? ` (@${String(tgUser.username).slice(0, 32)})` : '');
+  } else {
+    // Guests can't claim a Telegram account's row on the leaderboard.
+    const raw = String(playerId || '').replace(/[^a-z0-9-]/gi, '').slice(0, 24);
+    pid = raw.startsWith('guest-') ? raw : 'guest-anon';
+    name = 'Guest Player';
+  }
+  if (tooManyGameScores(`${pid}|${clientAddress(req)}`)) {
+    return res.status(429).json({ success: false, error: 'TOO_MANY_SCORES', message: 'Slow down a little.' });
+  }
+  const pts = Math.max(0, Math.min(5000, Math.floor(Number(points) || 0)));
   const saved = await neonDb
     .saveGameScore({
       playerId: pid,
-      telegramId: telegramId || null,
-      playerName: playerName || 'Member',
-      game: game || 'arcade',
+      telegramId: tgId,
+      playerName: name,
+      game: String(game || 'arcade').replace(/[^a-z0-9_-]/gi, '').slice(0, 24) || 'arcade',
       points: pts,
     })
     .catch(() => null);
-  res.json({ success: true, score: saved });
+  res.json({ success: true, score: saved ? { ...saved, telegramId: undefined } : null });
 });
 
 app.get('/api/v1/games/leaderboard', async (req, res) => {
@@ -573,7 +665,7 @@ app.post(['/api/v1/auth/telegram-verify', '/api/v1/auth/telegram-contact-verify'
 
   persistAsync('telegram-verify upsertUser', neonDb.upsertUser(user));
 
-  console.log(`[AUTH] Telegram contact verified for ${phoneNumber} (User: ${user.id}, TG: ${tgId || 'unknown'})`);
+  console.log(`[AUTH] Telegram contact verified for ${maskPhone(phoneNumber)} (User: ${user.id})`);
   const token = signUserToken(user.id);
   const lockedGender = getLockedFaydaGender(user.id);
   res.json({
@@ -620,7 +712,7 @@ app.post('/api/v1/auth/verify-otp', async (req, res) => {
     });
   }
   forgetOtp(phoneNumber);
-  console.log(`[AUTH] Verified OTP for ${phoneNumber}`);
+  console.log(`[AUTH] Verified OTP for ${maskPhone(phoneNumber)}`);
 
   let user = Array.from(state.users.values()).find(
     (u) => (tgId && String(u.telegramId) === String(tgId)) || u.phoneNumber === phoneNumber
@@ -1818,6 +1910,9 @@ app.post('/api/v1/connections/request/:targetUserId', async (req, res) => {
   if (senderId === targetUserId) {
     return res.status(400).json({ success: false, error: 'CANNOT_REQUEST_SELF', message: 'You cannot connect with your own profile.' });
   }
+  if (!targetUserId || !state.users.has(targetUserId)) {
+    return res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'This member is no longer available.' });
+  }
 
   const myBlocks = state.blocks.get(senderId) || new Set();
   const targetBlocks = state.blocks.get(targetUserId) || new Set();
@@ -2250,6 +2345,20 @@ app.get('/api/v1/photos/privacy', (req, res) => {
 app.post('/api/v1/photos/permissions/request/:ownerId', async (req, res) => {
   const requesterId = getAuthUserId(req);
   const ownerId = req.params.ownerId;
+  if (!requesterId) return res.status(401).json({ success: false, error: 'UNAUTHORIZED', message: 'Login required.' });
+  if (!state.users.get(requesterId)?.isVerified) {
+    return res.status(403).json({ success: false, error: 'VERIFICATION_REQUIRED', message: 'Please verify your Fayda ID before requesting private photos.' });
+  }
+  if (!ownerId || ownerId === requesterId || !state.users.has(ownerId)) {
+    return res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'Member not found.' });
+  }
+  // One open request per person, so nobody can flood someone with requests.
+  const pending = Array.from(state.photoPermissions.values()).find(
+    (x) => x.ownerId === ownerId && x.requesterId === requesterId && x.status === 'PENDING'
+  );
+  if (pending) {
+    return res.status(409).json({ success: false, error: 'ALREADY_REQUESTED', message: 'You already asked to see these photos. Please wait for their answer.' });
+  }
 
   const permId = `pp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const perm = {
@@ -2260,8 +2369,7 @@ app.post('/api/v1/photos/permissions/request/:ownerId', async (req, res) => {
     createdAt: new Date().toISOString(),
   };
   state.photoPermissions.set(permId, perm);
-  // Requesting to see owner's photo implicitly permits the owner to see the requester's photo
-  grantPhotoPermission(requesterId, ownerId);
+  // Asking to see someone's private photo does not share your own: that stays your choice.
   scheduleLocalDbSave();
   await neonDb.upsertPhotoPermission(perm).catch(() => {});
   const ownerUser = state.users.get(ownerId);
@@ -2271,8 +2379,9 @@ app.post('/api/v1/photos/permissions/request/:ownerId', async (req, res) => {
     message: 'Permission requested to view private photos.',
     permission: {
       ...perm,
-      ownerTelegramId: ownerUser?.telegramId || null,
-      requesterTelegramId: requesterUser?.telegramId || null,
+      // Telegram IDs only go to the bot (it sends the notification).
+      ownerTelegramId: isBotRequest(req) ? ownerUser?.telegramId || null : null,
+      requesterTelegramId: isBotRequest(req) ? requesterUser?.telegramId || null : null,
     },
   });
 });
@@ -2347,7 +2456,45 @@ app.get('/api/v1/photos/permissions/:ownerId/status', (req, res) => {
 // Delete Account (Section 10 & 14)
 app.delete('/api/v1/account', async (req, res) => {
   const userId = getAuthUserId(req);
+  const affected = [];
   if (userId) {
+    // End every connection and open interest with this person. The receipt reference is
+    // kept (so it can't be reused) but their contact details go.
+    for (const cr of state.connectionRequests.values()) {
+      if (cr.senderId !== userId && cr.receiverId !== userId) continue;
+      const otherId = cr.senderId === userId ? cr.receiverId : cr.senderId;
+      if (['PENDING', 'ACCEPTED', 'PAID'].includes(cr.status)) {
+        affected.push({ requestId: cr.id, otherUserId: otherId, otherTelegramId: resolveUserTelegramId(otherId), wasConnected: cr.status === 'PAID' });
+        cr.status = 'ACCOUNT_DELETED';
+        cr.endedAt = new Date().toISOString();
+      }
+      const gone = cr.senderId === userId
+        ? ['senderName', 'senderTelegramId', 'senderUsername', 'senderPhone']
+        : ['targetName', 'receiverTelegramId', 'receiverUsername', 'receiverPhone'];
+      for (const k of gone) if (k in cr) cr[k] = null;
+      if (cr.unlockedContact) cr.unlockedContact = null;
+      await neonDb.upsertConnectionRequest(cr).catch(() => {});
+    }
+    // Conversations hold both people's phone numbers: remove the ones with this person.
+    for (const [convId, conv] of state.conversations.entries()) {
+      if (conversationMemberIds(conv).has(userId)) {
+        state.conversations.delete(convId);
+        state.messages.delete(convId);
+      }
+    }
+    for (const [permId, perm] of state.photoPermissions.entries()) {
+      if (perm.ownerId === userId || perm.requesterId === userId) state.photoPermissions.delete(permId);
+    }
+    for (const a of affected) {
+      if (a.wasConnected) {
+        addNotification(a.otherUserId, {
+          type: 'CONNECTION_ENDED',
+          title: 'Connection Ended',
+          body: 'A member you were connected with deleted their account.',
+          data: { requestId: a.requestId },
+        });
+      }
+    }
     await neonDb.deleteUserAccount(userId).catch((err) => console.error('[DELETE ACCOUNT] Neon error:', err.message));
     state.users.delete(userId);
     state.profiles.delete(userId);
@@ -2358,7 +2505,12 @@ app.delete('/api/v1/account', async (req, res) => {
     saveLocalDbNow();
     console.log(`[ACCOUNT DELETED] User ${userId} removed from memory, local DB, Neon DB, and S3.`);
   }
-  res.json({ success: true, message: 'Your account and personal data have been completely deleted.' });
+  res.json({
+    success: true,
+    message: 'Your account and personal data have been completely deleted.',
+    // For the bot: whose Connections list to update.
+    affected: isBotRequest(req) ? affected : affected.map(({ requestId, wasConnected }) => ({ requestId, wasConnected })),
+  });
 });
 
 // Matches list
@@ -2693,8 +2845,26 @@ app.post('/api/v1/notifications/read-all', (req, res) => {
 // Community Posts / Ideas API
 let posts = [];
 
+// Posts: members only. The author's photo follows their privacy setting, and likes are per person.
+function postForViewer(post, viewerId) {
+  const viewerVerified = Boolean(state.users.get(viewerId)?.isVerified);
+  const author = state.profiles.get(post.authorId) || {};
+  const vis = String(state.photoPrivacy.get(post.authorId) || author.photoVisibility || 'PUBLIC').toUpperCase();
+  const canSeePhoto = viewerVerified && (vis !== 'PRIVATE' || hasPhotoPermission(post.authorId, viewerId) || post.authorId === viewerId);
+  const likedBy = Array.isArray(post.likedBy) ? post.likedBy : [];
+  const { likedBy: _omit, ...rest } = post;
+  return {
+    ...rest,
+    authorPhotoUrl: canSeePhoto ? (author.primaryPhoto?.url || author.photos?.[0]?.url || '') : '',
+    likesCount: Math.max(Number(post.likesCount) || 0, likedBy.length),
+    isLiked: likedBy.includes(viewerId),
+  };
+}
+
 app.get('/api/v1/posts', (req, res) => {
-  res.json({ posts });
+  const viewerId = getAuthUserId(req);
+  if (!viewerId) return res.status(401).json({ success: false, error: 'UNAUTHORIZED', message: 'Login required.' });
+  res.json({ posts: posts.map((p) => postForViewer(p, viewerId)) });
 });
 
 app.post('/api/v1/posts', async (req, res) => {
@@ -2727,23 +2897,37 @@ app.post('/api/v1/posts', async (req, res) => {
     imageStorageKey,
     imageUrl: finalImageUrl,
     likesCount: 0,
+    likedBy: [],
     isLiked: false,
     createdAt: new Date().toISOString(),
   };
   posts.unshift(newPost);
   await neonDb.upsertPost(newPost).catch(() => {});
-  res.status(201).json({ post: newPost });
+  res.status(201).json({ post: postForViewer(newPost, userId) });
 });
 
 app.post('/api/v1/posts/:id/like', async (req, res) => {
+  const viewerId = getAuthUserId(req);
+  if (!viewerId) return res.status(401).json({ success: false, error: 'UNAUTHORIZED', message: 'Login required.' });
   const post = posts.find((p) => p.id === req.params.id);
   if (!post) {
     return res.status(404).json({ error: 'Post not found' });
   }
-  post.isLiked = !post.isLiked;
-  post.likesCount += post.isLiked ? 1 : -1;
+  // Each person's like is their own: toggling only adds or removes *their* like.
+  // (The database keeps only the total, so the count is adjusted rather than recomputed.)
+  const likedBy = new Set(Array.isArray(post.likedBy) ? post.likedBy : []);
+  const base = Number(post.likesCount) || 0;
+  if (likedBy.has(viewerId)) {
+    likedBy.delete(viewerId);
+    post.likesCount = Math.max(0, base - 1);
+  } else {
+    likedBy.add(viewerId);
+    post.likesCount = base + 1;
+  }
+  post.likedBy = Array.from(likedBy);
+  delete post.isLiked;
   await neonDb.upsertPost(post).catch(() => {});
-  res.json({ success: true, isLiked: post.isLiked, likesCount: post.likesCount });
+  res.json({ success: true, isLiked: likedBy.has(viewerId), likesCount: post.likesCount });
 });
 
 // Safety: Blocks & Reports
@@ -2779,15 +2963,31 @@ app.delete('/api/v1/blocks/:userId', async (req, res) => {
   res.json({ success: true });
 });
 
+const REPORTS_PER_DAY = 10;
 app.post('/api/v1/reports', async (req, res) => {
-  const reporterId = getAuthUserId(req) || null;
+  const reporterId = getAuthUserId(req);
+  if (!reporterId || !state.users.has(reporterId)) {
+    return res.status(401).json({ success: false, error: 'UNAUTHORIZED', message: 'Login required.' });
+  }
+  const reportedUserId = String(req.body?.reportedUserId || '');
+  if (!reportedUserId || reportedUserId === reporterId || !state.users.has(reportedUserId)) {
+    return res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'Member not found.' });
+  }
+  const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+  const recent = state.reports.filter((r) => r.reporterId === reporterId && Date.parse(r.createdAt) > dayAgo);
+  if (recent.some((r) => r.reportedUserId === reportedUserId && r.status === 'PENDING')) {
+    return res.status(409).json({ success: false, error: 'ALREADY_REPORTED', message: 'You already reported this member. Our team will review it.' });
+  }
+  if (recent.length >= REPORTS_PER_DAY) {
+    return res.status(429).json({ success: false, error: 'TOO_MANY_REPORTS', message: 'You have sent many reports today. Please contact support.' });
+  }
   const report = {
     id: `rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     reporterId,
-    reportedUserId: req.body?.reportedUserId || 'unknown',
-    reason: req.body?.reason || 'OTHER',
-    description: req.body?.description || '',
-    conversationId: req.body?.conversationId || null,
+    reportedUserId,
+    reason: String(req.body?.reason || 'OTHER').slice(0, 40),
+    description: String(req.body?.description || '').slice(0, 1000),
+    conversationId: req.body?.conversationId ? String(req.body.conversationId).slice(0, 80) : null,
     status: 'PENDING',
     createdAt: new Date().toISOString(),
   };
@@ -2805,13 +3005,62 @@ app.use('/api/v1/admin', (req, res, next) => {
   return res.status(401).json({ success: false, error: 'ADMIN_AUTH_REQUIRED', message: 'Admin login required.' });
 });
 
+// Admin login lockout: the admin token opens everything, so the PIN must not be guessable.
+// 5 wrong PINs from one address -> that address waits 15 minutes. 20 wrong PINs from
+// anywhere within 15 minutes -> admin login pauses for everyone for 15 minutes (stops
+// guessing spread over many addresses).
+const ADMIN_LOCK_MS = 15 * 60 * 1000;
+const ADMIN_MAX_PER_ADDRESS = 5;
+const ADMIN_MAX_GLOBAL = 20;
+const adminFailures = new Map(); // address -> { count, firstAt, lockedUntil }
+let adminGlobalFailures = []; // timestamps
+let adminGlobalLockedUntil = 0;
+
+function clientAddress(req) {
+  // Railway's proxy appends the real client address last; earlier entries can be faked.
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
+  return fwd.length ? fwd[fwd.length - 1] : (req.ip || req.socket?.remoteAddress || 'unknown');
+}
+
+function pinsMatch(given, expected) {
+  const a = require('crypto').createHash('sha256').update(String(given)).digest();
+  const b = require('crypto').createHash('sha256').update(String(expected)).digest();
+  return require('crypto').timingSafeEqual(a, b);
+}
+
 app.post('/api/v1/admin/login', (req, res) => {
   const pin = String(req.body?.pin || req.body?.password || '').trim();
   const expectedPin = process.env.ADMIN_PIN || '';
   if (!expectedPin) return res.status(503).json({ success: false, message: 'Admin login is disabled: ADMIN_PIN is not set.' });
-  if (pin !== expectedPin) {
+  const now = Date.now();
+  const addr = clientAddress(req);
+  const rec = adminFailures.get(addr);
+  const lockedUntil = Math.max(rec?.lockedUntil || 0, adminGlobalLockedUntil);
+  if (lockedUntil > now) {
+    const minutes = Math.ceil((lockedUntil - now) / 60000);
+    return res.status(429).json({
+      success: false,
+      error: 'ADMIN_LOGIN_LOCKED',
+      message: `Too many wrong PINs. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`,
+    });
+  }
+  if (!pinsMatch(pin, expectedPin)) {
+    const r = rec && now - rec.firstAt < ADMIN_LOCK_MS ? rec : { count: 0, firstAt: now, lockedUntil: 0 };
+    r.count += 1;
+    if (r.count >= ADMIN_MAX_PER_ADDRESS) r.lockedUntil = now + ADMIN_LOCK_MS;
+    adminFailures.set(addr, r);
+    adminGlobalFailures = adminGlobalFailures.filter((t) => now - t < ADMIN_LOCK_MS);
+    adminGlobalFailures.push(now);
+    if (adminGlobalFailures.length >= ADMIN_MAX_GLOBAL) {
+      adminGlobalLockedUntil = now + ADMIN_LOCK_MS;
+      adminGlobalFailures = [];
+      console.warn('[ADMIN] Too many wrong PINs overall — admin login paused for 15 minutes.');
+    }
+    console.warn(`[ADMIN] Wrong admin PIN from ${addr} (${r.count} in a row)`);
     return res.status(401).json({ success: false, error: 'INVALID_ADMIN_CREDENTIALS', message: 'Invalid Admin PIN/password.' });
   }
+  adminFailures.delete(addr);
+  console.log(`[ADMIN] Admin login from ${addr}`);
   res.json({
     success: true,
     accessToken: signUserToken(ADMIN_TOKEN_SUBJECT),
@@ -2897,7 +3146,9 @@ function startServer() {
     console.log(`====================================================`);
     console.log(`🇪🇹 Dating Standalone Server Active (Neon Postgres + S3)!`);
     console.log(`🚀 API Base:    http://localhost:${PORT}/api/v1`);
-    console.log(`🔑 Test OTP:    123456 (works for all phone numbers)`);
+    if (process.env.OTP_DEFAULT_CODE) {
+      console.log(`🔑 Test OTP:    fixed code from OTP_DEFAULT_CODE (testing only)`);
+    }
     console.log(`🩺 Health:      http://localhost:${PORT}/health`);
     console.log(`====================================================`);
   });

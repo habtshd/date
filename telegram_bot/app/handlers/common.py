@@ -1024,12 +1024,9 @@ async def cb_acc_delete_confirm(
     user = callback.from_user
     if user:
         session = await store.get(user.id)
-        if session.is_authenticated:
-            try:
-                await api.delete_account(session)
-            except Exception:
-                pass
-        await store.delete(user.id)
+        from .chat import delete_account_everywhere
+
+        await delete_account_everywhere(callback.bot, store, api, session)
 
     if callback.message:
         await rich_answer(

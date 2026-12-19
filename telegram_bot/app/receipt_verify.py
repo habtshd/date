@@ -13,6 +13,7 @@ import io
 import logging
 import re
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from typing import Any, Optional
 
@@ -45,6 +46,13 @@ class ReceiptDetails:
     amount: Optional[float]
     receiver_name: str = ""
     status: str = ""
+    # Bank holding the receiving account, when the receipt says it's a transfer to
+    # another bank ("" = same bank as ``source``, None = another bank, name unknown).
+    receiver_bank: Optional[str] = ""
+    # Old CBE PDF receipts always show 4 stars (1****7717) however many digits are hidden.
+    fixed_mask: bool = False
+    # Payment date exactly as the receipt shows it ("" if the receipt has none).
+    paid_on: str = ""
 
 
 @dataclass(frozen=True)
@@ -73,25 +81,58 @@ def _account_variants(expected: str) -> set[str]:
     return variants
 
 
-def account_matches(shown: str, expected: str) -> bool:
+def account_matches(shown: str, expected: str, *, exact_length: bool = True) -> bool:
     """True if a (possibly masked) account on a receipt is the expected account.
 
     Receipts often hide digits, e.g. ``1****7717`` or ``2519****9055``. Every digit
-    that is shown must match, and at least 4 digits must be shown.
+    that is shown must match, at least 4 digits must be shown, and each ``*`` stands for
+    exactly one digit, so the account has the right length.
     """
     cleaned = re.sub(r"[xX•]", "*", shown or "")
     cleaned = re.sub(r"[^0-9*]", "", cleaned)
     if sum(ch.isdigit() for ch in cleaned) < 4:
         return False
-    pattern = "".join(r"\d+" if tok.startswith("*") else re.escape(tok) for tok in re.split(r"(\*+)", cleaned) if tok)
+    pattern = "".join(
+        (rf"\d{{{len(tok)}}}" if exact_length else r"\d+") if tok.startswith("*") else re.escape(tok)
+        for tok in re.split(r"(\*+)", cleaned)
+        if tok
+    )
     return any(re.fullmatch(pattern, v) for v in _account_variants(expected))
 
 
-def match_official_account(shown: str) -> Optional[dict[str, str]]:
+# Words that identify each official account's bank in a receipt's bank name.
+_ACCOUNT_BANK_WORDS = {
+    "telebirr": ("telebirr", "ethio telecom", "ethiotelecom"),
+    "cbe": ("commercial bank", "cbe"),
+    "boa": ("abyssinia", "boa"),
+}
+
+
+def _bank_is(account: dict[str, str], bank_name: str) -> bool:
+    name = (bank_name or "").lower()
+    return any(word in name for word in _ACCOUNT_BANK_WORDS.get(account.get("id", ""), ()))
+
+
+def match_official_account(
+    shown: str, bank: Optional[str] = None, *, exact_length: bool = True
+) -> Optional[dict[str, str]]:
+    """The official account a receipt paid into, or None.
+
+    ``bank`` is the receiving account's bank. A receipt only counts for an account at
+    that same bank, so a Telebirr number ending 7717 can't pass for the CBE account.
+    """
     for acc in OFFICIAL_PAYMENT_ACCOUNTS:
-        if account_matches(shown, acc["accountNumber"]):
+        if bank is not None and not _bank_is(acc, bank):
+            continue
+        if account_matches(shown, acc["accountNumber"], exact_length=exact_length):
             return acc
     return None
+
+
+def _receiving_bank(details: "ReceiptDetails") -> Optional[str]:
+    if details.receiver_bank == "":
+        return details.source  # paid within the same bank
+    return details.receiver_bank  # another bank (None = name not given)
 
 
 def parse_amount(text: str) -> Optional[float]:
@@ -104,11 +145,110 @@ def parse_amount(text: str) -> Optional[float]:
         return None
 
 
-def check_details(details: ReceiptDetails) -> VerificationResult:
+# A receipt must be recent: an old payment to our account (for something else, or
+# someone else's) can't be reused to unlock a new connection.
+MAX_RECEIPT_AGE = timedelta(days=3)
+_ETHIOPIA_TZ = timezone(timedelta(hours=3))
+_ISO_DATE = re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})")
+_NUM_DATE = re.compile(r"(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})(?!\d)")
+_TIME = re.compile(r"(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?")
+
+
+def receipt_dates(text: str) -> list[datetime]:
+    """Every date a receipt's date text could mean (day/month order differs by bank).
+
+    Returns [] when no date can be read. Times without a zone are Ethiopian time.
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return []
+    if raw.isdigit() and len(raw) >= 10:  # epoch seconds or milliseconds
+        value = int(raw)
+        try:
+            return [datetime.fromtimestamp(value / 1000 if value > 10**11 else value, tz=timezone.utc)]
+        except (OverflowError, OSError, ValueError):
+            return []
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return [parsed if parsed.tzinfo else parsed.replace(tzinfo=_ETHIOPIA_TZ)]
+    except ValueError:
+        pass
+
+    hour = minute = second = 0
+    time_match = _TIME.search(raw)
+    if time_match:
+        hour, minute = int(time_match.group(1)), int(time_match.group(2))
+        second = int(time_match.group(3) or 0)
+        ampm = (time_match.group(4) or "").lower()
+        if ampm == "pm" and hour < 12:
+            hour += 12
+        elif ampm == "am" and hour == 12:
+            hour = 0
+
+    candidates: list[tuple[int, int, int]] = []
+    iso = _ISO_DATE.search(raw)
+    if iso:
+        candidates.append((int(iso.group(1)), int(iso.group(2)), int(iso.group(3))))
+    else:
+        num = _NUM_DATE.search(raw)
+        if num:
+            a, b, year = int(num.group(1)), int(num.group(2)), int(num.group(3))
+            if len(num.group(3)) == 2:
+                candidates.append((2000 + a, b, year))  # year first (yy/mm/dd)
+                year += 2000
+            candidates.append((year, b, a))  # day first
+            candidates.append((year, a, b))  # month first
+    found: list[datetime] = []
+    for year, month, day in candidates:
+        try:
+            when = datetime(year, month, day, hour % 24, minute, second, tzinfo=_ETHIOPIA_TZ)
+        except ValueError:
+            continue
+        if when not in found:
+            found.append(when)
+    return found
+
+
+def receipt_too_old(paid_on: str, now: Optional[datetime] = None) -> bool:
+    """True only when every possible reading of the date is outside the allowed window.
+
+    A date we can't read never blocks a payment (the reference can still only be used once).
+    """
+    dates = receipt_dates(paid_on)
+    if not dates:
+        return False
+    now = now or datetime.now(timezone.utc)
+    return not any(now - MAX_RECEIPT_AGE <= when <= now + timedelta(days=1) for when in dates)
+
+
+def check_details(details: ReceiptDetails, now: Optional[datetime] = None) -> VerificationResult:
     """Check receiver account and amount against our accounts and the fee."""
+    if receipt_too_old(details.paid_on, now):
+        return VerificationResult(
+            False,
+            f"This receipt is from {details.paid_on}. Only payments made in the last "
+            f"{MAX_RECEIPT_AGE.days} days can be used.",
+            details,
+        )
     if details.status and not re.search(r"complet|success", details.status, re.IGNORECASE):
         return VerificationResult(False, f"The bank shows this payment as “{details.status}”, not completed.", details)
-    account = match_official_account(details.receiver_account)
+    bank = _receiving_bank(details)
+    account = (
+        match_official_account(details.receiver_account, bank, exact_length=not details.fixed_mask)
+        if bank is not None
+        else None
+    )
+    if account is None and bank is None:
+        # Transfer to another bank whose name the receipt doesn't give: it can't be an
+        # account at the paying bank itself.
+        account = next(
+            (
+                acc
+                for acc in OFFICIAL_PAYMENT_ACCOUNTS
+                if not _bank_is(acc, details.source) and account_matches(details.receiver_account, acc["accountNumber"])
+            ),
+            None,
+        )
     if account is None:
         return VerificationResult(
             False,
@@ -178,6 +318,22 @@ def _table_value(rows: list[list[str]], labels: tuple[str, ...]) -> str:
     return ""
 
 
+def _table_date(rows: list[list[str]], labels: tuple[str, ...]) -> str:
+    """A labelled date: the cell below the label or the next cell, whichever is a date."""
+    for r, row in enumerate(rows):
+        for c, cell in enumerate(row):
+            if not any(label in cell.lower() for label in labels):
+                continue
+            options = []
+            if r + 1 < len(rows) and c < len(rows[r + 1]):
+                options.append(rows[r + 1][c])
+            options.extend(row[c + 1:])
+            for value in options:
+                if receipt_dates(value):
+                    return value.strip()
+    return ""
+
+
 def parse_telebirr_html(html: str, reference: str) -> ReceiptDetails:
     if "request is not correct" in html.lower():
         raise ReceiptNotFound(reference)
@@ -195,6 +351,7 @@ def parse_telebirr_html(html: str, reference: str) -> ReceiptDetails:
         amount=parse_amount(amount),
         receiver_name=_table_value(rows, ("credited party name",)),
         status=_table_value(rows, ("transaction status",)),
+        paid_on=_table_date(rows, ("payment date",)),
     )
 
 
@@ -216,6 +373,7 @@ def parse_boa_json(data: dict[str, Any], reference: str) -> ReceiptDetails:
         receiver_account=pick("Receiver's Account", "Receiver Account"),
         amount=parse_amount(pick("Transferred Amount", "Transferred amount", "Total Amount")),
         receiver_name=pick("Receiver's Name"),
+        paid_on=pick("Transaction Date", "Transaction date", "Date"),
     )
 
 
@@ -223,9 +381,11 @@ def parse_cbe_mb_json(data: dict[str, Any], token: str) -> ReceiptDetails:
     """CBE mobile-banking receipt data. Transfers to another bank show the external account."""
     if not isinstance(data, dict) or not data.get("id"):
         raise ReceiptNotFound(token)
+    receiver_bank: Optional[str] = ""
     if data.get("isOtherBank") and data.get("externalAccountNumber"):
         receiver = str(data.get("externalAccountNumber"))
         receiver_name = str(data.get("externalBankAccountHolderName") or "")
+        receiver_bank = str(data.get("externalBankName") or data.get("beneficiaryBankName") or "") or None
     else:
         receiver = str(data.get("creditAccountNo") or "")
         receiver_name = str(data.get("creditAccountHolder") or "")
@@ -238,6 +398,11 @@ def parse_cbe_mb_json(data: dict[str, Any], token: str) -> ReceiptDetails:
         amount=parse_amount(str(amount or "")),
         receiver_name=receiver_name,
         status=str(data.get("status") or ""),
+        receiver_bank=receiver_bank,
+        paid_on=str(
+            data.get("transactionDate") or data.get("transactionTime") or data.get("valueDate")
+            or data.get("createdAt") or data.get("date") or ""
+        ),
     )
 
 
@@ -259,6 +424,15 @@ def parse_cbe_text(text: str, reference: str) -> ReceiptDetails:
     if r_idx >= 0:
         receiver_account, _ = value_after(r_idx, "Account")
     amount, _ = value_after(0, "Transferred Amount")
+    paid_on = ""
+    for i, line in enumerate(lines):
+        if line.lower().startswith("payment date"):
+            for candidate in (line[len("payment date"):], *lines[i + 1:i + 2]):
+                candidate = re.sub(r"^\s*(&\s*time)?\s*:?\s*", "", candidate, flags=re.IGNORECASE)
+                if receipt_dates(candidate):
+                    paid_on = candidate.strip()
+                    break
+            break
     if not receiver_account and not amount:
         raise ReceiptNotFound(reference)
     return ReceiptDetails(
@@ -267,6 +441,8 @@ def parse_cbe_text(text: str, reference: str) -> ReceiptDetails:
         receiver_account=receiver_account,
         amount=parse_amount(amount),
         receiver_name=receiver_name,
+        fixed_mask=True,
+        paid_on=paid_on,
     )
 
 

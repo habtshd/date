@@ -235,9 +235,9 @@
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            telegramId: tgUser.id ? String(tgUser.id) : null,
+            // Signed by Telegram; the server checks it before crediting a Telegram account.
+            initData: tg?.initData || '',
             playerId,
-            playerName,
             game,
             points,
           }),

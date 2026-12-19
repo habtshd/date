@@ -62,8 +62,13 @@ class WebSocketManager:
             task.cancel()
         self._tasks.clear()
 
+    # Give up after this many failed connects in a row, so a backend without a
+    # socket doesn't get hammered forever.
+    MAX_FAILED_CONNECTS = 5
+
     async def _listen_loop(self, telegram_id: int) -> None:
         backoff = 3
+        failures = 0
         while True:
             session = await self.store.get(telegram_id)
             if not session.is_authenticated or self._bot is None:
@@ -72,11 +77,16 @@ class WebSocketManager:
             try:
                 async with websockets.connect(ws_url, ping_interval=25, ping_timeout=10) as ws:
                     backoff = 3
+                    failures = 0
                     async for raw in ws:
                         await self._handle_event(telegram_id, raw)
             except asyncio.CancelledError:
                 return
             except Exception as exc:
+                failures += 1
+                if failures >= self.MAX_FAILED_CONNECTS:
+                    logger.info("WS listener for %s stopped after %s failed connects", telegram_id, failures)
+                    return
                 logger.debug("WS listener for %s reconnecting after error: %s", telegram_id, exc)
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 60)

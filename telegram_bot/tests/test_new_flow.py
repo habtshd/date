@@ -1472,7 +1472,7 @@ async def test_send_interest_offline_fallback_and_discovery_conn_request_notify(
 
 
 @pytest.mark.asyncio
-async def test_photo_permission_request_shows_requester_photo_and_permits_owner() -> None:
+async def test_photo_permission_request_keeps_requester_private_photo_private() -> None:
     store = SessionStore(":memory:")
     await store.init()
 
@@ -1519,24 +1519,31 @@ async def test_photo_permission_request_shows_requester_photo_and_permits_owner(
 
     await cb_flow_photo_perm_request(cb, store, api)
 
-    # Owner receives the permission request WITH the requester's photo directly attached
-    bot.send_photo.assert_awaited_once()
-    req_kwargs = bot.send_photo.await_args.kwargs
+    # Owner gets the request, but NOT the requester's private photo
+    bot.send_photo.assert_not_awaited()
+    bot.send_message.assert_awaited()
+    req_kwargs = bot.send_message.await_args.kwargs
     assert req_kwargs["chat_id"] == 982
-    assert req_kwargs["photo"] == "tg-requester-private-photo"
-    assert "Dawit" in req_kwargs["caption"]
+    assert "Dawit" in req_kwargs["text"]
 
-    # Requester implicitly permitted Owner (982 / usr-982) to view Requester's private photo
+    # Asking to see a photo does not share the requester's own private photo
     requester_after = await store.get(981)
-    assert 982 in requester_after.photo_allowed_tg_ids
-    assert "usr-982" in requester_after.photo_allowed_user_ids
+    assert 982 not in requester_after.photo_allowed_tg_ids
+    assert "usr-982" not in requester_after.photo_allowed_user_ids
 
-    # Owner browsing Explore immediately sees Requester's photo unlocked
     owner_explore = await _fetch_explore_profiles(owner, api, store=store)
-    assert len(owner_explore) == 1
-    assert owner_explore[0]["isPrivatePhoto"] is False
-    assert owner_explore[0]["hasPhotoPermission"] is True
-    assert owner_explore[0]["photo_file_id"] == "tg-requester-private-photo"
+    assert all(p.get("photo_file_id") != "tg-requester-private-photo" or p.get("isPrivatePhoto") for p in owner_explore)
+
+    # A public photo is still shown with the request
+    requester_after.photo_visibility = "PUBLIC"
+    await store.save(requester_after)
+    bot.send_message.reset_mock()
+    api.request_photo_permission = AsyncMock(
+        return_value={"permission": {"id": "pp-981-982b", "ownerTelegramId": "982"}}
+    )
+    await cb_flow_photo_perm_request(cb, store, api)
+    bot.send_photo.assert_awaited_once()
+    assert bot.send_photo.await_args.kwargs["photo"] == "tg-requester-private-photo"
 
     await store.close()
 

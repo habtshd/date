@@ -19,6 +19,7 @@ Onboarding flow:
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 from html import escape
 from io import BytesIO
@@ -113,7 +114,7 @@ from ..keyboards import (
 from ..matching import find_top_matches, sanitize_profile_for_viewer
 from ..states import OnboardingStates, VerificationStates
 from ..connections import connected_user_ids, is_connected_with
-from ..telegraph import TelegraphService
+from ..telegraph import _UNGUESSABLE_PATH, TelegraphService
 from ..storage import SessionStore, UserSession
 from .helpers import (
     _delete_message_best_effort,
@@ -546,8 +547,12 @@ async def _refresh_explore_page(
     api: Optional[BackendApiClient] = None,
     store: Optional[SessionStore] = None,
     telegraph: Optional[TelegraphService] = None,
+    background: bool = False,
 ) -> str:
     """Rebuild this user's አጋር ፈልግ Instant View page; returns its URL ('' if unavailable).
+
+    ``background``: running beside other handlers, so only the page URL is saved (and only
+    if it changed), on a freshly loaded session, never overwriting newer changes.
 
     The page is edited in place, so the URL saved in the session stays valid.
     """
@@ -575,10 +580,40 @@ async def _refresh_explore_page(
         logger.debug("Explore page refresh failed: %s", exc)
         return session.explore_page_url or ""
     if url:
+        changed = url != session.explore_page_url
         session.explore_page_url = url
-        if store is not None:
+        if store is not None and background:
+            if changed:
+                fresh = await store.get(session.telegram_id)
+                fresh.explore_page_url = url
+                await store.save(fresh)
+        elif store is not None:
             await store.save(session)
     return url or session.explore_page_url or ""
+
+
+def _reusable_explore_url(session: UserSession) -> str:
+    """The saved Explore page URL if it can be edited in place (so it stays the same)."""
+    url = session.explore_page_url or ""
+    prefix = "https://telegra.ph/"
+    if url.startswith(prefix) and _UNGUESSABLE_PATH.search(url[len(prefix):].strip("/")):
+        return url
+    return ""
+
+
+_BACKGROUND_REFRESHES: set[asyncio.Task] = set()
+
+
+def _refresh_explore_page_later(target: Message, session: UserSession) -> None:
+    async def run() -> None:
+        try:
+            await asyncio.wait_for(_refresh_explore_page(target, copy.copy(session), background=True), 20.0)
+        except Exception as exc:
+            logger.debug("Background Explore refresh failed: %s", exc)
+
+    task = asyncio.create_task(run())
+    _BACKGROUND_REFRESHES.add(task)
+    task.add_done_callback(_BACKGROUND_REFRESHES.discard)
 
 
 async def _send_main_menu(
@@ -587,11 +622,16 @@ async def _send_main_menu(
     state: FSMContext,
 ) -> None:
     await state.clear()
-    explore_url = ""
-    try:
-        explore_url = await asyncio.wait_for(_refresh_explore_page(target, session), timeout=6.0)
-    except Exception:
-        explore_url = session.explore_page_url or ""
+    explore_url = _reusable_explore_url(session)
+    if explore_url:
+        # The page already exists and keeps its address: show the menu now and
+        # refresh the page's profiles in the background.
+        _refresh_explore_page_later(target, session)
+    else:
+        try:
+            explore_url = await asyncio.wait_for(_refresh_explore_page(target, session), timeout=6.0)
+        except Exception:
+            explore_url = session.explore_page_url or ""
     await rich_answer(
         target,
         format_flow_main_menu(
@@ -3322,12 +3362,9 @@ async def cb_flow_delete_confirm(
         _SYNCED_THIS_RUN.discard(user.id)
         session = await store.get(user.id)
         lang = session.language or "en"
-        if session.is_authenticated:
-            try:
-                await api.delete_account(session)
-            except Exception as exc:
-                logger.debug("Backend delete_account fallback: %s", exc)
-        await store.delete(user.id)
+        from .chat import delete_account_everywhere
+
+        await delete_account_everywhere(callback.bot, store, api, session)
     await state.clear()
 
     done_text = (

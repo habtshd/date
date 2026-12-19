@@ -4,11 +4,9 @@
   "private": true,
   "description": "Identity-Verified Ethiopian Dating Platform",
   "scripts": {
-    "build": "npm --prefix backend run build && npm --prefix web run build && npm --prefix admin run build",
-    "dev": "npm --prefix web run dev",
-    "dev:web": "npm --prefix web run dev",
+    "build": "npm --prefix backend run build",
+    "dev": "npm --prefix backend run dev:standalone",
     "dev:backend": "npm --prefix backend run dev:standalone",
-    "dev:admin": "npm --prefix admin run dev",
     "bot:run": "cd telegram_bot && .venv\\Scripts\\python.exe -m app.bot",
     "bot:test": "cd telegram_bot && .venv\\Scripts\\pytest.exe"
   },

@@ -12,7 +12,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..api_client import ApiError, BackendApiClient
-from ..connections import remember_connection
+from ..connections import is_connected_with, remember_connection
 from ..constants import OFFICIAL_PAYMENT_ACCOUNTS, SUPPORT_CONTACTS, CONNECTION_FEE_ETB, tr_label
 from ..formatters import extract_photo_url, format_match_list, format_spec_discovery_card, pe
 from ..keyboards import (
@@ -453,6 +453,17 @@ async def cb_conn_payment_screen(
                 else "Payment is only asked after they accept your interest."
             )
         await callback.answer(alert, show_alert=True)
+        return
+
+    # Nobody pays twice for the same person.
+    other_id = str(req.get("receiverId") or req.get("targetUserId") or "")
+    if other_id and is_connected_with(session, other_id):
+        await callback.answer(
+            "እርስዎ ቀድሞውኑ ተገናኝተዋል — ግንኙነቶቼን ይመልከቱ።"
+            if lang == "am"
+            else "You're already connected with this person — see Connections.",
+            show_alert=True,
+        )
         return
 
     await state.set_state(PaymentStates.waiting_for_conn_receipt)

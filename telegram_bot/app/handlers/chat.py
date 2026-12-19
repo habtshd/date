@@ -289,3 +289,43 @@ async def cb_undo_disconnect(
             await show_chats_list(callback.message, store, api, await store.get(session.telegram_id))
         except ApiError as exc:
             await handle_api_error(callback, exc, store, state)
+
+
+async def delete_account_everywhere(bot, store: SessionStore, api: BackendApiClient, session: UserSession) -> None:
+    """Delete the account and take this person out of everyone's Connections list.
+
+    The backend ends their connections; the bot's own saved copies (which hold the
+    phone and username) are removed here, and each connected person gets a short note.
+    """
+    affected: list[dict] = []
+    if session.is_authenticated:
+        try:
+            res = await api.delete_account(session)
+            affected = list(res.get("affected") or [])
+        except Exception:
+            affected = []
+    # The bot's own copy also knows who they were connected to (even if the backend was down).
+    for conn in session.connections or []:
+        affected.append(
+            {"requestId": conn.get("request_id"), "otherTelegramId": conn.get("telegram_id"), "wasConnected": True}
+        )
+    notified: set[int] = set()
+    for item in affected:
+        other = item.get("otherTelegramId")
+        if not other or not str(other).isdigit() or int(other) == session.telegram_id:
+            continue
+        other_tg = int(other)
+        await forget_connection(store, other_tg, str(item.get("requestId") or ""))
+        if item.get("wasConnected") and other_tg not in notified and bot is not None:
+            notified.add(other_tg)
+            try:
+                await send_bot_message_safe(
+                    bot,
+                    other_tg,
+                    "✂️ <b>A connection ended.</b>\n\n"
+                    "<blockquote>A member you were connected with deleted their account. "
+                    "Their contact details were removed from your Connections.</blockquote>",
+                )
+            except Exception:
+                pass
+    await store.delete(session.telegram_id)

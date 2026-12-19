@@ -9,9 +9,10 @@ class Settings(BaseSettings):
     api_base_url: str = "http://localhost:3000/api/v1"
     ws_base_url: str = "ws://localhost:3000/api/v1/ws"
     session_db_path: str = "./data/sessions.sqlite3"
-    ws_enabled: bool = True
+    # The standalone backend has no live-update socket, so this is off unless a backend offers one.
+    ws_enabled: bool = False
     default_country_code: str = "+251"
-    admin_pin: str = "admin123"
+    admin_pin: str = ""
     admin_telegram_ids: str = ""
     admin_usernames: str = ""
     game_webapp_url: str = ""

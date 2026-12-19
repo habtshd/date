@@ -1,3 +1,6 @@
+from dataclasses import replace
+from datetime import datetime, timezone
+
 import httpx
 import pytest
 
@@ -10,8 +13,11 @@ from app.receipt_verify import (
     parse_boa_json,
     parse_cbe_text,
     parse_telebirr_html,
+    receipt_too_old,
     verify_receipt,
 )
+
+_NOW = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
 
 
 @pytest.mark.parametrize(
@@ -23,7 +29,8 @@ from app.receipt_verify import (
         ("09****9055", "0901779055", True),
         ("2519****1234", "0901779055", False),
         ("1000307547717", "1000307547717", True),
-        ("1****7717", "1000307547717", True),
+        ("1********7717", "1000307547717", True),
+        ("1****7717", "1000307547717", False),  # wrong length unless it's the old CBE PDF format
         ("1****7718", "1000307547717", False),
         ("257237327", "257237327", True),
         ("25****327", "257237327", True),
@@ -36,7 +43,11 @@ def test_account_matches(shown, expected, ok):
 
 
 def _details(account="1****7717", amount=150.0, status=""):
-    return ReceiptDetails(source="x", reference="FT1", receiver_account=account, amount=amount, status=status)
+    digits = account.replace("*", "")
+    source = "Telebirr" if digits.startswith("2519") or digits.startswith("09") else (
+        "Bank of Abyssinia" if digits.startswith("257") else "Commercial Bank of Ethiopia")
+    return ReceiptDetails(source=source, reference="FT1", receiver_account=account, amount=amount,
+                          status=status, fixed_mask=source == "Commercial Bank of Ethiopia")
 
 
 def test_check_details_verified():
@@ -82,7 +93,8 @@ def test_parse_telebirr_html():
     assert d.receiver_account == "2519****9055"
     assert d.amount == 150.0
     assert d.status == "Completed"
-    assert check_details(d).verified
+    assert d.paid_on == "19-12-2026 10:00:00"
+    assert check_details(d, now=_NOW).verified
 
 
 def test_parse_telebirr_not_found():
@@ -206,3 +218,69 @@ def test_fayda_signature_is_not_claimed_as_verified():
     res = validate_fayda_authenticity("x", {"SIGN": "abc"}, "1234567812345678", 25)
     assert not any("Verified" in n for n in res.notes)
     assert any("not checked" in n for n in res.notes)
+
+
+
+@pytest.mark.parametrize(
+    "shown,source,ok",
+    [
+        ("2519****9055", "Telebirr", True),
+        ("2519*****9055", "Telebirr", False),   # one digit too many
+        ("****7717", "Telebirr", False),        # a Telebirr number ending 7717 is not our CBE account
+        ("1********7717", "Commercial Bank of Ethiopia", True),
+        ("1*******7717", "Commercial Bank of Ethiopia", False),  # wrong length (CBE mobile)
+        ("257237327", "Telebirr", False),       # BOA account number on a Telebirr receipt
+    ],
+)
+def test_receipt_must_be_same_bank_and_right_length(shown, source, ok):
+    d = ReceiptDetails(source=source, reference="FT1", receiver_account=shown, amount=150.0)
+    assert check_details(d).verified is ok
+
+
+def test_old_cbe_pdf_mask_still_matches():
+    assert account_matches("1****7717", "1000307547717", exact_length=False)
+
+
+def test_cbe_transfer_to_other_bank_can_pay_our_telebirr_not_our_cbe():
+    from app.receipt_verify import parse_cbe_mb_json
+
+    base = {**CBE_MB_JSON, "isOtherBank": True, "externalAccountNumber": "2519****9055"}
+    assert check_details(parse_cbe_mb_json(base, "t")).verified
+    other = {**CBE_MB_JSON, "isOtherBank": True, "externalAccountNumber": "1********7717"}
+    assert not check_details(parse_cbe_mb_json(other, "t")).verified
+
+
+@pytest.mark.parametrize(
+    ("paid_on", "too_old"),
+    [
+        ("19-12-2026 10:00:00", False),     # Telebirr, today
+        ("12/18/2026, 2:20:45 PM", False),  # CBE PDF, yesterday
+        ("2026-12-17T09:00:00Z", False),    # ISO, two days ago
+        ("10-12-2026 10:00:00", True),      # nine days ago
+        ("01/01/2026", True),
+        ("", False),                        # no date on the receipt: don't block
+        ("not a date", False),
+        ("12/05/2026 10:00", False),        # 12 May or 5 Dec? Dec 5 is too old, but read both
+    ],
+)
+def test_receipt_age(paid_on, too_old):
+    if paid_on == "12/05/2026 10:00":
+        # both readings (12 May, 5 Dec) are old on 19 Dec
+        assert receipt_too_old(paid_on, _NOW) is True
+        assert receipt_too_old(paid_on, datetime(2026, 12, 6, tzinfo=timezone.utc)) is False
+        return
+    assert receipt_too_old(paid_on, _NOW) is too_old
+
+
+def test_old_receipt_is_not_verified():
+    d = replace(_details(), paid_on="01-11-2026 09:00:00")
+    result = check_details(d, now=_NOW)
+    assert not result.verified
+    assert "last 3 days" in result.reason
+
+
+def test_cbe_pdf_payment_date_is_read():
+    text = "Receiver\nAgar Dating\nAccount\n1****7717\nPayment Date & Time\n12/19/2026, 9:15:02 AM\nTransferred Amount\n150.00 ETB"
+    d = parse_cbe_text(text, "FT1")
+    assert d.paid_on == "12/19/2026, 9:15:02 AM"
+    assert check_details(d, now=_NOW).verified

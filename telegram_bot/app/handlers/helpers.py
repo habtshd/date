@@ -998,7 +998,7 @@ async def notify_photo_permission_request(
     requester_display_name: str = "",
     use_flow_keyboard: bool = True,
 ) -> bool:
-    """Deliver a private-photo permission request showing the requester's own photo."""
+    """Deliver a private-photo permission request (with the requester's photo only if it is public)."""
     owner_tg_id = await resolve_target_telegram_id(
         owner_id,
         store,
@@ -1009,8 +1009,7 @@ async def notify_photo_permission_request(
     if not owner_tg_id or owner_tg_id == requester_session.telegram_id:
         return False
 
-    # Asking to see someone else's photo implicitly permits them to see yours
-    await grant_reciprocal_photo_permission(requester_session, owner_id, owner_tg_id, store)
+    # Asking to see someone's private photo does not share your own private photo.
 
     if bot is None:
         return False
@@ -1044,7 +1043,10 @@ async def notify_photo_permission_request(
         if use_flow_keyboard
         else photo_permission_respond_keyboard(effective_perm_id)
     )
-    requester_photo = requester_session.photo_file_id or requester_session.photo_url or ""
+    # Only show the requester's photo if it's public; a private one stays private.
+    requester_photo = ""
+    if (requester_session.photo_visibility or "PUBLIC").upper() == "PUBLIC":
+        requester_photo = requester_session.photo_file_id or requester_session.photo_url or ""
     try:
         await send_bot_photo_or_message(
             bot,

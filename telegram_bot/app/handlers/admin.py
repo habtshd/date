@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 from html import escape
 
 from aiogram import F, Router
@@ -107,9 +108,16 @@ async def process_admin_pin(
 
     try:
         session = await api.admin_login(session, pin)
-    except ApiError:
-        # Local fallback check against configured ADMIN_PIN
-        if pin != settings.admin_pin:
+    except ApiError as exc:
+        if exc.code == "ADMIN_LOGIN_LOCKED":
+            await state.clear()
+            await message.answer(f"🔒 {exc.message}")
+            return
+        # The bot's own PIN is only a fallback for when the backend can't be reached —
+        # never after the backend said the PIN is wrong, and never with the default PIN.
+        local_pin = (settings.admin_pin or "").strip()
+        backend_down = exc.code == "BACKEND_UNAVAILABLE"
+        if not backend_down or local_pin in ("", "admin123") or not hmac.compare_digest(pin, local_pin):
             await message.answer("❌ Invalid Admin PIN. Try again or tap Back to Portals.")
             return
         session.is_admin = True

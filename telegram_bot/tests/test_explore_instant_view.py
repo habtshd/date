@@ -236,3 +236,45 @@ async def test_old_guessable_page_is_replaced_with_a_new_one():
     assert calls == ["/createPage"]
     assert _UNGUESSABLE_PATH.search("Explore--Agar-" + titles[0].rsplit(" ", 1)[1] + "-12-19")
     assert _UNGUESSABLE_PATH.search("1a2b3c4d-12-19-3")  # Amharic titles lose the words
+
+
+@pytest.mark.asyncio
+async def test_main_menu_shows_saved_page_at_once_and_refreshes_in_background():
+    import asyncio
+
+    from app.handlers import flow
+
+    store = SessionStore(":memory:")
+    await store.init()
+    sess = await _session(store)
+    sess.explore_page_url = PAGE
+    await store.save(sess)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_publish(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return PAGE
+
+    telegraph = MagicMock()
+    telegraph.publish_feed_page = slow_publish
+    flow.configure_explore_services(api=MagicMock(), store=store, telegraph=telegraph)
+    msg = _message()
+    state = MagicMock()
+    state.clear = AsyncMock()
+    try:
+        with patch.object(flow, "_fetch_explore_profiles", AsyncMock(return_value=list(PROFILES))), patch.object(
+            type(sess), "is_profile_complete", property(lambda self: True)
+        ):
+            await asyncio.wait_for(flow._send_main_menu(msg, sess, state), 1.0)
+            # The menu is already shown with the page link while the page is still updating.
+            (btn,) = _explore_buttons(msg.answer.call_args.kwargs["reply_markup"])
+            assert btn.url == PAGE
+            await asyncio.wait_for(started.wait(), 1.0)
+            release.set()
+            await asyncio.gather(*list(flow._BACKGROUND_REFRESHES))
+    finally:
+        flow._EXPLORE_SERVICES.clear()
+    assert (await store.get(501)).explore_page_url == PAGE
+    await store.close()
