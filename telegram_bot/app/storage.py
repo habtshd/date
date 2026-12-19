@@ -43,6 +43,8 @@ class UserSession:
     preferences_draft: dict[str, Any] = field(default_factory=dict)
     matches_cache: list[dict[str, Any]] = field(default_factory=list)
     matches_index: int = 0
+    # People this user is connected with (paid + verified): name, Telegram, phone, ids.
+    connections: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def is_authenticated(self) -> bool:

@@ -14,11 +14,12 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..api_client import ApiError, BackendApiClient
+from ..connections import connections_from_backend, forget_connection
 from ..formatters import pe
 from ..keyboards import back_to_menu_row, ibtn, main_menu_inline_keyboard
 from ..states import ChatStates
 from ..storage import SessionStore, UserSession
-from .helpers import handle_api_error, require_fayda_verified, rich_answer
+from .helpers import handle_api_error, require_fayda_verified, rich_answer, send_bot_message_safe
 
 router = Router(name="chat")
 
@@ -26,15 +27,18 @@ router = Router(name="chat")
 def _connections_text(connections: list[dict]) -> str:
     lines = [f"{pe('🤝')} <b>My Connections</b>", ""]
     for conn in connections[:20]:
-        contact = conn.get("otherContact") or {}
-        username = str(contact.get("telegramUsername") or "").strip().lstrip("@")
-        phone = str(contact.get("phoneNumber") or "").strip()
-        lines.append(f"<b>{escape(str(conn.get('otherUserName') or 'Member'))}</b>")
+        username = str(conn.get("telegram_username") or "").strip().lstrip("@")
+        phone = str(conn.get("phone") or "").strip()
+        name = escape(str(conn.get("name") or "Member"))
+        if conn.get("telegram_id"):
+            name = f'<a href="tg://user?id={int(conn["telegram_id"])}">{name}</a>'
+        lines.append(f"<b>{name}</b>")
         lines.append(f"• Telegram: @{escape(username)}" if username else "• Telegram: no username set")
         lines.append(f"• Phone: <code>{escape(phone)}</code>" if phone else "• Phone: not shared")
         lines.append("")
     lines.append(
-        "<blockquote>Message them directly on Telegram or call them to start your conversation.</blockquote>"
+        "<blockquote>Message them directly on Telegram or call them to start your conversation.\n"
+        "Connected people don't appear in Explore. Tap <b>Disconnect</b> to separate and find each other again.</blockquote>"
     )
     return "\n".join(lines)
 
@@ -42,10 +46,12 @@ def _connections_text(connections: list[dict]) -> str:
 def _connections_keyboard(connections: list[dict]) -> InlineKeyboardMarkup:
     rows = []
     for conn in connections[:10]:
-        username = str((conn.get("otherContact") or {}).get("telegramUsername") or "").strip().lstrip("@")
+        username = str(conn.get("telegram_username") or "").strip().lstrip("@")
+        name = str(conn.get("name") or username or "Member")
         if username:
-            name = str(conn.get("otherUserName") or username)
             rows.append([ibtn(f"Message {name}", url=f"https://t.me/{username}", emoji="💬", style="success")])
+        if conn.get("request_id"):
+            rows.append([ibtn(f"Disconnect {name}", f"conn:disconnect:{conn['request_id']}", emoji="✂️", style="danger")])
     rows.append(back_to_menu_row())
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -56,13 +62,27 @@ async def show_chats_list(
     api: BackendApiClient,
     session: UserSession,
 ) -> None:
-    """Show the contact details of every unlocked connection."""
-    connections = await api.get_unlocked_connections(session)
+    """Show the contact details of every connection (backend first, bot copy as fallback)."""
+    try:
+        rows = await api.get_unlocked_connections(session)
+    except ApiError:
+        if not session.connections:
+            raise
+        connections = list(session.connections)
+    else:
+        known_tg = {c.get("user_id"): c.get("telegram_id") for c in session.connections or []}
+        connections = connections_from_backend(rows)
+        for c in connections:
+            c["telegram_id"] = known_tg.get(c["user_id"])
+        fresh = await store.get(session.telegram_id)
+        fresh.connections = connections
+        await store.save(fresh)
+        session.connections = connections
     if not connections:
         await rich_answer(
             target,
             f"{pe('🤝')} <b>No Connections Yet</b>\n\n"
-            "<blockquote>Send an interest in Discover. When they accept and your payment is verified, "
+            "<blockquote>Send an interest in Explore. When they accept and your payment is verified, "
             "you'll get their Telegram username and phone number here.</blockquote>",
             reply_markup=main_menu_inline_keyboard(session.is_verified),
         )
@@ -116,3 +136,71 @@ async def leave_old_chat_mode(
         "ℹ️ Messages aren't sent through the bot. Contact your connection directly on Telegram or by phone."
     )
     await _show_connections(message, state, store, api)
+
+
+@router.callback_query(F.data.startswith("conn:disconnect:"))
+async def cb_disconnect_ask(callback: CallbackQuery, store: SessionStore) -> None:
+    req_id = callback.data.split(":", 2)[2]
+    session = await store.get(callback.from_user.id)
+    conn = next((c for c in session.connections or [] if c.get("request_id") == req_id), {})
+    name = escape(str(conn.get("name") or "this person"))
+    if callback.message:
+        await rich_answer(
+            callback.message,
+            f"✂️ <b>Disconnect from {name}?</b>\n\n"
+            "<blockquote>You'll both show up in Explore again. To reconnect, a new interest "
+            "and a new 150 ETB payment are needed.\n"
+            "ግንኙነቱን ማቋረጥ ይፈልጋሉ?</blockquote>",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [ibtn("Yes, Disconnect", f"conn:disconnect_yes:{req_id}", emoji="✂️", style="danger")],
+                    [ibtn("Keep Connection", "chat:list", emoji="🤝", style="primary")],
+                ]
+            ),
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("conn:disconnect_yes:"))
+async def cb_disconnect_confirm(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    req_id = callback.data.split(":", 2)[2]
+    session = await require_fayda_verified(callback, store, api, action_label="manage your connections")
+    if not session:
+        return
+    conn = next((c for c in session.connections or [] if c.get("request_id") == req_id), {})
+    try:
+        res = await api.disconnect_connection(session, req_id)
+    except ApiError as exc:
+        if exc.code != "NOT_CONNECTED":
+            await handle_api_error(callback, exc, store, state)
+            return
+        res = {}
+    await forget_connection(store, session.telegram_id, req_id)
+
+    # Tell the other person and drop the connection from their copy too.
+    other_tg = conn.get("telegram_id") or res.get("otherTelegramId")
+    if other_tg and str(other_tg).isdigit() and int(other_tg) != session.telegram_id:
+        await forget_connection(store, int(other_tg), req_id)
+        try:
+            await send_bot_message_safe(
+                callback.bot,
+                int(other_tg),
+                "✂️ <b>A connection was ended.</b>\n\n"
+                "<blockquote>You can find each other again in Explore.</blockquote>",
+            )
+        except Exception:
+            pass
+
+    if callback.message:
+        await rich_answer(
+            callback.message,
+            f"✅ <b>Disconnected from {escape(str(conn.get('name') or 'this person'))}.</b>\n\n"
+            "<blockquote>You'll both show up in Explore again.</blockquote>",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
+        )
+    await callback.answer("Disconnected")

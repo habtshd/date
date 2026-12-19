@@ -16,6 +16,7 @@ class TelegraphService:
     def __init__(self) -> None:
         self._access_token: Optional[str] = None
         self._page_cache: dict[str, str] = {}
+        self._feed_paths: dict[str, str] = {}  # viewer -> their Explore page path (edited in place)
 
     async def _ensure_account(self, client: httpx.AsyncClient) -> Optional[str]:
         if self._access_token:
@@ -112,3 +113,111 @@ class TelegraphService:
         except Exception:
             return None
         return None
+
+    async def publish_feed_page(
+        self,
+        viewer_key: str,
+        profiles: list[dict[str, Any]],
+        *,
+        bot_username: str,
+        lang: str = "en",
+    ) -> Optional[str]:
+        """Publish the whole Explore feed as one Instant View page; returns its URL.
+
+        Each viewer gets one page that is edited in place every time they open Explore.
+        """
+        title = "አጋር ፈልግ — Agar" if lang == "am" else "Explore — Agar"
+        nodes = build_feed_nodes(profiles, bot_username, lang)
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                token = await self._ensure_account(client)
+                if not token:
+                    return None
+                payload = {
+                    "access_token": token,
+                    "title": title,
+                    "author_name": "Agar 🇪🇹",
+                    "content": nodes,
+                    "return_content": False,
+                }
+                path = self._feed_paths.get(viewer_key)
+                if path:
+                    resp = await client.post(f"https://api.telegra.ph/editPage/{path}", json=payload)
+                    data = resp.json()
+                    if data.get("ok"):
+                        return str(data["result"]["url"])
+                resp = await client.post("https://api.telegra.ph/createPage", json=payload)
+                data = resp.json()
+                if data.get("ok"):
+                    self._feed_paths[viewer_key] = str(data["result"]["path"])
+                    return str(data["result"]["url"])
+        except Exception:
+            return None
+        return None
+
+
+def _public_photo_url(profile: dict[str, Any]) -> str:
+    """A photo URL Telegraph can load (already filtered for what this viewer may see)."""
+    candidates = [profile.get("photo_url"), profile.get("photoUrl")]
+    for ph in profile.get("photos") or []:
+        candidates.append(ph.get("url") if isinstance(ph, dict) else ph)
+    for url in candidates:
+        url = str(url or "").strip()
+        if url.startswith(("http://", "https://")) and not any(h in url for h in ("localhost", "127.0.0.1")):
+            return url
+    return ""
+
+
+def build_feed_nodes(profiles: list[dict[str, Any]], bot_username: str, lang: str = "en") -> list[dict[str, Any]]:
+    """Telegraph content for the whole Explore feed: one section per person."""
+    am = lang == "am"
+    nodes: list[dict[str, Any]] = [
+        {
+            "tag": "p",
+            "children": [
+                "በፋይዳ የተረጋገጡ አባላት። ፍላጎት ለመላክ ከታች ያለውን ሊንክ ይጫኑ። ክፍያ የሚጠየቀው ሲቀበሉ ብቻ ነው።"
+                if am
+                else "Fayda-verified members. Tap “Send Interest” under anyone you like — "
+                "it's free, and payment is only asked if they accept."
+            ],
+        }
+    ]
+    for prof in profiles[:30]:
+        uid = str(prof.get("userId") or prof.get("user_id") or "")
+        name = str(prof.get("firstName") or prof.get("name") or "Member")
+        age = prof.get("age")
+        city = str(prof.get("city") or prof.get("location") or "")
+        goal_raw = str(prof.get("relationshipGoal") or prof.get("goal") or "")
+        goal = RELATIONSHIP_GOALS.get(goal_raw.upper(), goal_raw.replace("_", " ").title()) if goal_raw else ""
+
+        nodes.append({"tag": "hr"})
+        nodes.append({"tag": "h3", "children": [f"{name}{f', {age}' if age else ''}"]})
+        photo = _public_photo_url(prof)
+        if photo:
+            nodes.append({"tag": "figure", "children": [{"tag": "img", "attrs": {"src": photo}}]})
+        else:
+            nodes.append({"tag": "p", "children": [{"tag": "em", "children": ["🔒 Photo is private" if not am else "🔒 ፎቶው የግል ነው"]}]})
+
+        meta = [part for part in (f"📍 {city}" if city else "", f"🎯 {goal}" if goal else "") if part]
+        if prof.get("isVerified") or prof.get("is_verified"):
+            meta.append("✅ Fayda Verified")
+        if meta:
+            nodes.append({"tag": "p", "children": [{"tag": "strong", "children": ["  •  ".join(meta)]}]})
+        if prof.get("bio"):
+            nodes.append({"tag": "blockquote", "children": [str(prof["bio"])[:400]]})
+        if uid and bot_username:
+            nodes.append(
+                {
+                    "tag": "p",
+                    "children": [
+                        {
+                            "tag": "a",
+                            "attrs": {"href": f"https://t.me/{bot_username}?start=interest_{uid}"},
+                            "children": ["💖 ፍላጎት ላክ" if am else "💖 Send Interest"],
+                        }
+                    ],
+                }
+            )
+    if len(nodes) == 1:
+        nodes.append({"tag": "p", "children": ["No profiles right now. Check back soon!" if not am else "በአሁኑ ጊዜ ምንም መገለጫ የለም።"]})
+    return nodes

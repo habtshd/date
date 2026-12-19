@@ -231,6 +231,10 @@ async def test_other_person_gets_payer_contact():
 
     payer_text = msg.answer.call_args[0][0]
     assert "Selam" in payer_text and "@selam" in payer_text
+    payer = await store.get(501)
+    receiver = await store.get(777)
+    assert [c["user_id"] for c in payer.connections] == ["u2"]
+    assert [c["user_id"] for c in receiver.connections] == ["u1"]
     sent = msg.bot.send_message.call_args.kwargs
     assert sent["chat_id"] == 777
     assert "Abel" in sent["text"] and "@abel_et" in sent["text"] and "+251911000111" in sent["text"]

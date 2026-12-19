@@ -12,6 +12,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..api_client import ApiError, BackendApiClient
+from ..connections import remember_connection
 from ..constants import OFFICIAL_PAYMENT_ACCOUNTS, SUPPORT_CONTACTS, CONNECTION_FEE_ETB, tr_label
 from ..formatters import extract_photo_url, format_match_list, format_spec_discovery_card, pe
 from ..keyboards import (
@@ -518,13 +519,35 @@ async def _unlock_connection(
         str(req_obj.get("receiverId") or ""), store, req_obj, telegram_id_keys=("receiverTelegramId",)
     )
     receiver_sess = await store.get(receiver_tg_id) if receiver_tg_id else None
+    receiver_phone = contact.get("receiverPhone") or (receiver_sess.phone_number if receiver_sess else "")
+    await remember_connection(
+        store,
+        session.telegram_id,
+        request_id=str(req_obj.get("id") or req_id),
+        user_id=str(req_obj.get("receiverId") or ""),
+        name=str(req_obj.get("targetName") or "Your match"),
+        telegram_username=contact.get("receiverTelegramUsername"),
+        phone=receiver_phone,
+        telegram_id=receiver_tg_id,
+    )
+    if receiver_tg_id and receiver_tg_id != session.telegram_id:
+        await remember_connection(
+            store,
+            receiver_tg_id,
+            request_id=str(req_obj.get("id") or req_id),
+            user_id=str(req_obj.get("senderId") or session.user_id),
+            name=str(req_obj.get("senderName") or "Your match"),
+            telegram_username=contact.get("senderTelegramUsername"),
+            phone=contact.get("senderPhone") or session.phone_number,
+            telegram_id=session.telegram_id,
+        )
     await rich_answer(
         message,
         format_contact_card(
             title="🎉 <b>Payment verified — here is their contact!</b>",
             name=str(req_obj.get("targetName") or "Your match"),
             username=contact.get("receiverTelegramUsername"),
-            phone=contact.get("receiverPhone") or (receiver_sess.phone_number if receiver_sess else ""),
+            phone=receiver_phone,
             telegram_id=receiver_tg_id,
             footer=(f"• <b>Paid via:</b> {escape(receipt_bank)}\n" if receipt_bank else "")
             + f"• <b>Receipt:</b> <code>{escape(reference)}</code>",

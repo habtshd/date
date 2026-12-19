@@ -25,9 +25,9 @@ from io import BytesIO
 from typing import Any, Awaitable, Optional
 
 from aiogram import Bot, F, Router
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, ReplyKeyboardRemove
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, LinkPreviewOptions, Message, ReplyKeyboardRemove
 
 from ..api_client import ApiError, BackendApiClient
 from ..constants import (
@@ -110,6 +110,8 @@ from ..keyboards import (
 )
 from ..matching import find_top_matches, sanitize_profile_for_viewer
 from ..states import OnboardingStates, VerificationStates
+from ..connections import connected_user_ids, is_connected_with
+from ..telegraph import TelegraphService
 from ..storage import SessionStore, UserSession
 from .helpers import (
     _delete_message_best_effort,
@@ -511,10 +513,13 @@ async def _fetch_explore_profiles(
             raw = await _sessions_to_candidate_profiles(session, store)
         except Exception as exc:
             logger.debug("SQLite discovery fallback warning: %s", exc)
+    # People you're connected with don't show up in Explore until one of you disconnects.
+    connected = connected_user_ids(session)
     sanitized = [
         sanitize_profile_for_viewer(p, viewer_is_verified=session.is_verified)
         for p in raw
         if (p.get("age") is None or int(float(p.get("age"))) >= MIN_AGE)
+        and str(p.get("user_id") or p.get("userId") or "") not in connected
     ]
     if limit is not None:
         return sanitized[:limit]
@@ -1198,9 +1203,30 @@ async def cmd_start(
     state: FSMContext,
     store: SessionStore,
     api: BackendApiClient,
+    command: Optional[CommandObject] = None,
 ) -> None:
     await state.clear()
     session = await _ensure_backend_session(message, store, api)
+    args = (command.args or "") if command else ""
+    if args.startswith("interest_") and session.is_profile_complete:
+        # "Send Interest" link on the Explore Instant View page: open that person's card.
+        target_id = args[len("interest_"):]
+        profiles = session.discovery_profiles or []
+        idx = next(
+            (i for i, p in enumerate(profiles) if str(p.get("userId") or p.get("user_id") or "") == target_id),
+            None,
+        )
+        if idx is None:
+            profiles = await _fetch_explore_profiles(session, api, store=store)
+            session.discovery_profiles = profiles
+            idx = next(
+                (i for i, p in enumerate(profiles) if str(p.get("userId") or p.get("user_id") or "") == target_id),
+                None,
+            )
+        if idx is not None:
+            session.discovery_index = idx
+            await _show_explore_card(message, session, store, onboarding_mode=False)
+            return
     chat = getattr(message, "chat", None)
     bot_obj = getattr(message, "bot", None)
     if session.language == "am" and bot_obj is not None and chat is not None and getattr(chat, "id", None) is not None:
@@ -1223,6 +1249,7 @@ async def cmd_explore(
     state: FSMContext,
     store: SessionStore,
     api: BackendApiClient,
+    telegraph: Optional[TelegraphService] = None,
 ) -> None:
     await state.clear()
     session = await _ensure_backend_session(message, store, api)
@@ -1230,8 +1257,7 @@ async def cmd_explore(
         await _ensure_synced_to_backend(session, api)
     session.discovery_profiles = await _fetch_explore_profiles(session, api, store=store)
     session.discovery_index = 0
-    await store.save(session)
-    await _show_explore_card(message, session, store, onboarding_mode=False)
+    await _send_explore_instant_view(message, session, store, telegraph)
 
 
 @router.message(Command("verify"))
@@ -2537,12 +2563,68 @@ async def cb_home(
         await _send_main_menu(callback.message, session, state)
 
 
+async def _send_explore_instant_view(
+    target: Message,
+    session: UserSession,
+    store: SessionStore,
+    telegraph: Optional[TelegraphService],
+) -> None:
+    """አጋር ፈልግ: the whole feed as one Instant View page, with a button to browse card by card."""
+    lang = session.language
+    profiles = session.discovery_profiles or []
+    url: Optional[str] = None
+    bot_obj = getattr(target, "bot", None)
+    if telegraph is not None and profiles and bot_obj is not None:
+        try:
+            me = await bot_obj.me()
+            url = await telegraph.publish_feed_page(
+                str(session.telegram_id), profiles, bot_username=me.username or "", lang=lang
+            )
+        except Exception as exc:
+            logger.debug("Explore Instant View failed: %s", exc)
+    if not url:
+        # No page (Telegraph down or empty feed): show the cards as before.
+        await _show_explore_card(target, session, store, onboarding_mode=False)
+        return
+    await store.save(session)
+    count = len(profiles)
+    text = (
+        f"{pe('🔍')} <b>አጋር ፈልግ</b> — {count} ሰዎች\n\n"
+        f'<a href="{url}">ሁሉንም በአንድ ገጽ ይመልከቱ</a>። ከሚወዱት ሰው ስር <b>ፍላጎት ላክ</b> ይጫኑ።'
+        if lang == "am"
+        else f"{pe('🔍')} <b>Explore</b> — {count} people\n\n"
+        f'<a href="{url}">See everyone on one page</a>. Tap <b>Send Interest</b> under anyone you like.'
+    )
+    await rich_answer(
+        target,
+        text,
+        reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[
+                [ibtn("ገጹን ክፈት" if lang == "am" else "Open Instant View", url=url, emoji="⚡", style="success")],
+                [ibtn("አንድ በአንድ ይመልከቱ" if lang == "am" else "Browse one by one", "flow:exp:browse", emoji="🔍", style="primary")],
+                [ibtn(tr_label("Home", lang), "flow:home", emoji="🏠")],
+            ]
+        ),
+        link_preview_options=LinkPreviewOptions(url=url, prefer_large_media=True),
+    )
+
+
+@router.callback_query(F.data == "flow:exp:browse")
+async def cb_explore_browse(callback: CallbackQuery, store: SessionStore) -> None:
+    await callback.answer()
+    session = await store.get(callback.from_user.id)
+    session.discovery_index = 0
+    if callback.message:
+        await _show_explore_card(callback.message, session, store, onboarding_mode=False)
+
+
 @router.callback_query(F.data == "flow:explore")
 async def cb_home_explore(
     callback: CallbackQuery,
     state: FSMContext,
     store: SessionStore,
     api: BackendApiClient,
+    telegraph: Optional[TelegraphService] = None,
 ) -> None:
     await callback.answer()
     await state.clear()
@@ -2552,7 +2634,7 @@ async def cb_home_explore(
     session.discovery_profiles = await _fetch_explore_profiles(session, api, store=store)
     session.discovery_index = 0
     if callback.message:
-        await _show_explore_card(callback.message, session, store, onboarding_mode=False)
+        await _send_explore_instant_view(callback.message, session, store, telegraph)
     else:
         await store.save(session)
 
@@ -2656,6 +2738,15 @@ async def send_interest(
     """Send a free interest. Payment is only asked later, if the other person accepts."""
     session = await _ensure_backend_session(callback, store, api)
     lang = session.language
+    if is_connected_with(session, target_id):
+        setattr(callback, "_failed", True)
+        await callback.answer(
+            "ቀድሞውኑ ተገናኝተዋል። በግንኙነቶች ውስጥ ይመልከቱ።"
+            if lang == "am"
+            else "You're already connected with this person. Find them in My Connections.",
+            show_alert=True,
+        )
+        return
     if not session.is_verified:
         await callback.answer(
             "ፍላጎት ለመላክ መጀመሪያ በፋይዳ መታወቂያ ያረጋግጡ!"
