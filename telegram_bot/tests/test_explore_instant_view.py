@@ -196,3 +196,11 @@ async def test_send_interest_link_opens_that_persons_card():
     show_card.assert_awaited_once()
     assert sess.discovery_index == 1
     await store.close()
+
+
+def test_main_menu_has_connections_button():
+    from app.keyboards import flow_main_menu_keyboard
+
+    for lang, label in (("en", "Connections"), ("am", "ግንኙነቶቼ")):
+        buttons = [b for row in flow_main_menu_keyboard(lang=lang).inline_keyboard for b in row]
+        assert any(b.callback_data == "nav:chats" and label in b.text for b in buttons)

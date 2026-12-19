@@ -385,6 +385,7 @@ AM_LABELS: dict[str, str] = {
     "Continue Unverified": "ያለ ማረጋገጫ ቀጥል",
     "Back to Explore": "ወደ አጋር ፈልግ ተመለስ",
     "Matches (Top 5)": "የተመረጡ",
+    "Connections": "ግንኙነቶቼ",
     "Explore": "አጋር ፈልግ",
     "Home": "ዋና ማውጫ",
     "Send Interest": "ፍላጎት ይላኩ",

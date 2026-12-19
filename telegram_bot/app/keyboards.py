@@ -1255,6 +1255,7 @@ def flow_main_menu_keyboard(
                 ibtn(tr_label("Matches (Top 5)", lang), "flow:matches", emoji="💘", style="primary"),
                 explore_btn,
             ],
+            [ibtn(tr_label("Connections", lang), "nav:chats", emoji="🤝", style="success")],
             [
                 verify_btn,
                 ibtn(tr_label("Edit Profile", lang), "flow:edit_profile", emoji="✏️"),
