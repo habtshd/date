@@ -11,6 +11,8 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..api_client import ApiError, BackendApiClient
+from ..constants import SUPPORT_CONTACTS
+from ..formatters import fayda_already_used_text
 from ..constants import EFFECT_CONFETTI
 from ..fayda_qr import (
     FaydaQrData,
@@ -61,6 +63,18 @@ async def _complete_fayda_qr_verification(
             extracted_data=qr.extracted_fields,
         )
     except ApiError as exc:
+        if exc.code == "FAYDA_ALREADY_USED":
+            await state.clear()
+            await rich_answer(
+                target,
+                fayda_already_used_text(session.language),
+                reply_markup=InlineKeyboardMarkup(
+                    inline_keyboard=[
+                        [ibtn("Contact Support", url=f"https://t.me/{SUPPORT_CONTACTS[0].lstrip('@')}", emoji="💬", style="primary")]
+                    ]
+                ),
+            )
+            return
         await handle_api_error(target, exc, store, state)
         return
 

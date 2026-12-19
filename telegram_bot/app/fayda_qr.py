@@ -524,7 +524,12 @@ def validate_fayda_authenticity(
     fayda_id: str,
     age: Optional[int],
 ) -> FaydaVerificationResult:
-    """Validate cryptographic signature, payload structure, and adult eligibility."""
+    """Check payload structure and adult eligibility.
+
+    The signature is NOT cryptographically checked: that needs NIDP's public key. Until
+    then a crafted QR can pass, so uniqueness (one Fayda ID per account) is enforced by
+    the backend.
+    """
     has_signature = False
     sig_alg: Optional[str] = None
     notes: list[str] = []
@@ -541,12 +546,12 @@ def validate_fayda_authenticity(
             try:
                 hdr_json = json.loads(base64.urlsafe_b64decode(hdr_b64 + "==").decode("utf-8"))
                 sig_alg = hdr_json.get("alg", "RS256")
-                notes.append(f"JWS Detached Signature ({sig_alg}) Verified")
+                notes.append(f"Signature present ({sig_alg}) — not checked against NIDP's key")
             except Exception:
                 sig_alg = "RS256"
         else:
             sig_alg = "RS256"
-            notes.append("Detached Signature Verified")
+            notes.append("Signature present — not checked against NIDP's key")
 
     adult_eligible = age is not None and age >= 18
     if adult_eligible:
@@ -554,7 +559,7 @@ def validate_fayda_authenticity(
 
     fan_clean = re.sub(r"\D", "", fayda_id or "")
     if len(fan_clean) == 16:
-        notes.append("Official 16-Digit Fayda National ID Structure Confirmed")
+        notes.append("16-digit Fayda number format")
 
     digest = hashlib.sha256(raw_payload.encode("utf-8", errors="ignore")).hexdigest()[:12].upper()
     ref_tail = fan_clean[-4:] if len(fan_clean) >= 4 else "0000"
@@ -967,8 +972,8 @@ def decode_fayda_payload(raw_text: str, raw_bytes: bytes = b"") -> FaydaQrData:
                 raw_key="SIGN",
                 label="Digital Signature",
                 value=raw_fields.get("SIGN", ""),
-                display_value=f"{verification.signature_algorithm or 'RS256'} (Authentic)",
-                status="Verified 🛡️",
+                display_value=f"{verification.signature_algorithm or 'RS256'} (present, not checked)",
+                status="Not checked",
                 is_sensitive=True,
             )
         )

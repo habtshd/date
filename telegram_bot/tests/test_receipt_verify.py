@@ -198,3 +198,11 @@ async def test_cbe_mobile_receipt_wrong_amount_and_other_bank():
     assert result.verified and result.account["id"] == "boa"
     elsewhere = {**CBE_MB_JSON, "creditAccountNo": "1********1111"}
     assert not check_details(parse_cbe_mb_json(elsewhere, "t")).verified
+
+
+def test_fayda_signature_is_not_claimed_as_verified():
+    from app.fayda_qr import validate_fayda_authenticity
+
+    res = validate_fayda_authenticity("x", {"SIGN": "abc"}, "1234567812345678", 25)
+    assert not any("Verified" in n for n in res.notes)
+    assert any("not checked" in n for n in res.notes)

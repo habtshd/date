@@ -771,13 +771,11 @@ app.post('/api/v1/profile', async (req, res) => {
   const isLocked = Boolean(user?.isVerified || existing?.faydaLocked);
   const fayda = user?.faydaProfile || {};
 
-  const body = { ...(req.body || {}) };
+  const body = stripVerificationFields({ ...(req.body || {}) });
   if (body.email !== undefined) user.email = body.email;
   if (body.username !== undefined) user.username = body.username;
-  if (body.telegramId && !user.telegramId) {
-    user.telegramId = String(body.telegramId);
-    user.telegramUserId = String(body.telegramId);
-  }
+  maybeLinkTelegramId(req, user, body.telegramId);
+  delete body.telegramId;
 
   if (isLocked) {
     // Prevent editing Fayda-verified identity fields
@@ -827,13 +825,11 @@ app.patch('/api/v1/profile', async (req, res) => {
   const isLocked = Boolean(user?.isVerified || existing?.faydaLocked);
   const fayda = user?.faydaProfile || {};
 
-  const incoming = { ...(req.body || {}) };
+  const incoming = stripVerificationFields({ ...(req.body || {}) });
   if (incoming.email !== undefined) user.email = incoming.email;
   if (incoming.username !== undefined) user.username = incoming.username;
-  if (incoming.telegramId && !user.telegramId) {
-    user.telegramId = String(incoming.telegramId);
-    user.telegramUserId = String(incoming.telegramId);
-  }
+  maybeLinkTelegramId(req, user, incoming.telegramId);
+  delete incoming.telegramId;
 
   if (isLocked) {
     // Strip attempts to modify Fayda-verified identity fields (Full Name, Age/DOB, Gender, Address)
@@ -862,6 +858,11 @@ app.patch('/api/v1/profile', async (req, res) => {
     merged.faydaLocked = true;
     merged.isVerified = true;
     merged.faydaVerified = true;
+  } else {
+    // The badge always mirrors the real account, whatever an old profile row says.
+    merged.isVerified = Boolean(user?.isVerified);
+    merged.faydaVerified = Boolean(user?.faydaVerified);
+    merged.faydaLocked = false;
   }
   const computedAge = calculateAgeFromDob(merged.dateOfBirth);
   if (computedAge !== null) merged.age = computedAge;
@@ -1152,7 +1153,32 @@ app.patch('/api/v1/profile/photos/:id/primary', async (req, res) => {
 });
 
 // Verification endpoints (supports both Photo Upload verification and Fayda QR verification)
+// Real Fayda numbers are 16 digits; the bot also sends placeholders ("FAYDA-<tg id>",
+// "PHOTO-<user>") when re-syncing after a restart. Only real numbers are unique per account.
+// Verification is only set by /verification/start, never by a profile edit.
+const VERIFICATION_FIELDS = ['isVerified', 'faydaVerified', 'faydaLocked', 'faydaIdNumber', 'verificationStatus', 'is_verified', 'fayda_verified'];
+function stripVerificationFields(obj) {
+  for (const k of VERIFICATION_FIELDS) delete obj[k];
+  return obj;
+}
+
+// A Telegram ID can only be linked by the bot, and never one that belongs to someone else.
+function maybeLinkTelegramId(req, user, tgId) {
+  if (!tgId || !user || user.telegramId || !isBotRequest(req)) return;
+  const owner = Array.from(state.users.values()).find((u) => u.id !== user.id && String(u.telegramId || '') === String(tgId));
+  if (owner) return;
+  user.telegramId = String(tgId);
+  user.telegramUserId = String(tgId);
+}
+
+function realFaydaNumber(fan) {
+  const digits = String(fan || '').replace(/\D/g, '');
+  return /^(FAYDA|PHOTO)-/i.test(String(fan || '')) || digits.length < 10 ? '' : digits;
+}
+
 app.post('/api/v1/verification/start', async (req, res) => {
+  // Only the bot may verify people: it is the one that reads the card.
+  if (rejectUnlessBot(req, res)) return;
   const userId = getAuthUserId(req);
   if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const provider = String(req.body?.provider || 'PHOTO').toUpperCase();
@@ -1168,7 +1194,25 @@ app.post('/api/v1/verification/start', async (req, res) => {
       message: 'Please upload a photo to verify your account.',
     });
   }
-  const faydaIdNumber = submittedFan || (isPhotoFlow ? `PHOTO-${userId}` : '');
+  // One Fayda ID can only verify one account.
+  const realFan = realFaydaNumber(submittedFan);
+  if (realFan) {
+    const owner = Array.from(state.users.values()).find(
+      (x) => x.id !== userId && realFaydaNumber(x.faydaIdNumber) === realFan
+    );
+    if (owner) {
+      console.warn(`[VERIFY] Fayda ID ending ${realFan.slice(-4)} already used by another account (attempt by ${userId})`);
+      return res.status(409).json({
+        success: false,
+        error: 'FAYDA_ALREADY_USED',
+        message: 'This Fayda ID is already used by another account. If it is yours, please contact support.',
+      });
+    }
+  }
+  const existingUser = state.users.get(userId);
+  const keepRealFan = !realFan && realFaydaNumber(existingUser?.faydaIdNumber) ? existingUser.faydaIdNumber : '';
+  // A re-sync placeholder never replaces a real number already on file.
+  const faydaIdNumber = keepRealFan || submittedFan || (isPhotoFlow ? `PHOTO-${userId}` : '');
   const extracted = req.body?.extractedData && typeof req.body.extractedData === 'object'
     ? req.body.extractedData
     : {};
@@ -1889,6 +1933,23 @@ app.post('/api/v1/connections/:id/respond', async (req, res) => {
   }
 
   const action = String(req.body?.action || '').toUpperCase();
+  // Old Accept/Decline buttons stay on Telegram messages. Once answered (or paid),
+  // the answer can't be changed, so a stray tap can't undo a paid connection.
+  if (connReq.status !== 'PENDING' && ['ACCEPT', 'DECLINE', 'BLOCK'].includes(action)) {
+    if (action === 'BLOCK') {
+      if (!state.blocks.has(userId)) state.blocks.set(userId, new Set());
+      state.blocks.get(userId).add(connReq.senderId);
+      scheduleLocalDbSave();
+      await neonDb.upsertBlock(userId, connReq.senderId, connReq.senderName).catch(() => {});
+    }
+    return res.status(409).json({
+      success: false,
+      error: 'ALREADY_ANSWERED',
+      currentStatus: connReq.status,
+      message: 'You already answered this interest.',
+      request: connReq,
+    });
+  }
   connReq.respondedAt = new Date().toISOString();
   connReq.senderTelegramId = connReq.senderTelegramId || resolveUserTelegramId(connReq.senderId);
   connReq.receiverTelegramId = connReq.receiverTelegramId || resolveUserTelegramId(connReq.receiverId);

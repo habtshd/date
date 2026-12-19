@@ -983,3 +983,21 @@ def format_flow_prefs_preview(prefs: dict[str, Any], lang: str = "en") -> str:
         label = am_label if am else en_label
         lines.append(f"• <b>{label}:</b> {_preview_value(prefs.get(key), lang)}")
     return "\n".join(lines)
+
+
+def fayda_already_used_text(lang: str = "en") -> str:
+    """Shown when a Fayda ID is already verifying another account."""
+    from .constants import SUPPORT_CONTACTS
+
+    support = " or ".join(SUPPORT_CONTACTS)
+    if lang == "am":
+        return (
+            "🪪 <b>ይህ ፋይዳ መታወቂያ በሌላ መለያ ጥቅም ላይ ውሏል</b>\n\n"
+            "<blockquote>አንድ ፋይዳ መታወቂያ አንድ መለያ ብቻ ማረጋገጥ ይችላል።\n"
+            f"መታወቂያው የእርስዎ ከሆነ እባክዎ ድጋፍ ሰጪን ያነጋግሩ፦ {support}</blockquote>"
+        )
+    return (
+        "🪪 <b>This Fayda ID Is Already Used</b>\n\n"
+        "<blockquote>One Fayda ID can only verify one account.\n"
+        f"If this ID is yours, please contact support: {support}</blockquote>"
+    )
