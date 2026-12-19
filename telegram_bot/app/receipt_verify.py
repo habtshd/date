@@ -26,6 +26,13 @@ logger = logging.getLogger(__name__)
 TELEBIRR_RECEIPT_URL = "https://transactioninfo.ethiotelecom.et/receipt/{ref}"
 BOA_RECEIPT_URL = "https://cs.bankofabyssinia.com/api/onlineSlip/getDetails/?id={ref}"
 CBE_RECEIPT_URL = "https://apps.cbe.com.et:100/?id={ref}"
+# Newer CBE mobile-banking receipts (QR link https://mbreciept.cbe.com.et/v2-...).
+# The receipt page itself loads its data from this public endpoint with these headers.
+CBE_MB_DETAIL_URL = "https://mb.cbe.com.et/api/v1/transactions/public/transaction-detail/{token}"
+CBE_MB_HEADERS = {
+    "X-App-ID": "d1292e42-7400-49de-a2d3-9731caa4c819",
+    "X-App-Version": "0a01980b-9859-1369-8198-59f403820000",
+}
 
 _HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; ReceiptCheck/1.0)"}
 
@@ -212,6 +219,28 @@ def parse_boa_json(data: dict[str, Any], reference: str) -> ReceiptDetails:
     )
 
 
+def parse_cbe_mb_json(data: dict[str, Any], token: str) -> ReceiptDetails:
+    """CBE mobile-banking receipt data. Transfers to another bank show the external account."""
+    if not isinstance(data, dict) or not data.get("id"):
+        raise ReceiptNotFound(token)
+    if data.get("isOtherBank") and data.get("externalAccountNumber"):
+        receiver = str(data.get("externalAccountNumber"))
+        receiver_name = str(data.get("externalBankAccountHolderName") or "")
+    else:
+        receiver = str(data.get("creditAccountNo") or "")
+        receiver_name = str(data.get("creditAccountHolder") or "")
+    amount = data.get("amountCredited") or data.get("debitAmount") or data.get("amountDebited")
+    return ReceiptDetails(
+        source="Commercial Bank of Ethiopia",
+        # The FT id is the real transaction id; the link token changes between shares.
+        reference=str(data["id"]),
+        receiver_account=receiver,
+        amount=parse_amount(str(amount or "")),
+        receiver_name=receiver_name,
+        status=str(data.get("status") or ""),
+    )
+
+
 def parse_cbe_text(text: str, reference: str) -> ReceiptDetails:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
 
@@ -263,6 +292,19 @@ async def _fetch_cbe(client: httpx.AsyncClient, cbe_id: str, ref: str) -> Receip
     reader = PdfReader(io.BytesIO(resp.content))
     text = "\n".join(page.extract_text() or "" for page in reader.pages)
     return parse_cbe_text(text, ref)
+
+
+async def _fetch_cbe_mb(client: httpx.AsyncClient, token: str) -> ReceiptDetails:
+    resp = await client.get(CBE_MB_DETAIL_URL.format(token=token), headers=CBE_MB_HEADERS)
+    if resp.status_code in (400, 404):
+        raise ReceiptNotFound(token)
+    resp.raise_for_status()
+    return parse_cbe_mb_json(resp.json(), token)
+
+
+def _cbe_mb_token(url: Optional[str]) -> Optional[str]:
+    match = re.match(r"https?://mbreciept\.cbe\.com\.et/([A-Za-z0-9_-]+)", url or "", re.IGNORECASE)
+    return match.group(1) if match else None
 
 
 def _cbe_id_from_url(url: Optional[str]) -> Optional[str]:
@@ -322,6 +364,9 @@ def _plan_lookups(receipt: Optional[ReceiptQrData], typed_reference: Optional[st
         if "abyssinia" in bank:
             return [("boa", lambda c: _fetch_boa(c, ref))]
         if "commercial bank" in bank:
+            mb_token = _cbe_mb_token(receipt.url)
+            if mb_token:
+                return [("cbe-mb", lambda c: _fetch_cbe_mb(c, mb_token))]
             cbe_id = _cbe_id_from_url(receipt.url) or ref
             return [("cbe", lambda c: _fetch_cbe(c, cbe_id, ref))]
         if bank == "bank transfer":
