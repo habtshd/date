@@ -238,6 +238,33 @@ async def test_other_person_gets_payer_contact():
     sent = msg.bot.send_message.call_args.kwargs
     assert sent["chat_id"] == 777
     assert "Abel" in sent["text"] and "@abel_et" in sent["text"] and "+251911000111" in sent["text"]
+    # The person who accepted is told the sender paid, chat is open, and to check their DMs.
+    assert "Abel paid" in sent["text"] and "Check your Telegram DMs" in sent["text"]
+    assert "private chat" in sent["text"]
+    # The payer is told the same and that the other person was told to check their DMs.
+    assert "Payment verified" in payer_text and "check their DMs" in payer_text
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_paid_notice_uses_receivers_language():
+    store, state, api = await _setup()
+    receiver = await store.get(777)
+    receiver.language = "am"
+    await store.save(receiver)
+    api.pay_connection_request.return_value = {
+        "request": {"id": "cr-1", "senderId": "u1", "receiverId": "u2", "receiverTelegramId": 777,
+                    "senderName": "Abel", "targetName": "Selam"},
+        "unlockedContact": {"senderTelegramUsername": "abel_et", "receiverTelegramUsername": "selam"},
+    }
+    await _open_payment_screen(store, state, api)
+    msg = _message("FT25123ABCDE")
+    msg.bot = MagicMock()
+    msg.bot.send_message = AsyncMock()
+    with patch("app.handlers.matches.verify_receipt", AsyncMock(return_value=_VERIFIED)):
+        await conn_receipt_text(msg, state, store, api)
+    sent = msg.bot.send_message.call_args.kwargs["text"]
+    assert "Abel ክፍያ ፈጽሟል" in sent and "DM ዎን ይመልከቱ" in sent
     await store.close()
 
 

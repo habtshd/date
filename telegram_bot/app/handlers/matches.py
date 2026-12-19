@@ -575,11 +575,13 @@ async def _unlock_connection(
             phone=contact.get("senderPhone") or session.phone_number,
             telegram_id=session.telegram_id,
         )
+    receiver_name = str(req_obj.get("targetName") or "Your match")
+    sender_name = str(req_obj.get("senderName") or (session.profile_draft or {}).get("name") or "A member")
     await rich_answer(
         message,
         format_contact_card(
-            title="🎉 <b>Payment verified — here is their contact!</b>",
-            name=str(req_obj.get("targetName") or "Your match"),
+            title=paid_notice_for_sender(receiver_name, lang),
+            name=receiver_name,
             username=contact.get("receiverTelegramUsername"),
             phone=receiver_phone,
             telegram_id=receiver_tg_id,
@@ -591,21 +593,54 @@ async def _unlock_connection(
 
     # Send the payer's contact to the other person so either of them can start the conversation.
     if receiver_tg_id and receiver_tg_id != session.telegram_id:
+        receiver_lang = (receiver_sess.language if receiver_sess else "") or "en"
         try:
             await send_bot_message_safe(
                 message.bot,
                 receiver_tg_id,
                 format_contact_card(
-                    title="🎉 <b>You're connected! Here is their contact.</b>",
-                    name=str(req_obj.get("senderName") or "Your match"),
+                    title=paid_notice_for_receiver(sender_name, receiver_lang),
+                    name=sender_name,
                     username=contact.get("senderTelegramUsername"),
                     phone=contact.get("senderPhone") or session.phone_number,
                     telegram_id=session.telegram_id,
                 ),
-                reply_markup=contact_card_keyboard(contact.get("senderTelegramUsername"), lang),
+                reply_markup=contact_card_keyboard(contact.get("senderTelegramUsername"), receiver_lang),
             )
         except Exception as exc:  # the payer already has the contact; don't fail the unlock
             logger.warning("Could not send contact to receiver %s: %s", receiver_tg_id, exc)
+
+
+def paid_notice_for_receiver(sender_name: str, lang: str) -> str:
+    """Told to the person who accepted: the sender paid, chat is open, check your DMs."""
+    who = escape(sender_name)
+    if lang == "am":
+        return (
+            f"🎉 <b>{who} ክፍያ ፈጽሟል — ተገናኝታችኋል!</b>\n\n"
+            f"💬 አሁን በግል ለመወያየት ዝግጁ ናችሁ። <b>የቴሌግራም DM ዎን ይመልከቱ</b> — "
+            f"{who} እዚያ መልዕክት ሊልክልዎ ይችላል፣ ወይም እርስዎ መጀመሪያ ይላኩ።"
+        )
+    return (
+        f"🎉 <b>{who} paid — you're connected!</b>\n\n"
+        f"💬 You're now ready for a private chat. <b>Check your Telegram DMs</b> — "
+        f"{who} can message you there, or you can message them first."
+    )
+
+
+def paid_notice_for_sender(receiver_name: str, lang: str) -> str:
+    """Told to the payer: payment verified, chat is open, the other person was told to check DMs."""
+    who = escape(receiver_name)
+    if lang == "am":
+        return (
+            "🎉 <b>ክፍያዎ ተረጋግጧል — ተገናኝታችኋል!</b>\n\n"
+            f"💬 አሁን በግል ለመወያየት ዝግጁ ናችሁ። {who} DM ውን እንዲመለከት ተነግሮታል — "
+            "አሁኑኑ በቴሌግራም መልዕክት ይላኩ።"
+        )
+    return (
+        "🎉 <b>Payment verified — you're connected!</b>\n\n"
+        f"💬 You're now ready for a private chat. {who} has been told to check their DMs — "
+        "send them a message on Telegram now."
+    )
 
 
 def format_contact_card(
