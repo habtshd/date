@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from aiogram.fsm.context import FSMContext
@@ -16,8 +16,17 @@ from app.handlers.matches import (
     cb_conn_payment_screen,
     conn_receipt_text,
 )
+from app.receipt_verify import ReceiptDetails, VerificationResult
 from app.states import PaymentStates
 from app.storage import SessionStore
+
+
+_VERIFIED = VerificationResult(
+    True,
+    "Payment verified.",
+    ReceiptDetails(source="Bank of Abyssinia", reference="FT25123ABCDE", receiver_account="257237327", amount=150.0),
+    {"id": "boa", "bank": "Bank of Abyssinia (BOA)", "accountNumber": "257237327"},
+)
 
 
 async def _setup():
@@ -52,7 +61,12 @@ async def _open_payment_screen(store, state, api):
     cb.message = _message("")
     cb.answer = AsyncMock()
     await cb_conn_payment_screen(cb, state, store, api)
-    buttons = [b.callback_data for row in cb.message.answer.call_args.kwargs["reply_markup"].inline_keyboard for b in row]
+    buttons = [
+        b.callback_data
+        for row in cb.message.answer.call_args.kwargs["reply_markup"].inline_keyboard
+        for b in row
+        if b.callback_data
+    ]
     return buttons
 
 
@@ -90,7 +104,8 @@ async def test_typed_reference_unlocks_connection():
     store, state, api = await _setup()
     await _open_payment_screen(store, state, api)
     msg = _message("FT25123ABCDE")
-    await conn_receipt_text(msg, state, store, api)
+    with patch("app.handlers.matches.verify_receipt", AsyncMock(return_value=_VERIFIED)):
+        await conn_receipt_text(msg, state, store, api)
     api.pay_connection_request.assert_awaited_once()
     assert api.pay_connection_request.call_args.kwargs["reference"] == "FT25123ABCDE"
     assert "unlocked" in msg.answer.call_args[0][0]
@@ -106,7 +121,8 @@ async def test_used_receipt_keeps_user_on_receipt_step():
         "This receipt has already been used for another payment.", status_code=409, code="RECEIPT_ALREADY_USED"
     )
     msg = _message("FT25123ABCDE")
-    await conn_receipt_text(msg, state, store, api)
+    with patch("app.handlers.matches.verify_receipt", AsyncMock(return_value=_VERIFIED)):
+        await conn_receipt_text(msg, state, store, api)
     assert "Receipt Not Accepted" in msg.answer.call_args[0][0]
     assert await state.get_state() == PaymentStates.waiting_for_conn_receipt.state
     await store.close()
@@ -170,4 +186,19 @@ async def test_like_button_sends_free_interest_not_a_payment():
     api.like_user.assert_not_called()
     for call in cb.message.answer.call_args_list:
         assert "150 ETB" not in str(call) and "Match" not in str(call)
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_unverified_receipt_shows_support_and_does_not_unlock():
+    store, state, api = await _setup()
+    await _open_payment_screen(store, state, api)
+    failed = VerificationResult(False, "The amount paid is 100.00 ETB, but the fee is exactly 150 ETB.")
+    msg = _message("FT25123ABCDE")
+    with patch("app.handlers.matches.verify_receipt", AsyncMock(return_value=failed)):
+        await conn_receipt_text(msg, state, store, api)
+    api.pay_connection_request.assert_not_called()
+    text = msg.answer.call_args[0][0]
+    assert "Payment Not Verified" in text and "100.00 ETB" in text and "@habtemariamD" in text
+    assert await state.get_state() == PaymentStates.waiting_for_conn_receipt.state
     await store.close()
