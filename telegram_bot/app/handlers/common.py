@@ -40,6 +40,7 @@ from ..storage import SessionStore
 from .helpers import (
     check_or_require_100_percent_profile,
     ensure_user_ready,
+    handle_api_error,
     require_fayda_verified,
     rich_answer,
 )
@@ -446,11 +447,15 @@ async def cb_nav_chats(
 
     await state.clear()
     session = await require_fayda_verified(
-        callback, store, api, action_label="start chatting with matches"
+        callback, store, api, action_label="see your connections"
     )
     if not session or not callback.message:
         return
-    await show_chats_list(callback.message, store, api, session)
+    try:
+        await show_chats_list(callback.message, store, api, session)
+    except ApiError as exc:
+        await handle_api_error(callback, exc, store, state)
+        return
     await callback.answer()
 
 
@@ -520,7 +525,7 @@ async def cmd_help(message: Message) -> None:
         "• /posts — Community posts &amp; date ideas\n"
         "• /verify — Fayda National ID verification\n"
         "• /matches — Mutual matches (Fayda verified)\n"
-        "• /chats — Private chats &amp; 150 ETB unlock\n"
+        "• Connections — Telegram &amp; phone of people you've unlocked\n"
         "• /profile — View &amp; edit profile\n"
         "• /unregister — Leave Agar &amp; delete account\n"
         "• /admin — Open Admin Command Portal\n"

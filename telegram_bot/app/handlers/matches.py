@@ -33,7 +33,9 @@ from .helpers import (
     notify_interest_accepted,
     notify_photo_permission_request,
     require_fayda_verified,
+    resolve_target_telegram_id,
     rich_answer,
+    send_bot_message_safe,
     send_or_swipe_card,
 )
 
@@ -509,27 +511,85 @@ async def _unlock_connection(
 
     await state.clear()
     contact = res.get("unlockedContact") or {}
-    other_tg = contact.get("receiverTelegramUsername") or contact.get("senderTelegramUsername") or "Active Member"
-    other_phone = contact.get("receiverPhone") or contact.get("senderPhone") or "+251911223344"
-    paid_via = f"• <b>Paid via:</b> {escape(receipt_bank)}\n" if receipt_bank else ""
+    req_obj = res.get("request") if isinstance(res.get("request"), dict) else {}
 
-    success_text = (
-        f"🎉 <b>Your connection is now unlocked!</b>\n\n"
-        "You have both agreed to connect.\n\n"
-        f"{paid_via}• <b>Receipt:</b> <code>{escape(reference)}</code>\n\n"
-        "Here is the contact information that the other person has authorized you to receive:\n\n"
-        f"• <b>Telegram:</b> @{escape(str(other_tg))}\n"
-        f"• <b>Phone:</b> <code>{escape(str(other_phone))}</code>\n\n"
-        "<blockquote>Private photographs remain protected unless explicit permission is requested and granted.</blockquote>\n\n"
-        "<i>Wishing you meaningful conversations!</i>"
+    # The payer is the interest sender: show them the other person (the receiver).
+    receiver_tg_id = await resolve_target_telegram_id(
+        str(req_obj.get("receiverId") or ""), store, req_obj, telegram_id_keys=("receiverTelegramId",)
     )
-    kb = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [ibtn("Open Private Chat", f"chat:open:conv-{req_id}", emoji="💬", style="success")],
-            [ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary")],
-        ]
+    receiver_sess = await store.get(receiver_tg_id) if receiver_tg_id else None
+    await rich_answer(
+        message,
+        format_contact_card(
+            title="🎉 <b>Payment verified — here is their contact!</b>",
+            name=str(req_obj.get("targetName") or "Your match"),
+            username=contact.get("receiverTelegramUsername"),
+            phone=contact.get("receiverPhone") or (receiver_sess.phone_number if receiver_sess else ""),
+            telegram_id=receiver_tg_id,
+            footer=(f"• <b>Paid via:</b> {escape(receipt_bank)}\n" if receipt_bank else "")
+            + f"• <b>Receipt:</b> <code>{escape(reference)}</code>",
+        ),
+        reply_markup=contact_card_keyboard(contact.get("receiverTelegramUsername"), lang),
     )
-    await rich_answer(message, success_text, reply_markup=kb)
+
+    # Send the payer's contact to the other person so either of them can start the conversation.
+    if receiver_tg_id and receiver_tg_id != session.telegram_id:
+        try:
+            await send_bot_message_safe(
+                message.bot,
+                receiver_tg_id,
+                format_contact_card(
+                    title="🎉 <b>You're connected! Here is their contact.</b>",
+                    name=str(req_obj.get("senderName") or "Your match"),
+                    username=contact.get("senderTelegramUsername"),
+                    phone=contact.get("senderPhone") or session.phone_number,
+                    telegram_id=session.telegram_id,
+                ),
+                reply_markup=contact_card_keyboard(contact.get("senderTelegramUsername"), lang),
+            )
+        except Exception as exc:  # the payer already has the contact; don't fail the unlock
+            logger.warning("Could not send contact to receiver %s: %s", receiver_tg_id, exc)
+
+
+def format_contact_card(
+    *,
+    title: str,
+    name: str,
+    username: str | None,
+    phone: str | None,
+    telegram_id: int | None = None,
+    footer: str = "",
+) -> str:
+    """Telegram username + phone of the person to contact, plus a tap-to-message link."""
+    clean_user = str(username or "").strip().lstrip("@")
+    clean_phone = str(phone or "").strip()
+    shown_name = escape(name)
+    if telegram_id:
+        shown_name = f'<a href="tg://user?id={int(telegram_id)}">{shown_name}</a>'
+    lines = [
+        title,
+        "",
+        f"• <b>Name:</b> {shown_name}",
+        f"• <b>Telegram:</b> @{escape(clean_user)}" if clean_user else "• <b>Telegram:</b> no username set",
+        f"• <b>Phone:</b> <code>{escape(clean_phone)}</code>" if clean_phone else "• <b>Phone:</b> not shared",
+    ]
+    if footer:
+        lines += ["", footer]
+    lines += [
+        "",
+        "<blockquote>Message them directly on Telegram or call them to start your conversation.\n"
+        "በቴሌግራም በቀጥታ መልዕክት ይላኩ ወይም ይደውሉ።</blockquote>",
+    ]
+    return "\n".join(lines)
+
+
+def contact_card_keyboard(username: str | None, lang: str) -> InlineKeyboardMarkup:
+    rows = []
+    clean_user = str(username or "").strip().lstrip("@")
+    if clean_user:
+        rows.append([ibtn(f"Message @{clean_user}", url=f"https://t.me/{clean_user}", emoji="💬", style="success")])
+    rows.append([ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def _verify_then_unlock(

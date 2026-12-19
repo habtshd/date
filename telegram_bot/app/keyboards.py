@@ -152,7 +152,7 @@ def main_menu_inline_keyboard(
                 ],
                 [
                     ibtn("How It Works", "nav:features", emoji="❓"),
-                    ibtn("Start Chatting", "nav:chats", emoji="💬"),
+                    ibtn("My Connections", "nav:chats", emoji="🤝"),
                 ],
                 [
                     ibtn("Verify with Fayda ID", "verify:gate_start", emoji="🪪", style="success"),
@@ -177,7 +177,7 @@ def main_menu_inline_keyboard(
             ibtn("Matches", "nav:matches", emoji="💖"),
         ],
         [
-            ibtn("Open Chats", "nav:chats", emoji="💬", style="success" if is_verified else None),
+            ibtn("My Connections", "nav:chats", emoji="🤝", style="success" if is_verified else None),
             ibtn("My Profile", "nav:profile", emoji="👤"),
         ],
         [
@@ -222,7 +222,7 @@ def back_to_menu_row() -> list[InlineKeyboardButton]:
     return [
         ibtn("Home Hub", "nav:menu", emoji="🏠", style="primary"),
         ibtn("Discover", "nav:discover", emoji="🔍"),
-        ibtn("Chats", "nav:chats", emoji="💬"),
+        ibtn("Connections", "nav:chats", emoji="🤝"),
     ]
 
 

@@ -1284,6 +1284,26 @@ function grantPhotoPermission(ownerId, requesterId) {
   return perm;
 }
 
+// A paid (unlocked) connection between two people, in either direction. Disconnected ones don't count.
+function findActiveConnection(userA, userB) {
+  if (!userA || !userB) return null;
+  for (const r of state.connectionRequests.values()) {
+    if (
+      r.status === 'PAID' &&
+      ((r.senderId === userA && r.receiverId === userB) || (r.senderId === userB && r.receiverId === userA))
+    ) {
+      return r;
+    }
+  }
+  return null;
+}
+
+const ALREADY_CONNECTED = {
+  success: false,
+  error: 'ALREADY_CONNECTED',
+  message: "You're already connected with this person. Find them in My Connections.",
+};
+
 function hasDeclinedRequest(userA, userB) {
   for (const req of state.connectionRequests.values()) {
     if (
@@ -1521,6 +1541,7 @@ function filterProfilesByGender(list, preferredGender, excludeUserId = '') {
       const otherBlocks = state.blocks.get(p.userId) || new Set();
       if (excludeUserId && otherBlocks.has(excludeUserId)) return false;
       if (excludeUserId && hasDeclinedRequest(excludeUserId, p.userId)) return false;
+      if (excludeUserId && findActiveConnection(excludeUserId, p.userId)) return false;
       const age = Number(p.age);
       if (!Number.isFinite(age) || age < 18) return false;
       if (g === 'MALE' || g === 'FEMALE') {
@@ -1677,6 +1698,10 @@ app.post('/api/v1/connections/request/:targetUserId', async (req, res) => {
   const targetBlocks = state.blocks.get(targetUserId) || new Set();
   if (myBlocks.has(targetUserId) || targetBlocks.has(senderId)) {
     return res.status(403).json({ success: false, error: 'BLOCKED', message: 'Unable to connect with this user.' });
+  }
+
+  if (findActiveConnection(senderId, targetUserId)) {
+    return res.status(409).json(ALREADY_CONNECTED);
   }
 
   // Check if existing pending or accepted request exists
@@ -1870,6 +1895,11 @@ app.post('/api/v1/connections/:id/pay', async (req, res) => {
     });
   }
 
+  const existing = findActiveConnection(connReq.senderId, connReq.receiverId);
+  if (existing && existing.id !== connReq.id) {
+    return res.status(409).json(ALREADY_CONNECTED);
+  }
+
   // A connection can only be unlocked with the transaction reference from a real receipt.
   const receiptRef = req.body?.reference ? String(req.body.reference).trim() : '';
   const receiptKey = normalizeReceiptRef(receiptRef);
@@ -1940,6 +1970,41 @@ app.post('/api/v1/connections/:id/pay', async (req, res) => {
     request: connReq,
     conversationId: convId,
     unlockedContact,
+  });
+});
+
+// Disconnect a paid connection. Either person can do it; afterwards they show up in each
+// other's feed again and a new interest (and payment) is needed to reconnect.
+app.post('/api/v1/connections/:id/disconnect', async (req, res) => {
+  const userId = getAuthUserId(req);
+  const connReq = state.connectionRequests.get(req.params.id);
+  if (!connReq) {
+    return res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'Connection not found.' });
+  }
+  if (connReq.senderId !== userId && connReq.receiverId !== userId) {
+    return res.status(403).json({ success: false, error: 'UNAUTHORIZED', message: 'Unauthorized for this connection.' });
+  }
+  if (connReq.status !== 'PAID') {
+    return res.status(400).json({ success: false, error: 'NOT_CONNECTED', message: 'You are not connected with this person.' });
+  }
+  connReq.status = 'DISCONNECTED';
+  connReq.disconnectedAt = new Date().toISOString();
+  connReq.disconnectedBy = userId;
+  const otherId = connReq.senderId === userId ? connReq.receiverId : connReq.senderId;
+  addNotification(otherId, {
+    type: 'CONNECTION_ENDED',
+    title: 'Connection Ended',
+    body: 'A connection was ended. You can find each other again in Explore.',
+    data: { requestId: connReq.id },
+  });
+  scheduleLocalDbSave();
+  await neonDb.upsertConnectionRequest(connReq).catch(() => {});
+  console.log(`[DISCONNECT] ${userId} ended connection ${connReq.id}`);
+  res.json({
+    success: true,
+    request: connReq,
+    otherUserId: otherId,
+    otherTelegramId: resolveUserTelegramId(otherId),
   });
 });
 
@@ -2232,7 +2297,8 @@ function findPaymentByReceiptRef(receiptKey) {
 function findConnectionByReceiptRef(receiptKey) {
   if (!receiptKey) return null;
   for (const cr of state.connectionRequests.values()) {
-    if (cr.status === 'PAID' && normalizeReceiptRef(cr.paymentReference) === receiptKey) return cr;
+    // Any paid connection counts, even if it was later disconnected.
+    if (cr.paymentReference && normalizeReceiptRef(cr.paymentReference) === receiptKey) return cr;
   }
   return null;
 }

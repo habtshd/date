@@ -108,7 +108,11 @@ async def test_typed_reference_unlocks_connection():
         await conn_receipt_text(msg, state, store, api)
     api.pay_connection_request.assert_awaited_once()
     assert api.pay_connection_request.call_args.kwargs["reference"] == "FT25123ABCDE"
-    assert "unlocked" in msg.answer.call_args[0][0]
+    text = msg.answer.call_args[0][0]
+    assert "here is their contact" in text and "@selam" in text and "+251900000000" in text
+    buttons = [b for row in msg.answer.call_args.kwargs["reply_markup"].inline_keyboard for b in row]
+    assert not any((b.callback_data or "").startswith("chat:open") for b in buttons)
+    assert any(b.url == "https://t.me/selam" for b in buttons)
     assert await state.get_state() is None
     await store.close()
 
@@ -201,4 +205,56 @@ async def test_unverified_receipt_shows_support_and_does_not_unlock():
     text = msg.answer.call_args[0][0]
     assert "Payment Not Verified" in text and "100.00 ETB" in text and "@habtemariamD" in text
     assert await state.get_state() == PaymentStates.waiting_for_conn_receipt.state
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_other_person_gets_payer_contact():
+    store, state, api = await _setup()
+    sess = await store.get(501)
+    sess.phone_number = "+251911000111"
+    await store.save(sess)
+    api.pay_connection_request.return_value = {
+        "request": {"id": "cr-1", "senderId": "u1", "receiverId": "u2", "receiverTelegramId": 777,
+                    "senderName": "Abel", "targetName": "Selam"},
+        "unlockedContact": {
+            "senderTelegramUsername": "abel_et", "senderPhone": "+251911000111",
+            "receiverTelegramUsername": "selam", "receiverPhone": "+251900000000",
+        },
+    }
+    await _open_payment_screen(store, state, api)
+    msg = _message("FT25123ABCDE")
+    msg.bot = MagicMock()
+    msg.bot.send_message = AsyncMock()
+    with patch("app.handlers.matches.verify_receipt", AsyncMock(return_value=_VERIFIED)):
+        await conn_receipt_text(msg, state, store, api)
+
+    payer_text = msg.answer.call_args[0][0]
+    assert "Selam" in payer_text and "@selam" in payer_text
+    sent = msg.bot.send_message.call_args.kwargs
+    assert sent["chat_id"] == 777
+    assert "Abel" in sent["text"] and "@abel_et" in sent["text"] and "+251911000111" in sent["text"]
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_old_chat_buttons_show_contacts_instead():
+    from app.handlers.chat import cb_connections
+
+    store, state, api = await _setup()
+    sess = await store.get(501)
+    sess.verification_status = "VERIFIED"
+    await store.save(sess)
+    api.get_unlocked_connections = AsyncMock(return_value=[
+        {"otherUserName": "Selam", "otherContact": {"telegramUsername": "selam", "phoneNumber": "+251900000000"}}
+    ])
+    cb = MagicMock()
+    cb.from_user = SimpleNamespace(id=501, username="u", first_name="U")
+    cb.data = "chat:open:conv-cr-1"
+    cb.message = _message("")
+    cb.answer = AsyncMock()
+    with patch("app.handlers.chat.require_fayda_verified", AsyncMock(return_value=sess)):
+        await cb_connections(cb, state, store, api)
+    text = cb.message.answer.call_args[0][0]
+    assert "My Connections" in text and "@selam" in text and "+251900000000" in text
     await store.close()
