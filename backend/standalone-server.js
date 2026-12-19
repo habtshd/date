@@ -2214,6 +2214,19 @@ app.post('/api/v1/conversations/:id/messages', async (req, res) => {
   });
 });
 
+// Receipt references are compared ignoring case, spaces and dashes.
+function normalizeReceiptRef(ref) {
+  return String(ref || '').toUpperCase().replace(/[\s-]/g, '');
+}
+
+function findPaymentByReceiptRef(receiptKey) {
+  if (!receiptKey) return null;
+  for (const pay of state.payments.values()) {
+    if (normalizeReceiptRef(pay.transactionRef) === receiptKey) return pay;
+  }
+  return null;
+}
+
 // Payments: Telebirr, CBE Birr, Chapa Gateways
 app.post(
   [
@@ -2235,27 +2248,37 @@ app.post(
       return res.status(404).json({ error: 'Conversation not found' });
     }
 
-    // Permanently unlock conversation
-    conv.status = 'ACTIVE';
-    conv.isUnlocked = true;
-    conv.unreadCount = 0;
-    conv.lastMessage = provider === 'MANUAL'
-      ? 'Payment confirmed (150 ETB via Manual Bank Transfer). Chat unlocked!'
-      : 'Payment confirmed (150 ETB via Chapa). Chat unlocked!';
-    state.conversations.set(convId, conv);
-  addNotification(connReq.receiverId, {
-    type: 'PAYMENT_SUCCESS',
-    title: 'Connection Unlocked!',
-    body: `${senderProf.firstName || 'A verified member'} completed connection payment. Contact details are now unlocked.`,
-    data: { requestId: connReq.id, conversationId: convId },
-  });
-  scheduleLocalDbSave();
-  await neonDb.upsertConnectionRequest(connReq).catch(() => {});
-  await neonDb.upsertConversation(conv).catch(() => {});
-    await neonDb.upsertConversation(conv).catch(() => {});
+    const userTxnRef = req.body?.transactionRef ? String(req.body.transactionRef).trim() : '';
+    const receiptKey = normalizeReceiptRef(userTxnRef);
+
+    // A bank/Telebirr receipt reference can only ever pay for one conversation.
+    if (receiptKey) {
+      const used = findPaymentByReceiptRef(receiptKey);
+      if (used) {
+        if (used.conversationId === convId && used.userId === userId) {
+          // Same receipt re-sent for the same chat: already paid, nothing new to record.
+          return res.json({
+            success: true,
+            status: 'SUCCESS',
+            paymentId: used.paymentId,
+            transactionRef: used.transactionRef,
+            amount: used.amount,
+            currency: used.currency || 'ETB',
+            provider: used.provider,
+            conversationId: convId,
+            message: 'This receipt was already used to unlock this conversation.',
+          });
+        }
+        console.warn(`[PAYMENT REJECTED] Receipt ${userTxnRef} already used (payment ${used.paymentId})`);
+        return res.status(409).json({
+          success: false,
+          error: 'RECEIPT_ALREADY_USED',
+          message: 'This receipt has already been used for another payment. Please send the receipt for your new payment.',
+        });
+      }
+    }
 
     const paymentId = `pay-${Date.now()}`;
-    const userTxnRef = req.body?.transactionRef ? String(req.body.transactionRef).trim() : '';
     const txnPrefix =
       provider === 'CBE_BIRR'
         ? 'CBE'
@@ -2275,10 +2298,24 @@ app.post(
       provider,
       phoneNumber,
       transactionRef,
+      receiptBank: req.body?.receiptBank ? String(req.body.receiptBank) : null,
+      receiptUrl: req.body?.receiptUrl ? String(req.body.receiptUrl) : null,
       status: 'SUCCESS',
       createdAt: new Date().toISOString(),
     };
+    // Record the payment before any await so two requests with the same receipt can't both pass.
     state.payments.set(paymentId, paymentRecord);
+
+    // Permanently unlock conversation
+    conv.status = 'ACTIVE';
+    conv.isUnlocked = true;
+    conv.unreadCount = 0;
+    conv.lastMessage = provider === 'MANUAL'
+      ? 'Payment confirmed (150 ETB via Manual Bank Transfer). Chat unlocked!'
+      : 'Payment confirmed (150 ETB via Chapa). Chat unlocked!';
+    state.conversations.set(convId, conv);
+    scheduleLocalDbSave();
+    await neonDb.upsertConversation(conv).catch(() => {});
     await neonDb.insertPayment(paymentRecord).catch(() => {});
 
     console.log(

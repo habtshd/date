@@ -74,8 +74,8 @@ _REF_PARAMS = (
 )
 
 _REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{5,39}$")
-# Core-banking (T24) references used by CBE, Abyssinia, Awash and others: FT + 10 chars.
-_FT_RE = re.compile(r"\bFT[A-Z0-9]{10}\b")
+# Core-banking (T24) references used by CBE, Abyssinia, Awash and others: "FT" + ~10 chars.
+_FT_RE = re.compile(r"\bFT[A-Z0-9]{8,14}\b")
 # CBE packs the FT reference and the last 8 digits of the account into one id.
 _CBE_ID_RE = re.compile(r"^(FT[A-Z0-9]{10})\d{8}$")
 _LABELLED_REF_RE = re.compile(

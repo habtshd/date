@@ -299,6 +299,19 @@ async def _complete_payment(
             receipt_url=receipt_url,
         )
     except ApiError as exc:
+        if exc.code == "RECEIPT_ALREADY_USED":
+            # Stay on the receipt step so the user can send the right receipt.
+            await rich_answer(
+                message,
+                f"{pe('⚠️')} <b>Receipt Already Used</b>\n\n"
+                "<blockquote>This receipt was already used for another payment. "
+                "Please send the receipt for <b>this</b> 150 ETB payment.\n"
+                "ይህ ደረሰኝ ቀደም ብሎ ጥቅም ላይ ውሏል። እባክዎ የዚህን ክፍያ ደረሰኝ ይላኩ።</blockquote>",
+                reply_markup=InlineKeyboardMarkup(
+                    inline_keyboard=[[ibtn("Cancel", "nav:chats", emoji="❌", style="danger")]]
+                ),
+            )
+            return
         await handle_api_error(message, exc, store, state)
         return
 
