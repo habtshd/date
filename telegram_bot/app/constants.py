@@ -382,6 +382,8 @@ AM_LABELS: dict[str, str] = {
     "Interest Sent 💖": "ፍላጎት ተልኳል 💖",
     "View Profile": "መገለጫ ይመልከቱ",
     "Accept": "ተቀበል",
+    "Chats": "ውይይቶች",
+    "Refresh": "አድስ",
     "Decline": "አትቀበል",
     "Block": "አግድ",
     "Continue to Payment": "ወደ ክፍያ ይቀጥሉ",

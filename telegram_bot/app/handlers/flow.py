@@ -2709,6 +2709,21 @@ async def cb_flow_like(
             )
         return
 
+    if res.get("alreadyConnected") or res.get("paymentPending"):
+        setattr(callback, "_failed", True)
+        if res.get("alreadyConnected"):
+            toast_text = (
+                "ቀድሞውኑ ተገናኝተዋል — መረጃውን በውይይቶች ውስጥ ይመልከቱ 💬"
+                if lang == "am"
+                else "You are already connected — see Chats for their contact 💬"
+            )
+        else:
+            toast_text = (
+                "ክፍያዎ በመረጋገጥ ላይ ነው ⏳" if lang == "am" else "Your payment is being verified ⏳"
+            )
+        await callback.answer(toast_text, show_alert=True)
+        return
+
     already_pending = bool(res.get("alreadyPending"))
     if not already_pending:
         bot_obj = getattr(callback, "bot", None) or (

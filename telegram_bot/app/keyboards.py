@@ -23,7 +23,6 @@ from .constants import (
     HEIGHT_PRESETS,
     LANGUAGES,
     LOCATIONS,
-    PAYMENT_PROVIDERS,
     PHOTO_PRESETS,
     POST_CATEGORIES,
     POST_CATEGORY_ICONS,
@@ -119,6 +118,7 @@ def admin_dashboard_keyboard() -> InlineKeyboardMarkup:
                 ibtn("Safety Reports", "admin:reports", emoji="🛡", style="danger"),
                 ibtn("Payments Ledger", "admin:payments", emoji="💰", style="primary"),
             ],
+            [ibtn("Payments to Verify", "admin:conn_payments", emoji="✅", style="success")],
             [
                 ibtn("Members List", "admin:users", emoji="👥"),
                 ibtn("Reset Test Chats", "admin:reset_chats", emoji="🔄", style="danger"),
@@ -153,7 +153,7 @@ def main_menu_inline_keyboard(
                 ],
                 [
                     ibtn("How It Works", "nav:features", emoji="❓"),
-                    ibtn("Start Chatting", "nav:chats", emoji="💬"),
+                    ibtn("Chats", "nav:chats", emoji="💬"),
                 ],
                 [
                     ibtn("Verify with Fayda ID", "verify:gate_start", emoji="🪪", style="success"),
@@ -178,7 +178,7 @@ def main_menu_inline_keyboard(
             ibtn("Matches", "nav:matches", emoji="💖"),
         ],
         [
-            ibtn("Open Chats", "nav:chats", emoji="💬", style="success" if is_verified else None),
+            ibtn("Chats", "nav:chats", emoji="💬", style="success" if is_verified else None),
             ibtn("My Profile", "nav:profile", emoji="👤"),
         ],
         [
@@ -405,7 +405,7 @@ def discovery_card_keyboard(
 def match_celebration_keyboard(conversation_id: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [ibtn("Open / Unlock Chat", f"chat:open:{conversation_id}", emoji="💬", style="success")],
+            [ibtn("Chats", "flow:chats", emoji="💬", style="success")],
             [ibtn("Keep Swiping", "disc:next", emoji="🔍", style="primary")],
             back_to_menu_row(),
         ]
@@ -429,7 +429,7 @@ def matches_list_keyboard(matches: list[dict[str, Any]]) -> InlineKeyboardMarkup
             row.append(
                 ibtn(
                     name,
-                    f"chat:open:{conv_id}",
+                    "flow:chats",
                     emoji="💬" if unlocked else "💰",
                     style="success" if unlocked else "primary",
                 )
@@ -443,74 +443,8 @@ def matches_list_keyboard(matches: list[dict[str, Any]]) -> InlineKeyboardMarkup
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def conversations_list_keyboard(conversations: list[dict[str, Any]]) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    for c in conversations[:12]:
-        cid = str(c.get("id") or "")
-        name = str(c.get("otherUserName") or "Match")
-        unlocked = bool(c.get("isUnlocked")) or str(c.get("status") or "").upper() == "ACTIVE"
-        rows.append(
-            [
-                ibtn(
-                    f"{name}" + (" (Unlocked)" if unlocked else " (150 ETB)"),
-                    f"chat:open:{cid}",
-                    emoji="💬" if unlocked else "💰",
-                    style="success" if unlocked else "primary",
-                )
-            ]
-        )
-    rows.append([ibtn("Refresh Chats", "chat:list", emoji="🔄", style="primary")])
-    rows.append(back_to_menu_row())
-    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def locked_conversation_keyboard(conversation_id: str, amount_etb: float = 150.0) -> InlineKeyboardMarkup:
-    rows = [
-        [
-            ibtn(
-                f"Pay {amount_etb:.0f} ETB — {label}",
-                f"pay:method:{conversation_id}:{code}",
-                emoji="🏦" if code == "MANUAL" else "💰",
-                style="success" if code in ("CHAPA", "TELEBIRR") else "primary",
-            )
-        ]
-        for code, label in PAYMENT_PROVIDERS.items()
-    ]
-    rows.append([ibtn("Check Unlock Status", f"chat:open:{conversation_id}", emoji="🔄")])
-    rows.append(
-        [
-            ibtn("Back to Chats", "chat:list", emoji="💬"),
-            ibtn("Home Hub", "nav:menu", emoji="🌟", style="primary"),
-        ]
-    )
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def manual_accounts_keyboard(accounts: list[dict[str, Any]]) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    for acc in accounts[:4]:
-        bank = str(acc.get("bank") or "Account").split("(")[0].strip()
-        num = str(acc.get("accountNumber") or "")
-        if num:
-            rows.append([ibtn(f"Copy {bank}: {num}", copy_text=num, emoji="🏦", style="primary")])
-    rows.append([ibtn("Confirm Payment Now", "pay:manual_quick", emoji="✅", style="success")])
-    rows.append([ibtn("Cancel", "nav:chats", emoji="❌", style="danger")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def active_chat_keyboard(conversation_id: str, other_user_id: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                ibtn("Refresh", f"chat:open:{conversation_id}", emoji="🔄", style="primary"),
-                ibtn("Exit Chat", "chat:exit", emoji="👋"),
-            ],
-            [
-                ibtn("Report", f"safety:report:{other_user_id}:{conversation_id}", emoji="🛡"),
-                ibtn("Block", f"safety:block:{other_user_id}", emoji="❌", style="danger"),
-            ],
-        ]
-    )
 
 
 def posts_keyboard(
@@ -1257,6 +1191,7 @@ def flow_main_menu_keyboard(is_verified: bool = False, lang: str = "en") -> Inli
                 ibtn(tr_label("Matches (Top 5)", lang), "flow:matches", emoji="💘", style="primary"),
                 ibtn(tr_label("Explore", lang), "flow:explore", emoji="🔍", style="primary"),
             ],
+            [ibtn(tr_label("Chats", lang), "flow:chats", emoji="💬", style="success")],
             [
                 verify_btn,
                 ibtn(tr_label("Edit Profile", lang), "flow:edit_profile", emoji="✏️"),

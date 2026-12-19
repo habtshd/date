@@ -1715,6 +1715,12 @@ app.post('/api/v1/connections/request/:targetUserId', async (req, res) => {
       if (r.status === 'DECLINED') {
         return res.status(400).json({ success: false, error: 'REQUEST_DECLINED', message: 'This user previously declined.' });
       }
+      if (r.status === 'PAYMENT_PENDING') {
+        return res.json({ success: true, alreadyPending: true, paymentPending: true, message: 'Your payment is waiting for verification.', request: enriched });
+      }
+      if (r.status === 'PAID') {
+        return res.json({ success: true, alreadyConnected: true, message: 'You are already connected with this member.', request: enriched });
+      }
     }
   }
 
@@ -1807,6 +1813,15 @@ app.post('/api/v1/connections/:id/respond', async (req, res) => {
     return res.status(403).json({ success: false, error: 'UNAUTHORIZED', message: 'Only the recipient can respond.' });
   }
 
+  if (connReq.status !== 'PENDING') {
+    return res.status(400).json({
+      success: false,
+      error: 'ALREADY_RESPONDED',
+      message: 'You already responded to this request.',
+      request: connReq,
+    });
+  }
+
   const action = String(req.body?.action || '').toUpperCase();
   connReq.respondedAt = new Date().toISOString();
   connReq.senderTelegramId = connReq.senderTelegramId || resolveUserTelegramId(connReq.senderId);
@@ -1862,21 +1877,46 @@ app.post('/api/v1/connections/:id/respond', async (req, res) => {
   res.status(400).json({ success: false, error: 'INVALID_ACTION', message: 'Action must be ACCEPT, DECLINE, or BLOCK.' });
 });
 
-// Payment for Connection Request (Step 4 & 5: Only after recipient accepts)
+// Payment for Connection Request (Step 4: Only after recipient accepts).
+// Submitting a payment never unlocks anything by itself: it stores the
+// transaction reference and waits for an admin to check it against the
+// bank / Telebirr statement (POST /connections/:id/verify-payment).
+function contactCardFor(userId) {
+  const u = state.users.get(userId) || {};
+  const prof = state.profiles.get(userId) || {};
+  return {
+    userId,
+    name: prof.firstName || u.firstName || 'Member',
+    telegramUsername: u.telegramUsername || u.username || null,
+    telegramId: resolveUserTelegramId(userId) || u.telegramId || null,
+    phoneNumber: u.phoneNumber || null,
+  };
+}
+
 app.post('/api/v1/connections/:id/pay', async (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '');
-  const userId = token ? (verifyUserToken(token) || '') : '';
+  const userId = getAuthUserId(req);
   const connReq = state.connectionRequests.get(req.params.id);
 
   if (!connReq) {
     return res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'Connection request not found.' });
   }
 
-  if (connReq.senderId !== userId && connReq.receiverId !== userId) {
-    return res.status(403).json({ success: false, error: 'UNAUTHORIZED', message: 'Unauthorized for this connection.' });
+  if (!userId || connReq.senderId !== userId) {
+    return res.status(403).json({ success: false, error: 'UNAUTHORIZED', message: 'Only the member who sent the interest can pay for it.' });
   }
 
+  if (connReq.status === 'PAID') {
+    return res.status(400).json({ success: false, error: 'ALREADY_PAID', message: 'This connection is already unlocked.' });
+  }
+  if (connReq.status === 'PAYMENT_PENDING') {
+    return res.json({
+      success: true,
+      status: 'PAYMENT_PENDING',
+      alreadySubmitted: true,
+      message: 'Your payment is already waiting for verification.',
+      request: connReq,
+    });
+  }
   if (connReq.status !== 'ACCEPTED') {
     return res.status(400).json({
       success: false,
@@ -1885,60 +1925,151 @@ app.post('/api/v1/connections/:id/pay', async (req, res) => {
     });
   }
 
-  // Complete verified payment (Step 5 & 6)
+  const reference = String(req.body?.reference || req.body?.transactionRef || '').trim().slice(0, 120);
+  if (reference.length < 4) {
+    return res.status(400).json({
+      success: false,
+      error: 'REFERENCE_REQUIRED',
+      message: 'Send the transaction reference (or receipt screenshot) from your payment.',
+    });
+  }
+  const refKey = reference.toUpperCase();
+  for (const other of state.connectionRequests.values()) {
+    if (
+      other.id !== connReq.id &&
+      other.paymentReference &&
+      String(other.paymentReference).toUpperCase() === refKey &&
+      (other.status === 'PAID' || other.status === 'PAYMENT_PENDING')
+    ) {
+      return res.status(409).json({
+        success: false,
+        error: 'REFERENCE_ALREADY_USED',
+        message: 'This transaction reference was already used for another connection.',
+      });
+    }
+  }
+
+  connReq.status = 'PAYMENT_PENDING';
+  connReq.paymentProvider = String(req.body?.provider || 'MANUAL').toUpperCase().slice(0, 30);
+  connReq.paymentReference = reference;
+  connReq.paymentReceiptFileId = req.body?.receiptFileId ? String(req.body.receiptFileId).slice(0, 255) : null;
+  connReq.paymentSubmittedAt = new Date().toISOString();
+  connReq.paymentRejectedReason = null;
+  scheduleLocalDbSave();
+  await neonDb.upsertConnectionRequest(connReq).catch(() => {});
+
+  console.log(`[PAYMENT SUBMITTED] Connection ${connReq.id} ref=${reference} — awaiting verification`);
+  res.json({
+    success: true,
+    status: 'PAYMENT_PENDING',
+    message: 'Payment submitted. Contact details are shared as soon as the payment is verified.',
+    request: connReq,
+  });
+});
+
+// Verify / reject a submitted connection payment. Only the admin (admin token)
+// or the Telegram bot (X-Bot-Secret, when BOT_API_SECRET is configured) may call it.
+app.post('/api/v1/connections/:id/verify-payment', async (req, res) => {
+  const isAdmin = getAuthUserId(req) === ADMIN_TOKEN_SUBJECT;
+  const isTrustedBot = Boolean(BOT_API_SECRET) && isBotRequest(req);
+  if (!isAdmin && !isTrustedBot) {
+    return res.status(401).json({ success: false, error: 'ADMIN_AUTH_REQUIRED', message: 'Only an admin can verify payments.' });
+  }
+
+  const connReq = state.connectionRequests.get(req.params.id);
+  if (!connReq) {
+    return res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'Connection request not found.' });
+  }
+
+  const action = String(req.body?.action || '').toUpperCase();
+  if (connReq.status === 'PAID') {
+    return res.json({
+      success: true,
+      status: 'PAID',
+      alreadyVerified: true,
+      request: connReq,
+      senderContact: contactCardFor(connReq.senderId),
+      receiverContact: contactCardFor(connReq.receiverId),
+    });
+  }
+  if (connReq.status !== 'PAYMENT_PENDING') {
+    return res.status(400).json({ success: false, error: 'NO_PENDING_PAYMENT', message: 'There is no submitted payment to verify for this connection.' });
+  }
+
+  if (action === 'REJECT') {
+    connReq.status = 'ACCEPTED';
+    connReq.paymentRejectedReason = String(req.body?.reason || 'Payment could not be verified.').slice(0, 300);
+    connReq.paymentRejectedAt = new Date().toISOString();
+    addNotification(connReq.senderId, {
+      type: 'PAYMENT_REJECTED',
+      title: 'Payment Not Verified',
+      body: `We could not verify your payment (Ref: ${connReq.paymentReference}). Please check and submit again.`,
+      data: { requestId: connReq.id },
+    });
+    scheduleLocalDbSave();
+    await neonDb.upsertConnectionRequest(connReq).catch(() => {});
+    console.log(`[PAYMENT REJECTED] Connection ${connReq.id}`);
+    return res.json({
+      success: true,
+      status: 'ACCEPTED',
+      rejected: true,
+      request: connReq,
+      senderContact: contactCardFor(connReq.senderId),
+    });
+  }
+
+  if (action !== 'APPROVE') {
+    return res.status(400).json({ success: false, error: 'INVALID_ACTION', message: 'Action must be APPROVE or REJECT.' });
+  }
+
   connReq.status = 'PAID';
-  connReq.paymentProvider = req.body?.provider || 'TELEBIRR';
-  connReq.paymentReference = req.body?.reference || `PAY-${Date.now()}`;
   connReq.paidAt = new Date().toISOString();
+  connReq.paymentVerifiedAt = connReq.paidAt;
+  connReq.paymentVerifiedBy = isAdmin ? 'admin' : 'telegram-admin';
 
-  // Create mutual unlocked contact and active conversation
-  const convId = `conv-${connReq.id}`;
-  const senderUser = state.users.get(connReq.senderId) || {};
-  const receiverUser = state.users.get(connReq.receiverId) || {};
-  const senderProf = state.profiles.get(connReq.senderId) || {};
-  const receiverProf = state.profiles.get(connReq.receiverId) || {};
+  const senderContact = contactCardFor(connReq.senderId);
+  const receiverContact = contactCardFor(connReq.receiverId);
 
-  const unlockedContact = {
-    senderTelegramUsername: senderUser.username || senderUser.telegramUsername || null,
-    senderPhone: senderUser.phoneNumber || null,
-    receiverTelegramUsername: receiverUser.username || receiverUser.telegramUsername || null,
-    receiverPhone: receiverUser.phoneNumber || null,
-  };
-
-  const conv = {
-    id: convId,
-    matchId: connReq.id,
+  const paymentId = `pay-${connReq.id}`;
+  const paymentRecord = {
+    paymentId,
+    conversationId: null,
     connectionRequestId: connReq.id,
-    otherUserId: connReq.receiverId,
-    otherUserName: receiverProf.firstName || 'Member',
-    otherUserPhoto: (receiverProf.photos && receiverProf.photos[0]?.url) || null,
-    status: 'ACTIVE',
-    isUnlocked: true,
-    chatFeeEtb: 150.0,
-    lastMessage: '🎉 Connection unlocked! Start your meaningful conversation.',
-    lastMessageAt: new Date().toISOString(),
-    unreadCount: 0,
-    unlockedContact,
+    userId: connReq.senderId,
+    amount: Number(connReq.amountEtb || 150),
+    currency: 'ETB',
+    provider: connReq.paymentProvider || 'MANUAL',
+    phoneNumber: senderContact.phoneNumber,
+    transactionRef: connReq.paymentReference,
+    status: 'SUCCESS',
+    createdAt: connReq.paidAt,
   };
-  state.conversations.set(convId, conv);
+  state.payments.set(paymentId, paymentRecord);
+
+  addNotification(connReq.senderId, {
+    type: 'PAYMENT_SUCCESS',
+    title: 'Connection Unlocked!',
+    body: `Your payment was verified. You can now contact ${receiverContact.name} directly on Telegram.`,
+    data: { requestId: connReq.id },
+  });
   addNotification(connReq.receiverId, {
     type: 'PAYMENT_SUCCESS',
     title: 'Connection Unlocked!',
-    body: `${senderProf.firstName || 'A verified member'} completed connection payment. Contact details are now unlocked.`,
-    data: { requestId: connReq.id, conversationId: convId },
+    body: `${senderContact.name} completed the connection payment. You can now contact each other directly on Telegram.`,
+    data: { requestId: connReq.id },
   });
   scheduleLocalDbSave();
   await neonDb.upsertConnectionRequest(connReq).catch(() => {});
-  await neonDb.upsertConversation(conv).catch(() => {});
+  await neonDb.insertPayment(paymentRecord).catch(() => {});
 
-  console.log(`[PAYMENT VERIFIED] Connection ${connReq.id} unlocked!`);
+  console.log(`[PAYMENT VERIFIED] Connection ${connReq.id} unlocked`);
   res.json({
     success: true,
     status: 'PAID',
-    message: '🎉 Your connection is now unlocked! Contact details have been exchanged.',
+    message: 'Payment verified. Contact details have been shared with both members.',
     request: connReq,
-    conversationId: convId,
-    unlockedContact,
+    senderContact,
+    receiverContact,
   });
 });
 
@@ -1958,7 +2089,8 @@ app.get('/api/v1/connections/unlocked', (req, res) => {
         otherUserId: otherId,
         otherUserName: otherProf.firstName || 'Member',
         otherContact: {
-          telegramUsername: otherUser.username || otherUser.telegramUsername || null,
+          telegramUsername: otherUser.telegramUsername || otherUser.username || null,
+          telegramId: resolveUserTelegramId(otherId) || otherUser.telegramId || null,
           phoneNumber: otherUser.phoneNumber || null,
         },
       };
@@ -2223,6 +2355,14 @@ app.post(
     '/api/v1/payments/confirm',
   ],
   async (req, res) => {
+    // The in-bot private chat was removed. Payments now go through
+    // POST /connections/:id/pay and are unlocked only after admin verification.
+    return res.status(410).json({
+      success: false,
+      error: 'ENDPOINT_REMOVED',
+      message: 'Chat payments were removed. Pay for an accepted interest request instead.',
+    });
+    // eslint-disable-next-line no-unreachable
     const userId = getAuthUserId(req) || null;
     const rawConvId = req.params.id || req.body?.conversationId;
     const convId = (rawConvId || 'conv-101').trim();
@@ -2564,6 +2704,18 @@ app.patch('/api/v1/admin/reports/:id', async (req, res) => {
 
 app.get('/api/v1/admin/payments', (req, res) => {
   res.json({ success: true, payments: Array.from(state.payments.values()) });
+});
+
+// Connection payments waiting for the admin to check them.
+app.get('/api/v1/admin/connection-payments', (req, res) => {
+  const pending = Array.from(state.connectionRequests.values())
+    .filter((r) => r.status === 'PAYMENT_PENDING')
+    .map((r) => ({
+      ...r,
+      senderContact: contactCardFor(r.senderId),
+      receiverContact: contactCardFor(r.receiverId),
+    }));
+  res.json({ success: true, payments: pending });
 });
 
 // Start Server immediately; load local persistent DB first, then hydrate Neon DB in background

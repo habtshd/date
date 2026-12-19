@@ -54,13 +54,8 @@ class OnboardingStates(StatesGroup):
     waiting_for_terms = State()
 
 
-class ChatStates(StatesGroup):
-    in_conversation = State()
-
-
-class PaymentStates(StatesGroup):
-    waiting_for_phone = State()
-    waiting_for_manual_ref = State()
+class ConnectionPaymentStates(StatesGroup):
+    waiting_for_reference = State()
 
 
 class PostStates(StatesGroup):

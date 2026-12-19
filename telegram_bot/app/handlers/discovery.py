@@ -539,7 +539,7 @@ async def cb_like_profile(
                 callback.message,
                 f"{pe('💖')} <b>It's a Match!</b>\n\n"
                 f"You and <b>{target_name}</b> liked each other! "
-                f"Unlock your private conversation to start chatting.",
+                f"Send interest from Matches to connect.",
                 reply_markup=match_celebration_keyboard(conv_id),
                 message_effect_id=EFFECT_HEART,
             )

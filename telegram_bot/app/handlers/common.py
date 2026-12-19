@@ -339,7 +339,7 @@ async def cb_features(callback: CallbackQuery, store: SessionStore) -> None:
         f"• {pe('🌐')} <b>3 Dedicated Portals:—</b> Men looking for Women, Women looking for Men, and Admin Command Desk.\n"
         f"• {pe('🔍')} <b>1. Explore &amp; Get Inspired:—</b> Preview profiles &amp; read Ethiopian community posts right away.\n"
         f"• {pe('🪪')} <b>2. Verify with Fayda ID:—</b> Confirm your Ethiopian National ID to unblur photos, like profiles, and prove you're real.\n"
-        f"• {pe('💖')} <b>3. Match &amp; Unlock Chat:—</b> When you both like each other, unlock private chat once (150 ETB via Chapa, Telebirr, or Bank) and talk freely.\n\n"
+        f"• {pe('💖')} <b>3. Match &amp; Unlock Chat:—</b> When your interest is accepted, pay 150 ETB once; after the payment is verified you get their Telegram contact and chat directly.\n\n"
         f"{pe('✨')} <i>Ready to explore or verify?</i>",
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[
@@ -435,25 +435,6 @@ async def cb_nav_matches(
     await callback.answer()
 
 
-@router.callback_query(F.data == "nav:chats")
-async def cb_nav_chats(
-    callback: CallbackQuery,
-    state: FSMContext,
-    store: SessionStore,
-    api: BackendApiClient,
-) -> None:
-    from .chat import show_chats_list
-
-    await state.clear()
-    session = await require_fayda_verified(
-        callback, store, api, action_label="start chatting with matches"
-    )
-    if not session or not callback.message:
-        return
-    await show_chats_list(callback.message, store, api, session)
-    await callback.answer()
-
-
 @router.callback_query(F.data == "nav:profile")
 async def cb_nav_profile(
     callback: CallbackQuery,
@@ -520,7 +501,7 @@ async def cmd_help(message: Message) -> None:
         "• /posts — Community posts &amp; date ideas\n"
         "• /verify — Fayda National ID verification\n"
         "• /matches — Mutual matches (Fayda verified)\n"
-        "• /chats — Private chats &amp; 150 ETB unlock\n"
+        "• /chats — Interest requests &amp; your connections\n"
         "• /profile — View &amp; edit profile\n"
         "• /unregister — Leave Agar &amp; delete account\n"
         "• /admin — Open Admin Command Portal\n"

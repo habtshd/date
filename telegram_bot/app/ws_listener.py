@@ -91,19 +91,7 @@ class WebSocketManager:
         ev_type = str(event.get("type") or "").upper()
         payload = event.get("payload") if isinstance(event.get("payload"), dict) else event
 
-        if ev_type == "NEW_MESSAGE":
-            sender_id = str(payload.get("senderId") or "")
-            session = await self.store.get(telegram_id)
-            if sender_id == session.user_id:
-                return
-            content = escape(str(payload.get("content") or payload.get("text") or ""))
-            sender_name = escape(str(payload.get("senderName") or "Your match"))
-            if content:
-                await self._bot.send_message(
-                    chat_id=telegram_id,
-                    text=f"💬 <b>{sender_name}:</b>\n{content}",
-                )
-        elif ev_type == "NEW_MATCH":
+        if ev_type == "NEW_MATCH":
             conv_id = str(payload.get("conversationId") or "")
             name = escape(str(payload.get("matchedUserName") or "Someone"))
             await self._bot.send_message(

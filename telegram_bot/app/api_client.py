@@ -811,6 +811,9 @@ class BackendApiClient:
         headers = {"Accept": "application/json"}
         if session.admin_token:
             headers["Authorization"] = f"Bearer {session.admin_token}"
+        bot_secret = os.environ.get("BOT_API_SECRET", "")
+        if bot_secret:
+            headers["X-Bot-Secret"] = bot_secret
         resp = await self._send_raw(method, path, headers=headers, json=json_body)
         if resp.status_code >= 400:
             try:
@@ -912,16 +915,42 @@ class BackendApiClient:
         self,
         session: UserSession,
         request_id: str,
-        provider: str = "TELEBIRR",
+        provider: str = "MANUAL",
         reference: str = "",
+        receipt_file_id: Optional[str] = None,
     ) -> dict[str, Any]:
-        """Verify payment and unlock contact exchange (Step 4 & 5)."""
+        """Submit a payment for an accepted request. It stays PAYMENT_PENDING until an admin verifies it."""
+        body: dict[str, Any] = {"provider": provider, "reference": reference}
+        if receipt_file_id:
+            body["receiptFileId"] = receipt_file_id
         return await self._request(
             "POST",
             f"/connections/{request_id}/pay",
             session=session,
-            json_body={"provider": provider, "reference": reference},
+            json_body=body,
         )
+
+    async def verify_connection_payment(
+        self,
+        admin_session: UserSession,
+        request_id: str,
+        action: str,
+        reason: str = "",
+    ) -> dict[str, Any]:
+        """Admin approves (APPROVE) or rejects (REJECT) a submitted connection payment."""
+        body: dict[str, Any] = {"action": action}
+        if reason:
+            body["reason"] = reason
+        return await self._admin_request(
+            "POST",
+            f"/connections/{request_id}/verify-payment",
+            admin_session,
+            json_body=body,
+        )
+
+    async def admin_get_connection_payments(self, session: UserSession) -> list[dict[str, Any]]:
+        data = await self._admin_request("GET", "/admin/connection-payments", session)
+        return list(data.get("payments") or [])
 
     async def get_unlocked_connections(
         self, session: UserSession
