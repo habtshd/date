@@ -18,6 +18,8 @@ Fastify `tsc` build, which does not compile at the moment.
 | Name | Required | Value |
 | --- | --- | --- |
 | `DATABASE_URL` | yes | Neon pooled connection string (`postgresql://…?sslmode=require`) |
+| `AUTH_TOKEN_SECRET` | yes | Long random string used to sign login tokens. The server refuses to start in production without it. |
+| `BOT_API_SECRET` | yes | Long random string. **Set the same value on the bot service.** Logins and payments are only accepted from the bot with this secret; the server refuses to start in production without it. |
 | `ADMIN_PIN` | yes | Admin login PIN. **Do not leave the default `admin123`.** |
 | `OTP_DEFAULT_CODE` | no | **Leave unset in production.** If set, the same code is accepted for every phone number. |
 | `NEON_STORAGE_BUCKET` | no | Default `assets` |

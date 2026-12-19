@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import secrets
 from html import escape
 from typing import Any, Optional
 
@@ -128,7 +130,7 @@ class TelegraphService:
         Each viewer gets one page that is edited in place, so the URL stays the same.
         ``existing_url`` (saved in the session) lets that work across bot restarts.
         """
-        title = "አጋር ፈልግ — Agar" if lang == "am" else "Explore — Agar"
+        base_title = "አጋር ፈልግ — Agar" if lang == "am" else "Explore — Agar"
         nodes = build_feed_nodes(profiles, bot_username, lang)
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
@@ -137,7 +139,7 @@ class TelegraphService:
                     return None
                 payload = {
                     "access_token": token,
-                    "title": title,
+                    "title": f"{base_title} {secrets.token_hex(4)}",
                     "author_name": "Agar 🇪🇹",
                     "content": nodes,
                     "return_content": False,
@@ -145,6 +147,8 @@ class TelegraphService:
                 path = self._feed_paths.get(viewer_key)
                 if not path and existing_url and existing_url.startswith("https://telegra.ph/"):
                     path = existing_url[len("https://telegra.ph/"):].strip("/")
+                if path and not _UNGUESSABLE_PATH.search(path):
+                    path = None  # old guessable address (Explore-Agar-12-19-2): make a new page
                 if path:
                     resp = await client.post(f"https://api.telegra.ph/editPage/{path}", json=payload)
                     data = resp.json()
@@ -161,8 +165,20 @@ class TelegraphService:
         return None
 
 
+# Feed page paths end in an 8-character random code before the date: "...-1a2b3c4d-12-19".
+_UNGUESSABLE_PATH = re.compile(r"(^|-)[0-9a-f]{8}-\d{2}-\d{2}(-\d+)?$")
+
+
 def _public_photo_url(profile: dict[str, Any]) -> str:
-    """A photo URL Telegraph can load (already filtered for what this viewer may see)."""
+    """A photo URL for the public page — only for photos their owner set to public.
+
+    The page is an open web page, so a private photo shared with this viewer must never
+    appear on it, even though the viewer may see it inside the bot.
+    """
+    if str(profile.get("photoVisibility") or "").upper() != "PUBLIC":
+        return ""
+    if profile.get("isPrivatePhoto") or profile.get("is_private_photo"):
+        return ""
     candidates = [profile.get("photo_url"), profile.get("photoUrl")]
     for ph in profile.get("photos") or []:
         candidates.append(ph.get("url") if isinstance(ph, dict) else ph)
@@ -201,7 +217,7 @@ def build_feed_nodes(profiles: list[dict[str, Any]], bot_username: str, lang: st
         if photo:
             nodes.append({"tag": "figure", "children": [{"tag": "img", "attrs": {"src": photo}}]})
         else:
-            nodes.append({"tag": "p", "children": [{"tag": "em", "children": ["🔒 Photo is private" if not am else "🔒 ፎቶው የግል ነው"]}]})
+            nodes.append({"tag": "p", "children": [{"tag": "em", "children": ["🔒 Photo is visible in the bot" if not am else "🔒 ፎቶውን በቦቱ ውስጥ ይመልከቱ"]}]})
 
         meta = [part for part in (f"📍 {city}" if city else "", f"🎯 {goal}" if goal else "") if part]
         if prof.get("isVerified") or prof.get("is_verified"):

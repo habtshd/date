@@ -44,6 +44,7 @@ const state = {
   profiles: new Map(),
   preferences: new Map(),
   otps: new Map(),
+  otpMeta: new Map(), // phone -> { expiresAt, attempts }
   likes: new Set(),
   matches: new Map(),
   conversations: new Map(),
@@ -127,13 +128,55 @@ function verifyUserToken(token) {
 // so nobody else can get a token just by sending someone's Telegram ID.
 const BOT_API_SECRET = process.env.BOT_API_SECRET || '';
 if (!BOT_API_SECRET) {
-  console.warn('[AUTH] BOT_API_SECRET not set — Telegram login routes are open to any caller.');
+  if (process.env.NODE_ENV === 'production' || process.env.RAILWAY_ENVIRONMENT) {
+    throw new Error('BOT_API_SECRET must be set in production (the bot sends it on every request).');
+  }
+  console.warn('[AUTH] BOT_API_SECRET not set — bot-only routes are open to any caller (development only).');
 }
 function isBotRequest(req) {
   if (!BOT_API_SECRET) return true;
   const got = Buffer.from(String(req.headers['x-bot-secret'] || ''));
   const want = Buffer.from(BOT_API_SECRET);
   return got.length === want.length && require('crypto').timingSafeEqual(got, want);
+}
+
+// Payments are only accepted from the bot, because the bot is what checks the receipt
+// with the bank. A user calling the API directly must not be able to unlock for free.
+function rejectUnlessBot(req, res) {
+  if (isBotRequest(req)) return false;
+  res.status(403).json({ success: false, error: 'BOT_ONLY', message: 'Payments must be made through the Agar bot.' });
+  return true;
+}
+
+// The two people in a conversation (conversations hold both people's phone numbers).
+function conversationMemberIds(conv) {
+  const ids = new Set();
+  const cr = state.connectionRequests.get(conv.connectionRequestId || conv.matchId || '');
+  if (cr) { ids.add(cr.senderId); ids.add(cr.receiverId); }
+  for (const k of ['userId', 'otherUserId', 'user1Id', 'user2Id', 'senderId', 'receiverId']) {
+    if (conv[k]) ids.add(String(conv[k]));
+  }
+  if (Array.isArray(conv.participantIds)) conv.participantIds.forEach((x) => ids.add(String(x)));
+  ids.delete(undefined); ids.delete('');
+  return ids;
+}
+
+function canSeeConversation(req, conv) {
+  const uid = getAuthUserId(req);
+  if (!uid) return false;
+  if (uid === 'admin:standalone') return true;
+  return conversationMemberIds(conv).has(uid);
+}
+
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+function rememberOtp(phoneNumber, code) {
+  state.otps.set(phoneNumber, code);
+  state.otpMeta.set(phoneNumber, { expiresAt: Date.now() + OTP_TTL_MS, attempts: 0 });
+}
+function forgetOtp(phoneNumber) {
+  state.otps.delete(phoneNumber);
+  state.otpMeta.delete(phoneNumber);
 }
 
 function getAuthUserId(req) {
@@ -352,9 +395,9 @@ app.post('/api/v1/auth/send-otp', async (req, res) => {
   const { phoneNumber } = req.body || {};
   if (!phoneNumber) return res.status(400).json({ success: false, message: 'phoneNumber is required.' });
   const otpCode = process.env.OTP_DEFAULT_CODE || String(Math.floor(100000 + Math.random() * 900000));
-  state.otps.set(phoneNumber, otpCode);
+  rememberOtp(phoneNumber, otpCode);
   if (!process.env.OTP_DEFAULT_CODE && !(await deliverOtp(phoneNumber, otpCode))) {
-    state.otps.delete(phoneNumber);
+    forgetOtp(phoneNumber);
     return res.status(503).json({
       success: false,
       message: 'Could not send the code. Please log in with Telegram (share your contact in the bot).',
@@ -545,9 +588,9 @@ app.post('/api/v1/auth/register', async (req, res) => {
   const { phoneNumber } = req.body || {};
   if (!phoneNumber) return res.status(400).json({ success: false, message: 'phoneNumber is required.' });
   const otpCode = process.env.OTP_DEFAULT_CODE || String(Math.floor(100000 + Math.random() * 900000));
-  state.otps.set(phoneNumber, otpCode);
+  rememberOtp(phoneNumber, otpCode);
   if (!process.env.OTP_DEFAULT_CODE && !(await deliverOtp(phoneNumber, otpCode))) {
-    state.otps.delete(phoneNumber);
+    forgetOtp(phoneNumber);
     return res.status(503).json({ success: false, message: 'Could not send the code. Please log in with Telegram.' });
   }
   res.json({ success: true, message: 'Verification code sent.' });
@@ -556,16 +599,27 @@ app.post('/api/v1/auth/register', async (req, res) => {
 // Auth: Verify OTP
 app.post('/api/v1/auth/verify-otp', async (req, res) => {
   const { phoneNumber, code, telegramUserId, telegramId, username, firstName, email } = req.body || {};
-  const tgId = telegramUserId || telegramId || null;
+  // A Telegram ID is only trusted from the bot (Telegram itself vouches for it there).
+  // From anyone else it is ignored, so a code for your own phone can't open someone else's account.
+  const fromBot = isBotRequest(req);
+  const tgId = fromBot ? (telegramUserId || telegramId || null) : null;
   const expected = state.otps.get(phoneNumber);
-  if (!expected || String(code || '').trim() !== String(expected)) {
+  const meta = state.otpMeta.get(phoneNumber) || { expiresAt: 0, attempts: 0 };
+  if (expected && Date.now() > meta.expiresAt) forgetOtp(phoneNumber);
+  if (!state.otps.has(phoneNumber) || String(code || '').trim() !== String(expected)) {
+    if (state.otps.has(phoneNumber)) {
+      meta.attempts += 1;
+      // Too many wrong guesses: cancel the code so it can't be brute-forced.
+      if (meta.attempts >= OTP_MAX_ATTEMPTS) forgetOtp(phoneNumber);
+      else state.otpMeta.set(phoneNumber, meta);
+    }
     return res.status(401).json({
       success: false,
       error: 'INVALID_OTP',
       message: 'Invalid or expired verification code.',
     });
   }
-  state.otps.delete(phoneNumber);
+  forgetOtp(phoneNumber);
   console.log(`[AUTH] Verified OTP for ${phoneNumber}`);
 
   let user = Array.from(state.users.values()).find(
@@ -620,7 +674,11 @@ app.post('/api/v1/auth/verify-otp', async (req, res) => {
     state.users.set(user.id, user);
   } else {
     user.isPhoneVerified = true;
-    if (tgId) {
+    // Link a Telegram account only if it's the bot telling us, and no one else already owns it.
+    const tgOwner = tgId
+      ? Array.from(state.users.values()).find((u) => u.id !== user.id && String(u.telegramId || '') === String(tgId))
+      : null;
+    if (tgId && !tgOwner) {
       user.telegramId = String(tgId);
       user.telegramUserId = String(tgId);
     }
@@ -1531,6 +1589,20 @@ function calculateProfileCompleteness(user, profile) {
 }
 
 // Discovery feed (18+ only; locks photos when viewer is unverified; strips private sensitive fields)
+// Contact details are only revealed after payment, through the connection itself.
+// Telegram IDs go to the bot (it needs them for notifications), never to other callers.
+function feedProfilesFor(req, profiles) {
+  const fromBot = isBotRequest(req);
+  return profiles.map((p) => {
+    const copy = { ...p };
+    for (const k of ['phoneNumber', 'phone', 'telegramUsername', 'telegram_username', 'faydaIdNumber', 'fayda_id_number']) delete copy[k];
+    if (!fromBot) {
+      for (const k of ['telegramId', 'telegram_id', 'telegramUserId']) delete copy[k];
+    }
+    return copy;
+  });
+}
+
 function filterProfilesByGender(list, preferredGender, excludeUserId = '') {
   const g = preferredGender ? String(preferredGender).toUpperCase() : '';
   const myBlocks = excludeUserId ? state.blocks.get(excludeUserId) || new Set() : new Set();
@@ -1556,6 +1628,7 @@ app.get('/api/v1/discovery', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
   const userId = token ? (verifyUserToken(token) || '') : '';
+  if (!userId) return res.status(401).json({ success: false, error: 'UNAUTHORIZED', message: 'Login required.' });
   const viewerProfile = userId ? state.profiles.get(userId) : null;
   const viewerGender = viewerProfile?.gender ? String(viewerProfile.gender).toUpperCase() : null;
   const lockedGender = getLockedFaydaGender(userId) || viewerGender;
@@ -1565,13 +1638,14 @@ app.get('/api/v1/discovery', (req, res) => {
     enforcedPreferredGender,
     userId
   );
-  res.json({ profiles });
+  res.json({ profiles: feedProfilesFor(req, profiles) });
 });
 
 app.get('/api/v1/discovery/preview', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
   const userId = token ? (verifyUserToken(token) || '') : '';
+  if (!userId) return res.status(401).json({ success: false, error: 'UNAUTHORIZED', message: 'Login required.' });
   const viewerProfile = userId ? state.profiles.get(userId) : null;
   const viewerGender = viewerProfile?.gender ? String(viewerProfile.gender).toUpperCase() : null;
   const lockedGender = userId ? (getLockedFaydaGender(userId) || viewerGender) : null;
@@ -1581,7 +1655,7 @@ app.get('/api/v1/discovery/preview', (req, res) => {
     enforcedPreferredGender,
     userId
   ).slice(0, 5);
-  res.json({ profiles });
+  res.json({ profiles: feedProfilesFor(req, profiles) });
 });
 
 // Top 5 Matches using exact OR-within-type / AND-between-types / 18+ / sensitive-private rules
@@ -1589,6 +1663,7 @@ app.get('/api/v1/matches/top5', (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
   const userId = token ? (verifyUserToken(token) || '') : '';
+  if (!userId) return res.status(401).json({ success: false, error: 'UNAUTHORIZED', message: 'Login required.' });
   const viewerProfile = userId ? state.profiles.get(userId) || {} : {};
   const viewerPrefs = userId ? state.preferences.get(userId) || {} : {};
   const viewerGender = viewerProfile?.gender ? String(viewerProfile.gender).toUpperCase() : null;
@@ -1609,7 +1684,7 @@ app.get('/api/v1/matches/top5', (req, res) => {
     }
   }
   scored.sort((a, b) => b.score - a.score);
-  res.json({ matches: scored.slice(0, 5).map((item) => item.profile) });
+  res.json({ matches: feedProfilesFor(req, scored.slice(0, 5).map((item) => item.profile)) });
 });
 
 // Likes & Matching
@@ -1870,6 +1945,7 @@ app.post('/api/v1/connections/:id/respond', async (req, res) => {
 
 // Payment for Connection Request (Step 4 & 5: Only after recipient accepts)
 app.post('/api/v1/connections/:id/pay', async (req, res) => {
+  if (rejectUnlessBot(req, res)) return;
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
   const userId = token ? (verifyUserToken(token) || '') : '';
@@ -2220,7 +2296,8 @@ app.delete('/api/v1/account', async (req, res) => {
 
 // Matches list
 app.get('/api/v1/matches', (req, res) => {
-  const existingMatches = Array.from(state.conversations.values()).map(c => ({
+  if (!getAuthUserId(req)) return res.status(401).json({ success: false, error: 'UNAUTHORIZED', message: 'Login required.' });
+  const existingMatches = Array.from(state.conversations.values()).filter((c) => canSeeConversation(req, c)).map(c => ({
     id: c.matchId || `match-${c.id}`,
     matchedUserId: c.otherUserId,
     matchedUserName: c.otherUserName,
@@ -2247,6 +2324,9 @@ app.get('/api/v1/matches', (req, res) => {
 
 // Reset conversations to locked state for testing
 app.all(['/api/v1/payments/reset', '/api/v1/payments/reset-conversations'], (req, res) => {
+  if (getAuthUserId(req) !== 'admin:standalone') {
+    return res.status(401).json({ success: false, error: 'ADMIN_AUTH_REQUIRED', message: 'Admin login required.' });
+  }
   resetLockedConversations();
   console.log('[RESET] Conversations reset to default locked state!');
   res.json({ success: true, message: 'All conversations reset to locked state.' });
@@ -2254,19 +2334,24 @@ app.all(['/api/v1/payments/reset', '/api/v1/payments/reset-conversations'], (req
 
 // Conversations & Messages
 app.get(['/api/v1/conversations', '/conversations'], (req, res) => {
-  const existing = Array.from(state.conversations.values());
+  if (!getAuthUserId(req)) return res.status(401).json({ success: false, error: 'UNAUTHORIZED', message: 'Login required.' });
+  const existing = Array.from(state.conversations.values()).filter((c) => canSeeConversation(req, c));
   res.json({ conversations: existing });
 });
 
 app.get('/api/v1/conversations/:id', (req, res) => {
   const conv = state.conversations.get(req.params.id);
-  if (!conv) {
+  if (!conv || !canSeeConversation(req, conv)) {
     return res.status(404).json({ error: 'Conversation not found' });
   }
   res.json(conv);
 });
 
 app.get('/api/v1/conversations/:id/messages', (req, res) => {
+  const conv = state.conversations.get(req.params.id);
+  if (!conv || !canSeeConversation(req, conv)) {
+    return res.status(404).json({ error: 'Conversation not found' });
+  }
   const msgs = state.messages.get(req.params.id) || [];
   // Return descending order (newest first for reverse ListView in mobile)
   const sorted = [...msgs].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
@@ -2275,6 +2360,9 @@ app.get('/api/v1/conversations/:id/messages', (req, res) => {
 
 app.post('/api/v1/conversations/:id/messages', async (req, res) => {
   const conv = state.conversations.get(req.params.id);
+  if (!conv || !canSeeConversation(req, conv)) {
+    return res.status(404).json({ error: 'Conversation not found' });
+  }
   if (conv && (conv.status === 'LOCKED' || !conv.isUnlocked)) {
     console.log(`[CHAT GATE] Rejected message to locked conversation: ${req.params.id}`);
     return res.status(402).json({
@@ -2363,6 +2451,7 @@ app.post(
     '/api/v1/payments/confirm',
   ],
   async (req, res) => {
+    if (rejectUnlessBot(req, res)) return;
     const userId = getAuthUserId(req) || null;
     const rawConvId = req.params.id || req.body?.conversationId;
     const convId = (rawConvId || 'conv-101').trim();

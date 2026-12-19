@@ -14,7 +14,7 @@ from app.telegraph import build_feed_nodes
 
 PROFILES = [
     {"userId": "u2", "firstName": "Selam", "age": 24, "city": "Addis Ababa", "bio": "Coffee lover",
-     "photo_url": "https://cdn.example.com/selam.jpg", "isVerified": True},
+     "photo_url": "https://cdn.example.com/selam.jpg", "isVerified": True, "photoVisibility": "PUBLIC"},
     {"userId": "u3", "firstName": "Hana", "age": 26, "city": "Bahir Dar", "photo_url": "", "photos": []},
 ]
 
@@ -26,7 +26,7 @@ def test_feed_page_has_everyone_with_interest_links():
     assert "https://t.me/AgarBot?start=interest_u2" in dump
     assert "https://t.me/AgarBot?start=interest_u3" in dump
     assert "https://cdn.example.com/selam.jpg" in dump
-    assert "Photo is private" in dump  # Hana has no viewable photo
+    assert "Photo is visible in the bot" in dump  # Hana has no viewable photo
     assert "phone" not in dump.lower() and "telegram_id" not in dump
 
 
@@ -56,7 +56,7 @@ def _message():
     return msg
 
 
-PAGE = "https://telegra.ph/Explore-Agar-12-19"
+PAGE = "https://telegra.ph/Explore--Agar-1a2b3c4d-12-19"
 
 
 def _explore_buttons(markup):
@@ -116,7 +116,7 @@ async def test_page_is_edited_in_place_after_restart():
 
     def handler(request):
         calls.append(request.url.path)
-        return httpx.Response(200, json={"ok": True, "result": {"url": PAGE, "path": "Explore-Agar-12-19"}})
+        return httpx.Response(200, json={"ok": True, "result": {"url": PAGE, "path": PAGE.rsplit("/", 1)[1]}})
 
     svc = TelegraphService()
     svc._access_token = "t"
@@ -125,7 +125,7 @@ async def test_page_is_edited_in_place_after_restart():
     with patch("app.telegraph.httpx.AsyncClient", lambda **kw: real(transport=transport, **kw)):
         url = await svc.publish_feed_page("501", PROFILES, bot_username="AgarBot", existing_url=PAGE)
     assert url == PAGE
-    assert calls == ["/editPage/Explore-Agar-12-19"]
+    assert calls == ["/editPage/Explore--Agar-1a2b3c4d-12-19"]
 
 
 @pytest.mark.asyncio
@@ -204,3 +204,35 @@ def test_main_menu_has_connections_button():
     for lang, label in (("en", "Connections"), ("am", "ግንኙነቶቼ")):
         buttons = [b for row in flow_main_menu_keyboard(lang=lang).inline_keyboard for b in row]
         assert any(b.callback_data == "nav:chats" and label in b.text for b in buttons)
+
+
+def test_private_or_shared_photos_never_go_on_the_public_page():
+    shared = {"userId": "u5", "firstName": "Liya", "photoVisibility": "PRIVATE", "hasPhotoPermission": True,
+              "photo_url": "https://cdn.example.com/liya-private.jpg"}
+    no_flag = {"userId": "u6", "firstName": "Meron", "photo_url": "https://cdn.example.com/meron.jpg"}
+    dump = json.dumps(build_feed_nodes([shared, no_flag], "AgarBot"))
+    assert "liya-private" not in dump and "meron.jpg" not in dump
+
+
+@pytest.mark.asyncio
+async def test_old_guessable_page_is_replaced_with_a_new_one():
+    from app.telegraph import TelegraphService, _UNGUESSABLE_PATH
+    import httpx
+
+    calls, titles = [], []
+
+    def handler(request):
+        calls.append(request.url.path)
+        titles.append(json.loads(request.content)["title"])
+        return httpx.Response(200, json={"ok": True, "result": {"url": PAGE, "path": "x"}})
+
+    svc = TelegraphService()
+    svc._access_token = "t"
+    transport = httpx.MockTransport(handler)
+    real = httpx.AsyncClient
+    with patch("app.telegraph.httpx.AsyncClient", lambda **kw: real(transport=transport, **kw)):
+        await svc.publish_feed_page("501", PROFILES, bot_username="AgarBot",
+                                    existing_url="https://telegra.ph/Explore-Agar-12-19-2")
+    assert calls == ["/createPage"]
+    assert _UNGUESSABLE_PATH.search("Explore--Agar-" + titles[0].rsplit(" ", 1)[1] + "-12-19")
+    assert _UNGUESSABLE_PATH.search("1a2b3c4d-12-19-3")  # Amharic titles lose the words
