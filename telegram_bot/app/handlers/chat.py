@@ -27,8 +27,9 @@ router = Router(name="chat")
 UNDO_WINDOW = timedelta(minutes=10)
 
 
-def _connections_text(connections: list[dict]) -> str:
-    lines = [f"{pe('🤝')} <b>My Connections</b>", ""]
+def _connections_text(connections: list[dict], lang: str = "en") -> str:
+    title = "ግንኙነቶቼ" if lang == "am" else "My Connections"
+    lines = [f"{pe('🤝')} <b>{title}</b>", ""]
     for conn in connections[:20]:
         username = str(conn.get("telegram_username") or "").strip().lstrip("@")
         phone = str(conn.get("phone") or "").strip()
@@ -36,25 +37,31 @@ def _connections_text(connections: list[dict]) -> str:
         if conn.get("telegram_id"):
             name = f'<a href="tg://user?id={int(conn["telegram_id"])}">{name}</a>'
         lines.append(f"<b>{name}</b>")
-        lines.append(f"• Telegram: @{escape(username)}" if username else "• Telegram: no username set")
-        lines.append(f"• Phone: <code>{escape(phone)}</code>" if phone else "• Phone: not shared")
+        telegram = "ቴሌግራም" if lang == "am" else "Telegram"
+        phone_label = "ስልክ" if lang == "am" else "Phone"
+        no_username = "የተጠቃሚ ስም የለውም" if lang == "am" else "no username set"
+        no_phone = "አልተጋራም" if lang == "am" else "not shared"
+        lines.append(f"• {telegram}: @{escape(username)}" if username else f"• {telegram}: {no_username}")
+        lines.append(f"• {phone_label}: <code>{escape(phone)}</code>" if phone else f"• {phone_label}: {no_phone}")
         lines.append("")
-    lines.append(
-        "<blockquote>Message them directly on Telegram or call them to start your conversation.\n"
-        "Connected people don't appear in Explore. Tap <b>Disconnect</b> to separate and find each other again.</blockquote>"
-    )
+    if lang == "am":
+        lines.append("<blockquote>ውይይት ለመጀመር በቴሌግራም መልዕክት ይላኩ ወይም ይደውሉ።\n"
+                     "የተገናኙ ሰዎች በፍለጋ አይታዩም። ግንኙነቱን ለማቋረጥ <b>ግንኙነት አቋርጥ</b> ይጫኑ።</blockquote>")
+    else:
+        lines.append("<blockquote>Message them directly on Telegram or call them to start your conversation.\n"
+                     "Connected people don't appear in Explore. Tap <b>Disconnect</b> to separate and find each other again.</blockquote>")
     return "\n".join(lines)
 
 
-def _connections_keyboard(connections: list[dict]) -> InlineKeyboardMarkup:
+def _connections_keyboard(connections: list[dict], lang: str = "en") -> InlineKeyboardMarkup:
     rows = []
     for conn in connections[:10]:
         username = str(conn.get("telegram_username") or "").strip().lstrip("@")
         name = str(conn.get("name") or username or "Member")
         if username:
-            rows.append([ibtn(f"Message {name}", url=f"https://t.me/{username}", emoji="💬", style="success")])
+            rows.append([ibtn(f"መልዕክት ላክ {name}" if lang == "am" else f"Message {name}", url=f"https://t.me/{username}", emoji="💬", style="success")])
         if conn.get("request_id"):
-            rows.append([ibtn(f"Disconnect {name}", f"conn:disconnect:{conn['request_id']}", emoji="✂️", style="danger")])
+            rows.append([ibtn(f"ግንኙነት አቋርጥ {name}" if lang == "am" else f"Disconnect {name}", f"conn:disconnect:{conn['request_id']}", emoji="✂️", style="danger")])
     rows.append(back_to_menu_row())
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -82,15 +89,20 @@ async def show_chats_list(
         await store.save(fresh)
         session.connections = connections
     if not connections:
-        await rich_answer(
-            target,
+        empty_text = (
+            f"{pe('🤝')} <b>ገና ግንኙነት የለዎትም</b>\n\n"
+            "<blockquote>በፍለጋ ፍላጎትዎን ይላኩ። ተቀብለው ክፍያዎ ሲረጋገጥ "
+            "የቴሌግራም ስማቸውንና ስልካቸውን እዚህ ያገኛሉ።</blockquote>"
+            if session.language == "am" else
             f"{pe('🤝')} <b>No Connections Yet</b>\n\n"
             "<blockquote>Send an interest in Explore. When they accept and your payment is verified, "
-            "you'll get their Telegram username and phone number here.</blockquote>",
+            "you'll get their Telegram username and phone number here.</blockquote>"
+        )
+        await rich_answer(target, empty_text,
             reply_markup=main_menu_inline_keyboard(session.is_verified),
         )
         return
-    await rich_answer(target, _connections_text(connections), reply_markup=_connections_keyboard(connections))
+    await rich_answer(target, _connections_text(connections, session.language), reply_markup=_connections_keyboard(connections, session.language))
 
 
 async def _show_connections(
@@ -148,16 +160,21 @@ async def cb_disconnect_ask(callback: CallbackQuery, store: SessionStore) -> Non
     conn = next((c for c in session.connections or [] if c.get("request_id") == req_id), {})
     name = escape(str(conn.get("name") or "this person"))
     if callback.message:
-        await rich_answer(
-            callback.message,
+        prompt = (
+            f"✂️ <b>ከ{name} ጋር ያለውን ግንኙነት ያቋርጡ?</b>\n\n"
+            "<blockquote>ሁለታችሁም በፍለጋ እንደገና ትታያላችሁ። "
+            "እንደገና ለመገናኘት አዲስ ፍላጎትና 150 ብር ክፍያ ያስፈልጋል።</blockquote>"
+            if session.language == "am" else
             f"✂️ <b>Disconnect from {name}?</b>\n\n"
             "<blockquote>You'll both show up in Explore again. To reconnect, a new interest "
-            "and a new 150 ETB payment are needed.\n"
-            "ግንኙነቱን ማቋረጥ ይፈልጋሉ?</blockquote>",
+            "and a new 150 ETB payment are needed.</blockquote>"
+        )
+        await rich_answer(
+            callback.message, prompt,
             reply_markup=InlineKeyboardMarkup(
                 inline_keyboard=[
-                    [ibtn("Yes, Disconnect", f"conn:disconnect_yes:{req_id}", emoji="✂️", style="danger")],
-                    [ibtn("Keep Connection", "chat:list", emoji="🤝", style="primary")],
+                    [ibtn("አዎ፣ አቋርጥ" if session.language == "am" else "Yes, Disconnect", f"conn:disconnect_yes:{req_id}", emoji="✂️", style="danger")],
+                    [ibtn("ግንኙነቱን አቆይ" if session.language == "am" else "Keep Connection", "chat:list", emoji="🤝", style="primary")],
                 ]
             ),
         )

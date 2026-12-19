@@ -275,3 +275,13 @@ async def test_live_update_listener_gives_up_when_backend_has_no_socket():
         await mgr._listen_loop(501)  # returns instead of retrying forever
     assert len(attempts) == ws_listener.WebSocketManager.MAX_FAILED_CONNECTS
     await store.close()
+
+
+def test_connections_amharic_labels():
+    from app.handlers.chat import _connections_text, _connections_keyboard
+
+    entries = [{"name": "Selam", "request_id": "cr-1", "telegram_username": "selam"}]
+    assert "ግንኙነቶቼ" in _connections_text(entries, "am")
+    buttons = [b.text for row in _connections_keyboard(entries, "am").inline_keyboard for b in row]
+    assert any("ግንኙነት አቋርጥ" in b for b in buttons)
+    assert "My Connections" in _connections_text(entries, "en")

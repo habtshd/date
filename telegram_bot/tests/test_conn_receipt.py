@@ -109,7 +109,7 @@ async def test_typed_reference_unlocks_connection():
     api.pay_connection_request.assert_awaited_once()
     assert api.pay_connection_request.call_args.kwargs["reference"] == "FT25123ABCDE"
     text = msg.answer.call_args[0][0]
-    assert "here is their contact" in text and "@selam" in text and "+251900000000" in text
+    assert "Payment verified" in text and "@selam" in text and "+251900000000" in text
     buttons = [b for row in msg.answer.call_args.kwargs["reply_markup"].inline_keyboard for b in row]
     assert not any((b.callback_data or "").startswith("chat:open") for b in buttons)
     assert any(b.url == "https://t.me/selam" for b in buttons)
