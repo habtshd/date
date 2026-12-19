@@ -152,3 +152,49 @@ async def test_verify_receipt_bank_unreachable_is_not_verified():
     async with _client(handler) as client:
         result = await verify_receipt(typed_reference="CHK1ABCD2E", client=client)
     assert not result.verified and "couldn't reach" in result.reason
+
+
+CBE_MB_JSON = {
+    "id": "FT2635389Y0T",
+    "debitAccountNo": "1********5683",
+    "creditAccountNo": "1********7717",
+    "creditAccountHolder": "Test Receiver",
+    "debitAccountHolder": "Someone Else",  # third-party payer is fine
+    "amountCredited": "150.00",
+    "amountDebited": "150.00",
+    "isOtherBank": False,
+    "status": "COMPLETED",
+}
+
+
+@pytest.mark.asyncio
+async def test_verify_cbe_mobile_receipt_link():
+    def handler(request):
+        assert request.url.host == "mb.cbe.com.et"
+        assert request.url.path.endswith("/transaction-detail/v2-abcDEF123")
+        assert request.headers["X-App-ID"]
+        return httpx.Response(200, json=CBE_MB_JSON)
+
+    async with _client(handler) as client:
+        receipt = ReceiptQrData(
+            bank="Commercial Bank of Ethiopia (CBE)",
+            reference="v2-abcDEF123",
+            url="https://mbreciept.cbe.com.et/v2-abcDEF123",
+            raw="",
+        )
+        result = await verify_receipt(receipt, client=client)
+    assert result.verified
+    assert result.details.reference == "FT2635389Y0T"  # dedupe on the real transaction id
+    assert result.account["id"] == "cbe"
+
+
+@pytest.mark.asyncio
+async def test_cbe_mobile_receipt_wrong_amount_and_other_bank():
+    from app.receipt_verify import parse_cbe_mb_json
+
+    assert not check_details(parse_cbe_mb_json({**CBE_MB_JSON, "amountCredited": "149.00"}, "t")).verified
+    to_boa = {**CBE_MB_JSON, "creditAccountNo": "1********0001", "isOtherBank": True, "externalAccountNumber": "257237327"}
+    result = check_details(parse_cbe_mb_json(to_boa, "t"))
+    assert result.verified and result.account["id"] == "boa"
+    elsewhere = {**CBE_MB_JSON, "creditAccountNo": "1********1111"}
+    assert not check_details(parse_cbe_mb_json(elsewhere, "t")).verified
