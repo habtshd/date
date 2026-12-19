@@ -1234,17 +1234,26 @@ def flow_bio_keyboard(has_bio: bool = False, lang: str = "en") -> Optional[Inlin
     return None
 
 
-def flow_main_menu_keyboard(is_verified: bool = False, lang: str = "en") -> InlineKeyboardMarkup:
+def flow_main_menu_keyboard(
+    is_verified: bool = False, lang: str = "en", explore_url: str = ""
+) -> InlineKeyboardMarkup:
     verify_btn = (
         ibtn(tr_label("Verified", lang), "flow:step:verify", emoji="✅", style="success")
         if is_verified
         else ibtn(tr_label("Verify Now", lang), "flow:step:verify", emoji="🪪", style="danger")
     )
+    # With a page URL, አጋር ፈልግ opens the Instant View straight away (a URL button);
+    # without one it falls back to the callback, which builds the page first.
+    explore_btn = (
+        ibtn(tr_label("Explore", lang), url=explore_url, emoji="🔍", style="primary")
+        if explore_url
+        else ibtn(tr_label("Explore", lang), "flow:explore", emoji="🔍", style="primary")
+    )
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 ibtn(tr_label("Matches (Top 5)", lang), "flow:matches", emoji="💘", style="primary"),
-                ibtn(tr_label("Explore", lang), "flow:explore", emoji="🔍", style="primary"),
+                explore_btn,
             ],
             [
                 verify_btn,

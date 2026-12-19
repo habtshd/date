@@ -45,6 +45,7 @@ class UserSession:
     matches_index: int = 0
     # People this user is connected with (paid + verified): name, Telegram, phone, ids.
     connections: list[dict[str, Any]] = field(default_factory=list)
+    explore_page_url: str = ""  # this user's Explore Instant View page (edited in place)
 
     @property
     def is_authenticated(self) -> bool:

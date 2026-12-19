@@ -526,12 +526,70 @@ async def _fetch_explore_profiles(
     return sanitized
 
 
+# Shared services for building the Explore page from places that only get a session
+# (the main menu is sent from many handlers). Set once in create_dispatcher().
+_EXPLORE_SERVICES: dict[str, Any] = {}
+
+
+def configure_explore_services(
+    *, api: BackendApiClient, store: SessionStore, telegraph: Optional[TelegraphService]
+) -> None:
+    _EXPLORE_SERVICES.update(api=api, store=store, telegraph=telegraph)
+
+
+async def _refresh_explore_page(
+    target: Message,
+    session: UserSession,
+    *,
+    api: Optional[BackendApiClient] = None,
+    store: Optional[SessionStore] = None,
+    telegraph: Optional[TelegraphService] = None,
+) -> str:
+    """Rebuild this user's አጋር ፈልግ Instant View page; returns its URL ('' if unavailable).
+
+    The page is edited in place, so the URL saved in the session stays valid.
+    """
+    api = api or _EXPLORE_SERVICES.get("api")
+    store = store or _EXPLORE_SERVICES.get("store")
+    telegraph = telegraph or _EXPLORE_SERVICES.get("telegraph")
+    bot_obj = getattr(target, "bot", None)
+    if api is None or telegraph is None or bot_obj is None or not session.is_profile_complete:
+        return session.explore_page_url or ""
+    try:
+        profiles = await _fetch_explore_profiles(session, api, store=store)
+        session.discovery_profiles = profiles
+        session.discovery_index = 0
+        if not profiles:
+            return ""
+        me = await bot_obj.me()
+        url = await telegraph.publish_feed_page(
+            str(session.telegram_id),
+            profiles,
+            bot_username=me.username or "",
+            lang=session.language,
+            existing_url=session.explore_page_url or None,
+        )
+    except Exception as exc:
+        logger.debug("Explore page refresh failed: %s", exc)
+        return session.explore_page_url or ""
+    if url:
+        session.explore_page_url = url
+        if store is not None:
+            await store.save(session)
+    return url or session.explore_page_url or ""
+
+
 async def _send_main_menu(
     target: Message,
     session: UserSession,
     state: FSMContext,
 ) -> None:
     await state.clear()
+    explore_url = ""
+    try:
+        explore_url = await asyncio.wait_for(_refresh_explore_page(target, session), timeout=6.0)
+    except Exception:
+        explore_url = session.explore_page_url or ""
     await rich_answer(
         target,
         format_flow_main_menu(
@@ -539,7 +597,9 @@ async def _send_main_menu(
             profile=session.profile_draft,
             lang=session.language,
         ),
-        reply_markup=flow_main_menu_keyboard(is_verified=session.is_verified, lang=session.language),
+        reply_markup=flow_main_menu_keyboard(
+            is_verified=session.is_verified, lang=session.language, explore_url=explore_url
+        ),
     )
 
 
@@ -1255,9 +1315,10 @@ async def cmd_explore(
     session = await _ensure_backend_session(message, store, api)
     if session.is_profile_complete and session.telegram_id not in _SYNCED_THIS_RUN:
         await _ensure_synced_to_backend(session, api)
-    session.discovery_profiles = await _fetch_explore_profiles(session, api, store=store)
-    session.discovery_index = 0
-    await _send_explore_instant_view(message, session, store, telegraph)
+    url = await _open_explore_page(message, session, store, api, telegraph)
+    if url:
+        # A typed command can't open a page by itself, so send just the link.
+        await _send_explore_link(message, session, url)
 
 
 @router.message(Command("verify"))
@@ -2563,50 +2624,52 @@ async def cb_home(
         await _send_main_menu(callback.message, session, state)
 
 
-async def _send_explore_instant_view(
-    target: Message,
-    session: UserSession,
-    store: SessionStore,
-    telegraph: Optional[TelegraphService],
-) -> None:
-    """አጋር ፈልግ: the whole feed as one Instant View page, with a button to browse card by card."""
-    lang = session.language
-    profiles = session.discovery_profiles or []
-    url: Optional[str] = None
-    bot_obj = getattr(target, "bot", None)
-    if telegraph is not None and profiles and bot_obj is not None:
-        try:
-            me = await bot_obj.me()
-            url = await telegraph.publish_feed_page(
-                str(session.telegram_id), profiles, bot_username=me.username or "", lang=lang
-            )
-        except Exception as exc:
-            logger.debug("Explore Instant View failed: %s", exc)
-    if not url:
-        # No page (Telegraph down or empty feed): show the cards as before.
-        await _show_explore_card(target, session, store, onboarding_mode=False)
-        return
-    await store.save(session)
-    count = len(profiles)
-    text = (
-        f"{pe('🔍')} <b>አጋር ፈልግ</b> — {count} ሰዎች\n\n"
-        f'<a href="{url}">ሁሉንም በአንድ ገጽ ይመልከቱ</a>። ከሚወዱት ሰው ስር <b>ፍላጎት ላክ</b> ይጫኑ።'
-        if lang == "am"
-        else f"{pe('🔍')} <b>Explore</b> — {count} people\n\n"
-        f'<a href="{url}">See everyone on one page</a>. Tap <b>Send Interest</b> under anyone you like.'
-    )
+def _is_main_menu(message: Message) -> bool:
+    markup = getattr(message, "reply_markup", None)
+    rows = getattr(markup, "inline_keyboard", None) or []
+    return any(getattr(b, "callback_data", None) == "flow:matches" for row in rows for b in row)
+
+
+async def _send_explore_link(target: Message, session: UserSession, url: str) -> None:
+    """Just the page: a link with its Instant View preview and one button."""
     await rich_answer(
         target,
-        text,
+        f'{pe("🔍")} <a href="{url}">{"አጋር ፈልግ" if session.language == "am" else "Explore"}</a>',
         reply_markup=InlineKeyboardMarkup(
-            inline_keyboard=[
-                [ibtn("ገጹን ክፈት" if lang == "am" else "Open Instant View", url=url, emoji="⚡", style="success")],
-                [ibtn("አንድ በአንድ ይመልከቱ" if lang == "am" else "Browse one by one", "flow:exp:browse", emoji="🔍", style="primary")],
-                [ibtn(tr_label("Home", lang), "flow:home", emoji="🏠")],
-            ]
+            inline_keyboard=[[ibtn(tr_label("Explore", session.language), url=url, emoji="🔍", style="primary")]]
         ),
         link_preview_options=LinkPreviewOptions(url=url, prefer_large_media=True),
     )
+
+
+async def _open_explore_page(
+    target: Message,
+    session: UserSession,
+    store: SessionStore,
+    api: BackendApiClient,
+    telegraph: Optional[TelegraphService],
+    *,
+    menu_message: Optional[Message] = None,
+) -> Optional[str]:
+    """Build the Instant View page without an extra message in between.
+
+    If ``menu_message`` is given, its አጋር ፈልግ button is swapped for a direct link to the
+    page. Returns the URL, or None after falling back to the profile cards.
+    """
+    url = await _refresh_explore_page(target, session, api=api, store=store, telegraph=telegraph)
+    if not url:
+        await _show_explore_card(target, session, store, onboarding_mode=False)
+        return None
+    if menu_message is not None:
+        try:
+            await menu_message.edit_reply_markup(
+                reply_markup=flow_main_menu_keyboard(
+                    is_verified=session.is_verified, lang=session.language, explore_url=url
+                )
+            )
+        except Exception as exc:
+            logger.debug("explore menu button swap failed: %s", exc)
+    return url
 
 
 @router.callback_query(F.data == "flow:exp:browse")
@@ -2626,17 +2689,30 @@ async def cb_home_explore(
     api: BackendApiClient,
     telegraph: Optional[TelegraphService] = None,
 ) -> None:
-    await callback.answer()
     await state.clear()
     session = await _ensure_backend_session(callback, store, api)
     if session.is_profile_complete and session.telegram_id not in _SYNCED_THIS_RUN:
         await _ensure_synced_to_backend(session, api)
-    session.discovery_profiles = await _fetch_explore_profiles(session, api, store=store)
-    session.discovery_index = 0
-    if callback.message:
-        await _send_explore_instant_view(callback.message, session, store, telegraph)
+    if not callback.message:
+        await callback.answer()
+        return
+    # Only reached when the menu had no page link yet (Telegram can't open a web page
+    # from a callback button): build the page, turn this button into a direct link.
+    on_menu = _is_main_menu(callback.message)
+    url = await _open_explore_page(
+        callback.message, session, store, api, telegraph,
+        menu_message=callback.message if on_menu else None,
+    )
+    if url and not on_menu:
+        await callback.answer()
+        await _send_explore_link(callback.message, session, url)
+    elif url:
+        await callback.answer(
+            "ገጹ ዝግጁ ነው — አጋር ፈልግን እንደገና ይጫኑ" if session.language == "am"
+            else "Page ready — tap Explore again to open it",
+        )
     else:
-        await store.save(session)
+        await callback.answer()
 
 
 @router.callback_query(F.data == "flow:matches")

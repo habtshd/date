@@ -121,10 +121,12 @@ class TelegraphService:
         *,
         bot_username: str,
         lang: str = "en",
+        existing_url: Optional[str] = None,
     ) -> Optional[str]:
         """Publish the whole Explore feed as one Instant View page; returns its URL.
 
-        Each viewer gets one page that is edited in place every time they open Explore.
+        Each viewer gets one page that is edited in place, so the URL stays the same.
+        ``existing_url`` (saved in the session) lets that work across bot restarts.
         """
         title = "አጋር ፈልግ — Agar" if lang == "am" else "Explore — Agar"
         nodes = build_feed_nodes(profiles, bot_username, lang)
@@ -141,10 +143,13 @@ class TelegraphService:
                     "return_content": False,
                 }
                 path = self._feed_paths.get(viewer_key)
+                if not path and existing_url and existing_url.startswith("https://telegra.ph/"):
+                    path = existing_url[len("https://telegra.ph/"):].strip("/")
                 if path:
                     resp = await client.post(f"https://api.telegra.ph/editPage/{path}", json=payload)
                     data = resp.json()
                     if data.get("ok"):
+                        self._feed_paths[viewer_key] = path
                         return str(data["result"]["url"])
                 resp = await client.post("https://api.telegra.ph/createPage", json=payload)
                 data = resp.json()

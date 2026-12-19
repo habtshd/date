@@ -56,25 +56,105 @@ def _message():
     return msg
 
 
+PAGE = "https://telegra.ph/Explore-Agar-12-19"
+
+
+def _explore_buttons(markup):
+    return [b for row in markup.inline_keyboard for b in row if "Explore" in b.text or "ፈልግ" in b.text]
+
+
 @pytest.mark.asyncio
-async def test_explore_sends_one_instant_view_page():
-    from app.handlers.flow import _send_explore_instant_view
+async def test_main_menu_explore_button_opens_the_page_directly():
+    from app.handlers import flow
 
     store = SessionStore(":memory:")
     await store.init()
     sess = await _session(store)
     telegraph = MagicMock()
-    telegraph.publish_feed_page = AsyncMock(return_value="https://telegra.ph/Explore-Agar-12-19")
+    telegraph.publish_feed_page = AsyncMock(return_value=PAGE)
+    flow.configure_explore_services(api=MagicMock(), store=store, telegraph=telegraph)
     msg = _message()
-    await _send_explore_instant_view(msg, sess, store, telegraph)
+    state = MagicMock()
+    state.clear = AsyncMock()
+    try:
+        with patch.object(flow, "_fetch_explore_profiles", AsyncMock(return_value=list(PROFILES))), patch.object(
+            type(sess), "is_profile_complete", property(lambda self: True)
+        ):
+            await flow._send_main_menu(msg, sess, state)
+    finally:
+        flow._EXPLORE_SERVICES.clear()
 
-    telegraph.publish_feed_page.assert_awaited_once()
     assert telegraph.publish_feed_page.call_args.kwargs["bot_username"] == "AgarBot"
-    kwargs = msg.answer.call_args.kwargs
-    assert kwargs["link_preview_options"].url == "https://telegra.ph/Explore-Agar-12-19"
-    urls = [b.url for row in kwargs["reply_markup"].inline_keyboard for b in row]
-    assert "https://telegra.ph/Explore-Agar-12-19" in urls
-    assert "2 people" in msg.answer.call_args[0][0]
+    (btn,) = _explore_buttons(msg.answer.call_args.kwargs["reply_markup"])
+    assert btn.url == PAGE and btn.callback_data is None  # no in-between message
+    assert (await store.get(501)).explore_page_url == PAGE  # kept for after a restart
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_main_menu_falls_back_to_callback_without_page():
+    from app.handlers import flow
+
+    store = SessionStore(":memory:")
+    await store.init()
+    sess = await _session(store)
+    msg = _message()
+    state = MagicMock()
+    state.clear = AsyncMock()
+    await flow._send_main_menu(msg, sess, state)  # no services configured
+    (btn,) = _explore_buttons(msg.answer.call_args.kwargs["reply_markup"])
+    assert btn.callback_data == "flow:explore" and not btn.url
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_page_is_edited_in_place_after_restart():
+    from app.telegraph import TelegraphService
+    import httpx
+
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json={"ok": True, "result": {"url": PAGE, "path": "Explore-Agar-12-19"}})
+
+    svc = TelegraphService()
+    svc._access_token = "t"
+    transport = httpx.MockTransport(handler)
+    real = httpx.AsyncClient
+    with patch("app.telegraph.httpx.AsyncClient", lambda **kw: real(transport=transport, **kw)):
+        url = await svc.publish_feed_page("501", PROFILES, bot_username="AgarBot", existing_url=PAGE)
+    assert url == PAGE
+    assert calls == ["/editPage/Explore-Agar-12-19"]
+
+
+@pytest.mark.asyncio
+async def test_explore_callback_without_link_swaps_in_the_page_button():
+    from app.handlers import flow
+    from app.keyboards import flow_main_menu_keyboard
+
+    store = SessionStore(":memory:")
+    await store.init()
+    sess = await _session(store)
+    telegraph = MagicMock()
+    telegraph.publish_feed_page = AsyncMock(return_value=PAGE)
+    msg = _message()
+    msg.reply_markup = flow_main_menu_keyboard()
+    msg.edit_reply_markup = AsyncMock()
+    cb = MagicMock()
+    cb.message = msg
+    cb.answer = AsyncMock()
+    state = MagicMock()
+    state.clear = AsyncMock()
+    with patch.object(flow, "_ensure_backend_session", AsyncMock(return_value=sess)), patch.object(
+        flow, "_fetch_explore_profiles", AsyncMock(return_value=list(PROFILES))
+    ), patch.object(type(sess), "is_profile_complete", property(lambda self: True)), patch.object(
+        flow, "_show_explore_card", AsyncMock()
+    ), patch.object(flow, "_SYNCED_THIS_RUN", {sess.telegram_id}):
+        await flow.cb_home_explore(cb, state, store, MagicMock(), telegraph)
+    msg.answer.assert_not_called()  # no extra message
+    (btn,) = _explore_buttons(msg.edit_reply_markup.call_args.kwargs["reply_markup"])
+    assert btn.url == PAGE
     await store.close()
 
 
@@ -87,8 +167,11 @@ async def test_explore_falls_back_to_cards_without_page():
     sess = await _session(store)
     telegraph = MagicMock()
     telegraph.publish_feed_page = AsyncMock(return_value=None)
-    with patch.object(flow, "_show_explore_card", AsyncMock()) as show_card:
-        await flow._send_explore_instant_view(_message(), sess, store, telegraph)
+    with patch.object(flow, "_show_explore_card", AsyncMock()) as show_card, patch.object(
+        flow, "_fetch_explore_profiles", AsyncMock(return_value=list(PROFILES))
+    ), patch.object(type(sess), "is_profile_complete", property(lambda self: True)):
+        url = await flow._open_explore_page(_message(), sess, store, MagicMock(), telegraph)
+    assert url is None
     show_card.assert_awaited_once()
     await store.close()
 

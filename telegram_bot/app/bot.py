@@ -52,6 +52,9 @@ def create_dispatcher(
     dp["api"] = api
     dp["ws_manager"] = ws_manager
     dp["telegraph"] = telegraph or TelegraphService()
+    from .handlers.flow import configure_explore_services
+
+    configure_explore_services(api=api, store=store, telegraph=dp["telegraph"])
     dp.callback_query.middleware(_handle_callback_query)
     dp.callback_query.middleware(stale_button_middleware)
     dp.callback_query.middleware(step_sync_middleware)
