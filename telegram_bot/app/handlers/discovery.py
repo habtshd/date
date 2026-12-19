@@ -16,7 +16,6 @@ from aiogram.types import (
 )
 
 from ..api_client import ApiError, BackendApiClient
-from ..constants import EFFECT_HEART
 from ..formatters import (
     extract_photo_url,
     extract_photo_urls,
@@ -28,7 +27,6 @@ from ..keyboards import (
     back_to_menu_row,
     discovery_card_keyboard,
     ibtn,
-    match_celebration_keyboard,
     spec_discovery_card_keyboard,
 )
 from ..storage import SessionStore, UserSession
@@ -515,37 +513,21 @@ async def cb_like_profile(
         return
 
     target_user_id = callback.data.split(":", 2)[2]
-    current_profile = (
-        session.discovery_profiles[session.discovery_index]
-        if session.discovery_index < len(session.discovery_profiles)
-        else {}
-    )
-    target_name = escape(str(current_profile.get("firstName") or "your match"))
 
-    try:
-        res = await api.like_user(session, target_user_id)
-    except ApiError as exc:
-        await handle_api_error(callback, exc, store)
+    # A like is a free interest. The bot only asks for payment later,
+    # if the other person accepts and the sender wants their contact.
+    from .flow import send_interest
+
+    await send_interest(callback, store, api, target_user_id)
+    if getattr(callback, "_failed", False):
         return
 
+    session = await store.get(session.telegram_id)
     session.discovery_index += 1
     session.discovery_photo_index = 0
     await store.save(session)
 
     if callback.message:
-        if res.get("matched"):
-            conv_id = str(res.get("conversationId") or "")
-            await rich_answer(
-                callback.message,
-                f"{pe('💖')} <b>It's a Match!</b>\n\n"
-                f"You and <b>{target_name}</b> liked each other! "
-                f"Unlock your private conversation to start chatting.",
-                reply_markup=match_celebration_keyboard(conv_id),
-                message_effect_id=EFFECT_HEART,
-            )
-            await callback.answer("It's a Match! 💖")
-            return
-
         await show_current_profile(
             callback.message,
             session,
@@ -553,7 +535,6 @@ async def cb_like_profile(
             is_preview=False,
             edit_in_place=True,
         )
-    await callback.answer("Liked ❤️")
 
 
 @router.callback_query(F.data.startswith("disc:pass:"))

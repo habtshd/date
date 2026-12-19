@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from html import escape
 
 from aiogram import Bot, F, Router
@@ -11,7 +12,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..api_client import ApiError, BackendApiClient
-from ..constants import tr_label
+from ..constants import OFFICIAL_PAYMENT_ACCOUNTS, SUPPORT_CONTACTS, CONNECTION_FEE_ETB, tr_label
 from ..formatters import extract_photo_url, format_match_list, format_spec_discovery_card, pe
 from ..keyboards import (
     back_to_menu_row,
@@ -22,7 +23,8 @@ from ..keyboards import (
     photo_permission_ask_keyboard,
     photo_permission_respond_keyboard,
 )
-from ..receipt_qr import ReceiptQrError, clean_typed_reference, decode_receipt_qr_from_image
+from ..receipt_qr import ReceiptQrData, ReceiptQrError, clean_typed_reference, decode_receipt_qr_from_image
+from ..receipt_verify import verify_receipt
 from ..states import PaymentStates
 from ..storage import SessionStore
 from .helpers import (
@@ -34,6 +36,8 @@ from .helpers import (
     rich_answer,
     send_or_swipe_card,
 )
+
+logger = logging.getLogger(__name__)
 
 router = Router(name="matches")
 
@@ -398,6 +402,33 @@ async def cb_conn_payment_screen(
     req_id = callback.data.split(":", 2)[2]
     ref = f"CR-{req_id.split('-')[-1].upper()}"
     lang = session.language or "en"
+
+    # Only the person who sent the interest pays, and only after it was accepted.
+    try:
+        sent = await api.get_sent_connection_requests(session)
+    except ApiError as exc:
+        await handle_api_error(callback, exc, store)
+        return
+    req = next((r for r in sent if str(r.get("id")) == req_id), None)
+    status = str((req or {}).get("status") or "").upper()
+    if req is None or status != "ACCEPTED":
+        if req is None:
+            alert = (
+                "ክፍያ የሚከፍለው ፍላጎት የላከው ሰው ብቻ ነው።"
+                if lang == "am"
+                else "Only the person who sent the interest pays to unlock contact."
+            )
+        elif status == "PAID":
+            alert = "ይህ ግንኙነት ቀድሞውኑ ተከፍቷል።" if lang == "am" else "This connection is already unlocked."
+        else:
+            alert = (
+                "ክፍያ የሚጠየቀው ፍላጎትዎ ከተቀበለ በኋላ ብቻ ነው።"
+                if lang == "am"
+                else "Payment is only asked after they accept your interest."
+            )
+        await callback.answer(alert, show_alert=True)
+        return
+
     await state.set_state(PaymentStates.waiting_for_conn_receipt)
     await state.update_data(conn_pay_request_id=req_id)
 
@@ -406,17 +437,24 @@ async def cb_conn_payment_screen(
         f"• <b>Connection Reference:</b> <code>{ref}</code>\n"
         "• <b>Status:</b> Accepted by recipient ✅\n"
         "• <b>Amount:</b> <b>150 ETB</b>\n\n"
-        "<b>Payment Methods:</b>\n"
-        "• <b>Telebirr:</b> <code>0911223344</code> (Agar Match)\n"
-        "• <b>CBE Birr / CBE:</b> <code>1000123456789</code>\n"
-        "• You can pay from <b>any Ethiopian bank app</b> (CBE, Abyssinia, Awash, Dashen…).\n\n"
-        f"{pe('🧾')} After paying, send a <b>screenshot of your receipt</b> (the bot reads its QR code), "
-        "or type the <b>transaction reference</b>.\n"
-        "ከከፈሉ በኋላ የደረሰኙን ፎቶ (QR ያለበትን) ወይም የግብይት ቁጥሩን ይላኩ።\n\n"
+        "<b>Pay exactly 150 ETB to one of these accounts only:</b>\n"
+        + "".join(
+            f"• <b>{escape(acc['bank'])}:</b> <code>{acc['accountNumber']}</code>\n"
+            for acc in OFFICIAL_PAYMENT_ACCOUNTS
+        )
+        + "\n<blockquote>⚠️ Payments to any other account, or of a different amount, can't be verified.\n"
+        "ክፍያው ወደ ሌላ አካውንት ወይም በተለየ መጠን ከሆነ ማረጋገጥ አይቻልም።</blockquote>\n\n"
+        f"{pe('🧾')} After paying, send a <b>screenshot of your receipt</b> (the bot reads its QR code). "
+        "For Telebirr or BOA you can also type the <b>transaction reference</b>.\n"
+        "ከከፈሉ በኋላ የደረሰኙን ፎቶ (QR ያለበትን) ይላኩ።\n\n"
         "<blockquote>This payment unlocks authorized mutual contact information exchange. Never charge for declined requests.</blockquote>"
     )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
+            *[
+                [ibtn(f"Copy {acc['bank'].split(' (')[0]}: {acc['accountNumber']}", copy_text=acc["accountNumber"], emoji="🏦", style="primary")]
+                for acc in OFFICIAL_PAYMENT_ACCOUNTS
+            ],
             [ibtn(tr_label("Cancel", lang), f"conn:cancel_pay:{req_id}", emoji="❌", style="danger")],
         ]
     )
@@ -494,6 +532,49 @@ async def _unlock_connection(
     await rich_answer(message, success_text, reply_markup=kb)
 
 
+async def _verify_then_unlock(
+    message: Message,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+    session,
+    receipt: ReceiptQrData | None = None,
+    typed_reference: str | None = None,
+) -> None:
+    """Check the receipt with the bank (receiver account + exact amount) before unlocking."""
+    lang = session.language or "en"
+    data = await state.get_data()
+    req_id = str(data.get("conn_pay_request_id") or "")
+    await message.answer("🔎 Checking your receipt with the bank…" if lang != "am" else "🔎 ደረሰኝዎን ከባንኩ ጋር እያረጋገጥን ነው…")
+    result = await verify_receipt(receipt, typed_reference)
+    if not result.verified:
+        logger.warning(
+            "Receipt not verified (req=%s ref=%s): %s",
+            req_id,
+            (result.details.reference if result.details else (receipt.reference if receipt else typed_reference)),
+            result.reason,
+        )
+        support = " or ".join(SUPPORT_CONTACTS)
+        await rich_answer(
+            message,
+            f"❌ <b>Payment Not Verified</b>\n\n"
+            f"<blockquote>{escape(result.reason)}\n\n"
+            f"Pay exactly <b>{CONNECTION_FEE_ETB:.0f} ETB</b> to one of the listed accounts only.\n"
+            "ክፍያው አልተረጋገጠም። እባክዎ ድጋፍ ሰጪን ያነጋግሩ።</blockquote>\n\n"
+            f"{pe('💬')} If you already paid, please contact support: {support}",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [ibtn("Contact Support", url=f"https://t.me/{SUPPORT_CONTACTS[0].lstrip('@')}", emoji="💬", style="primary")],
+                    [ibtn(tr_label("Cancel", lang), f"conn:cancel_pay:{req_id}", emoji="❌", style="danger")],
+                ]
+            ),
+        )
+        return
+    details = result.details
+    bank = (result.account or {}).get("bank") or (details.source if details else None)
+    await _unlock_connection(message, state, store, api, session, details.reference, bank)
+
+
 async def _conn_receipt_image(
     message: Message,
     state: FSMContext,
@@ -519,7 +600,7 @@ async def _conn_receipt_image(
         return
     finally:
         del image_bytes
-    await _unlock_connection(message, state, store, api, session, receipt.reference, receipt.bank)
+    await _verify_then_unlock(message, state, store, api, session, receipt=receipt)
 
 
 @router.message(PaymentStates.waiting_for_conn_receipt, F.photo)
@@ -559,7 +640,7 @@ async def conn_receipt_text(
             "እባክዎ የክፍያ ደረሰኝዎን ፎቶ ወይም የግብይት ቁጥሩን ይላኩ።</blockquote>",
         )
         return
-    await _unlock_connection(message, state, store, api, session, reference)
+    await _verify_then_unlock(message, state, store, api, session, typed_reference=reference)
 
 
 @router.callback_query(F.data.startswith("conn:cancel_pay:"))

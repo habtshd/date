@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from .constants import DEFAULT_INTERESTS
+from .constants import DEFAULT_INTERESTS, OFFICIAL_PAYMENT_ACCOUNTS
 from .storage import SessionStore, UserSession
 
 logger = logging.getLogger(__name__)
@@ -698,22 +698,7 @@ class BackendApiClient:
             return {
                 "amount": 150.0,
                 "currency": "ETB",
-                "accounts": [
-                    {
-                        "id": "cbe",
-                        "bank": "Commercial Bank of Ethiopia (CBE)",
-                        "accountNumber": "1000482910492",
-                        "accountName": "Habtamu Sh. (Dating App)",
-                        "branch": "Addis Ababa Main",
-                    },
-                    {
-                        "id": "telebirr",
-                        "bank": "Telebirr (Ethio Telecom)",
-                        "accountNumber": "0911223344",
-                        "accountName": "Dating App Service",
-                        "branch": "Mobile Money",
-                    },
-                ],
+                "accounts": [dict(acc) for acc in OFFICIAL_PAYMENT_ACCOUNTS],
             }
 
     async def create_payment(

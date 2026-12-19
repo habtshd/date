@@ -30,6 +30,7 @@ async def _setup():
     await store.save(sess)
     state = FSMContext(storage=MemoryStorage(), key=StorageKey(bot_id=1, chat_id=501, user_id=501))
     api = MagicMock(spec=BackendApiClient)
+    api.get_sent_connection_requests = AsyncMock(return_value=[{"id": "cr-1", "status": "ACCEPTED"}])
     api.pay_connection_request = AsyncMock(
         return_value={"unlockedContact": {"receiverTelegramUsername": "selam", "receiverPhone": "+251900000000"}}
     )
@@ -108,4 +109,65 @@ async def test_used_receipt_keeps_user_on_receipt_step():
     await conn_receipt_text(msg, state, store, api)
     assert "Receipt Not Accepted" in msg.answer.call_args[0][0]
     assert await state.get_state() == PaymentStates.waiting_for_conn_receipt.state
+    await store.close()
+
+
+async def _tap_continue_to_payment(store, state, api):
+    cb = MagicMock()
+    cb.from_user = SimpleNamespace(id=501, username="u", first_name="U")
+    cb.data = "conn:pay:cr-1"
+    cb.message = _message("")
+    cb.answer = AsyncMock()
+    await cb_conn_payment_screen(cb, state, store, api)
+    return cb
+
+
+@pytest.mark.asyncio
+async def test_no_payment_before_interest_is_accepted():
+    store, state, api = await _setup()
+    api.get_sent_connection_requests.return_value = [{"id": "cr-1", "status": "PENDING"}]
+    cb = await _tap_continue_to_payment(store, state, api)
+    cb.message.answer.assert_not_called()
+    assert "after they accept" in cb.answer.call_args[0][0]
+    assert await state.get_state() is None
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_only_the_interest_sender_pays():
+    store, state, api = await _setup()
+    api.get_sent_connection_requests.return_value = []  # e.g. the recipient tapping
+    cb = await _tap_continue_to_payment(store, state, api)
+    cb.message.answer.assert_not_called()
+    assert "sent the interest" in cb.answer.call_args[0][0]
+    assert await state.get_state() is None
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_like_button_sends_free_interest_not_a_payment():
+    from unittest.mock import patch
+
+    from app.handlers.discovery import cb_like_profile
+
+    store, state, api = await _setup()
+    sess = await store.get(501)
+    sess.verification_status = "VERIFIED"
+    await store.save(sess)
+    api.like_user = AsyncMock()
+
+    cb = MagicMock()
+    cb.from_user = SimpleNamespace(id=501, username="u", first_name="U")
+    cb.data = "disc:like:u2"
+    cb.message = _message("")
+    cb.answer = AsyncMock()
+    with patch("app.handlers.discovery.require_fayda_verified", AsyncMock(return_value=sess)), patch(
+        "app.handlers.flow.send_interest", AsyncMock()
+    ) as send_interest, patch("app.handlers.discovery.show_current_profile", AsyncMock()):
+        await cb_like_profile(cb, store, api)
+
+    send_interest.assert_awaited_once_with(cb, store, api, "u2")
+    api.like_user.assert_not_called()
+    for call in cb.message.answer.call_args_list:
+        assert "150 ETB" not in str(call) and "Match" not in str(call)
     await store.close()

@@ -232,6 +232,15 @@ REPORT_REASONS: dict[str, str] = {
     "OTHER": "Other Safety Concern",
 }
 
+# The only accounts users may pay into. Receipts are checked against these.
+CONNECTION_FEE_ETB = 150.0
+OFFICIAL_PAYMENT_ACCOUNTS: tuple[dict[str, str], ...] = (
+    {"id": "telebirr", "bank": "Telebirr", "accountNumber": "0901779055"},
+    {"id": "cbe", "bank": "Commercial Bank of Ethiopia (CBE)", "accountNumber": "1000307547717"},
+    {"id": "boa", "bank": "Bank of Abyssinia (BOA)", "accountNumber": "257237327"},
+)
+SUPPORT_CONTACTS: tuple[str, ...] = ("@habtemariamD", "@surafeldelelew")
+
 PAYMENT_PROVIDERS: dict[str, str] = {
     "CHAPA": "Chapa (Telebirr / Cards)",
     "TELEBIRR": "Telebirr Instant",

@@ -19,7 +19,7 @@ from ..api_client import ApiError, BackendApiClient
 from ..config import Settings
 from ..constants import EFFECT_CONFETTI
 from ..formatters import normalize_ethiopian_phone, pe
-from ..keyboards import back_to_menu_row, ibtn, manual_accounts_keyboard
+from ..keyboards import back_to_menu_row, ibtn
 from ..receipt_qr import ReceiptQrError, clean_typed_reference, decode_receipt_qr_from_image
 from ..states import PaymentStates
 from ..storage import SessionStore
@@ -41,63 +41,17 @@ def _unlock_success_keyboard(conversation_id: str, ref: str) -> InlineKeyboardMa
 
 
 @router.callback_query(F.data.startswith("pay:method:"))
-async def cb_select_payment_method(
-    callback: CallbackQuery,
-    state: FSMContext,
-    store: SessionStore,
-    api: BackendApiClient,
-) -> None:
-    session = await ensure_user_ready(callback, store, api)
-    if not session:
-        return
+async def cb_select_payment_method(callback: CallbackQuery) -> None:
+    """Old "Pay 150 ETB" buttons on locked chats.
 
-    _, _, conversation_id, provider = callback.data.split(":", 3)
-    await state.update_data(pay_conversation_id=conversation_id, pay_provider=provider)
-
-    if provider == "MANUAL":
-        accounts_data = await api.get_payment_accounts(session)
-        amount = float(accounts_data.get("amount") or 150.0)
-        accounts = accounts_data.get("accounts") or []
-        acc_lines: list[str] = []
-        for acc in accounts:
-            bank = escape(str(acc.get("bank") or "Bank"))
-            num = escape(str(acc.get("accountNumber") or ""))
-            name = escape(str(acc.get("accountName") or ""))
-            branch = escape(str(acc.get("branch") or ""))
-            acc_lines.append(f"• <b>{bank}</b>\n  Acc: <code>{num}</code> — {name} ({branch})")
-
-        await state.set_state(PaymentStates.waiting_for_manual_ref)
-        if callback.message:
-            await rich_answer(
-                callback.message,
-                f"{pe('🏦')} <b>Manual Bank / Mobile Transfer ({amount:.0f} ETB)</b>\n\n"
-                f"<blockquote expandable>" + "\n".join(acc_lines) + "</blockquote>\n\n"
-                "Pay from <b>any Ethiopian bank or wallet app</b> — CBE, Bank of Abyssinia, "
-                "Telebirr, Awash, Dashen and others.\n\n"
-                f"{pe('🧾')} Then send a <b>screenshot of your receipt</b> (the bot reads its QR code), "
-                "or type your <b>Transaction Reference</b>.\n"
-                "ከማንኛውም ባንክ ወይም ቴሌብር ከከፈሉ በኋላ የደረሰኙን ፎቶ (QR ያለበትን) ይላኩ።",
-                reply_markup=manual_accounts_keyboard(accounts),
-            )
-        await callback.answer()
-        return
-
-    default_phone = session.phone_number or "+251911223344"
-    await state.set_state(PaymentStates.waiting_for_phone)
-    if callback.message:
-        await rich_answer(
-            callback.message,
-            f"{pe('💰')} <b>Pay 150 ETB via {escape(provider)}</b>\n\n"
-            f"<blockquote>Send your Ethiopian payment phone number, or tap below to pay with "
-            f"<code>{escape(default_phone)}</code>:</blockquote>",
-            reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[
-                    [ibtn(f"Use {default_phone}", "pay:use_saved_phone", emoji="✅", style="success")],
-                    [ibtn("Cancel", "nav:chats", emoji="❌", style="danger")],
-                ]
-            ),
-        )
-    await callback.answer()
+    Payment is only asked after the other person accepts the interest, from the
+    "Continue to Payment" message (see handlers/matches.py).
+    """
+    await callback.answer(
+        "Payment is only asked after the other person accepts your interest. "
+        "You'll get a message with Continue to Payment when they do.",
+        show_alert=True,
+    )
 
 
 @router.callback_query(PaymentStates.waiting_for_phone, F.data == "pay:use_saved_phone")

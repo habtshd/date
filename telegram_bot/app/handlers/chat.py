@@ -68,9 +68,9 @@ async def _open_conversation_view(
         await rich_answer(
             target,
             f"🔒 <b>Conversation with {other_name} is Locked</b>\n\n"
-            f"<blockquote>To keep Agar intentional and spam-free, unlocking a new match "
-            f"requires a one-time <b>{fee:.0f} ETB</b> payment.</blockquote>\n\n"
-            "Choose a payment method below:",
+            "<blockquote>Payment is only asked after the other person <b>accepts your interest</b>. "
+            f"You'll then get a message to pay <b>{fee:.0f} ETB</b> and unlock their contact.\n"
+            "ክፍያ የሚጠየቀው ሌላኛው ሰው ፍላጎትዎን ከተቀበለ በኋላ ብቻ ነው።</blockquote>",
             reply_markup=locked_conversation_keyboard(conversation_id, amount_etb=fee),
         )
         return
@@ -214,8 +214,8 @@ async def handle_outgoing_chat_message(
             await state.clear()
             await rich_answer(
                 message,
-                f"{pe('💰')} <b>Payment Required (150 ETB)</b>\n"
-                "<blockquote>Unlock this conversation before sending messages.</blockquote>",
+                f"{pe('🔒')} <b>This Chat Is Locked</b>\n"
+                "<blockquote>It opens after the other person accepts your interest and you unlock their contact.</blockquote>",
                 reply_markup=locked_conversation_keyboard(conv_id),
             )
             return

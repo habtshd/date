@@ -1619,42 +1619,23 @@ app.post('/api/v1/likes/:userId', (req, res) => {
   state.likes.add(likeKey);
   state.passes?.delete(likeKey);
   scheduleLocalDbSave();
-  const targetProfile = state.profiles.get(targetId);
   const senderProfile = state.profiles.get(actorId);
   const senderName = senderProfile?.firstName || 'A verified member';
-  const targetName = targetProfile?.firstName || 'Member';
-  const targetPhoto = targetProfile?.photos?.[0]?.url || '';
 
   console.log(`[LIKE] ${actorId} liked target user: ${targetId}`);
 
-  // Create intentional locked conversation requiring 150 ETB payment to unlock
-  const conversationId = `conv-${Date.now()}`;
-  const conversation = {
-    id: conversationId,
-    matchId: `match-${Date.now()}`,
-    otherUserId: targetId,
-    otherUserName: targetName,
-    otherUserPhoto: targetPhoto,
-    status: 'LOCKED', // Requires 150 ETB Telebirr/Chapa payment
-    isUnlocked: false,
-    chatFeeEtb: 150.0,
-    lastMessage: 'Mutual match! Pay 150 ETB to unlock and send messages.',
-    lastMessageAt: new Date().toISOString(),
-    unreadCount: 0,
-  };
-  state.conversations.set(conversationId, conversation);
-  neonDb.upsertConversation(conversation).catch(() => {});
-
+  // A like is free and one-sided. Payment is only asked after the other person accepts an
+  // interest (connection request), so no locked "pay to unlock" chat is created here.
   addNotification(targetId, {
-    type: 'NEW_MATCH',
-    title: 'New Interest Received',
-    body: `${senderName} sent you an interest!`,
-    data: { senderId: actorId, conversationId },
+    type: 'NEW_LIKE',
+    title: 'Someone Liked You',
+    body: `${senderName} liked your profile!`,
+    data: { senderId: actorId },
   });
 
   res.json({
-    matched: true,
-    conversationId,
+    matched: false,
+    liked: true,
     senderTelegramId: resolveUserTelegramId(actorId),
     targetTelegramId: resolveUserTelegramId(targetId),
   });
@@ -1873,8 +1854,12 @@ app.post('/api/v1/connections/:id/pay', async (req, res) => {
     return res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'Connection request not found.' });
   }
 
-  if (connReq.senderId !== userId && connReq.receiverId !== userId) {
-    return res.status(403).json({ success: false, error: 'UNAUTHORIZED', message: 'Unauthorized for this connection.' });
+  if (connReq.senderId !== userId) {
+    return res.status(403).json({
+      success: false,
+      error: 'UNAUTHORIZED',
+      message: 'Only the person who sent the interest pays to unlock contact.',
+    });
   }
 
   if (connReq.status !== 'ACCEPTED') {
@@ -2279,6 +2264,17 @@ app.post(
       return res.status(404).json({ error: 'Conversation not found' });
     }
 
+    if (!conv.isUnlocked) {
+      const linkedReq = conv.connectionRequestId ? state.connectionRequests.get(conv.connectionRequestId) : null;
+      if (!linkedReq || linkedReq.status !== 'ACCEPTED' || linkedReq.senderId !== userId) {
+        return res.status(400).json({
+          success: false,
+          error: 'PAYMENT_NOT_READY',
+          message: 'Payment is only asked after the other person accepts your interest.',
+        });
+      }
+    }
+
     const userTxnRef = req.body?.transactionRef ? String(req.body.transactionRef).trim() : '';
     const receiptKey = normalizeReceiptRef(userTxnRef);
 
@@ -2382,39 +2378,11 @@ app.get(['/api/v1/payments/accounts', '/api/v1/payments/info'], (req, res) => {
   res.json({
     amount: 150.0,
     currency: 'ETB',
+    // The only accounts users may pay into (the bot checks receipts against these).
     accounts: [
-      {
-        id: 'cbe',
-        bank: 'Commercial Bank of Ethiopia (CBE)',
-        accountNumber: '1000482910492',
-        accountName: 'Habtamu Sh. (Dating App)',
-        branch: 'Addis Ababa Main',
-        type: 'BANK',
-      },
-      {
-        id: 'telebirr',
-        bank: 'Telebirr (Ethio Telecom)',
-        accountNumber: '0911223344',
-        accountName: 'Dating App Service',
-        branch: 'Mobile Money',
-        type: 'MOBILE',
-      },
-      {
-        id: 'boa',
-        bank: 'Bank of Abyssinia (BOA)',
-        accountNumber: '89204912',
-        accountName: 'Dating App Services',
-        branch: 'Bole Medhanialem',
-        type: 'BANK',
-      },
-      {
-        id: 'awash',
-        bank: 'Awash Bank',
-        accountNumber: '01420492108400',
-        accountName: 'Dating App Services',
-        branch: 'Kazanchis Branch',
-        type: 'BANK',
-      },
+      { id: 'telebirr', bank: 'Telebirr', accountNumber: '0901779055', type: 'MOBILE' },
+      { id: 'cbe', bank: 'Commercial Bank of Ethiopia (CBE)', accountNumber: '1000307547717', type: 'BANK' },
+      { id: 'boa', bank: 'Bank of Abyssinia (BOA)', accountNumber: '257237327', type: 'BANK' },
     ],
   });
 });

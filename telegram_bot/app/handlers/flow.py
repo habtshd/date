@@ -2644,7 +2644,16 @@ async def cb_flow_like(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
-    target_id = callback.data.split(":", 2)[-1]
+    await send_interest(callback, store, api, callback.data.split(":", 2)[-1])
+
+
+async def send_interest(
+    callback: CallbackQuery,
+    store: SessionStore,
+    api: BackendApiClient,
+    target_id: str,
+) -> None:
+    """Send a free interest. Payment is only asked later, if the other person accepts."""
     session = await _ensure_backend_session(callback, store, api)
     lang = session.language
     if not session.is_verified:

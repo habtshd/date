@@ -23,7 +23,6 @@ from .constants import (
     HEIGHT_PRESETS,
     LANGUAGES,
     LOCATIONS,
-    PAYMENT_PROVIDERS,
     PHOTO_PRESETS,
     POST_CATEGORIES,
     POST_CATEGORY_ICONS,
@@ -465,17 +464,8 @@ def conversations_list_keyboard(conversations: list[dict[str, Any]]) -> InlineKe
 
 
 def locked_conversation_keyboard(conversation_id: str, amount_etb: float = 150.0) -> InlineKeyboardMarkup:
-    rows = [
-        [
-            ibtn(
-                f"Pay {amount_etb:.0f} ETB — {label}",
-                f"pay:method:{conversation_id}:{code}",
-                emoji="🏦" if code == "MANUAL" else "💰",
-                style="success" if code in ("CHAPA", "TELEBIRR") else "primary",
-            )
-        ]
-        for code, label in PAYMENT_PROVIDERS.items()
-    ]
+    """Locked chat: no pay buttons. Payment is only asked after the interest is accepted."""
+    rows: list[list[InlineKeyboardButton]] = []
     rows.append([ibtn("Check Unlock Status", f"chat:open:{conversation_id}", emoji="🔄")])
     rows.append(
         [
