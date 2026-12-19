@@ -2,18 +2,22 @@
 
 Flow:
 1. A member sends interest; the other member accepts it.
-2. The sender pays 150 ETB and sends the transaction reference (or a receipt
-   screenshot) to the bot. The backend stores it as PAYMENT_PENDING; nothing
-   is unlocked yet.
-3. An admin gets the payment in Telegram and taps Approve or Reject.
+2. The sender pays 150 ETB and says how:
+   - Telebirr: they must send the receipt screenshot with its QR code. The bot
+     reads the transaction ID from the QR and the backend checks the official
+     Telebirr receipt (amount >= fee, receiver, status). A match unlocks at once.
+   - Bank: transaction ID or receipt photo, stored as PAYMENT_PENDING.
+3. Anything not verified automatically goes to an admin (Approve / Reject).
 4. On Approve the bot sends each member the other's Telegram username and
    phone number, and they continue chatting directly in Telegram.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from html import escape
+from io import BytesIO
 from typing import Any, Optional
 
 from aiogram import F, Router
@@ -26,6 +30,7 @@ from ..config import Settings
 from ..constants import tr_label
 from ..formatters import pe
 from ..keyboards import ibtn
+from ..receipt_qr import read_receipt_qr
 from ..states import ConnectionPaymentStates
 from ..storage import SessionStore, UserSession
 from .helpers import ensure_user_ready, handle_api_error, rich_answer, send_bot_message_safe
@@ -330,7 +335,7 @@ async def cb_conn_payment_screen(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
-    """Show where to pay and ask for the transaction reference / receipt."""
+    """Show where to pay, then let the user say how they paid."""
     session = await ensure_user_ready(callback, store, api)
     if not session or not callback.message:
         return
@@ -351,29 +356,84 @@ async def cb_conn_payment_screen(
         if not num:
             continue
         acc_lines.append(f"• <b>{escape(bank)}</b>\n  <code>{escape(num)}</code> — {escape(holder)}")
-        rows.append([ibtn(f"{bank.split('(')[0].strip()}: {num}", copy_text=num, emoji="🏦", style="primary")])
+        rows.append([ibtn(f"{bank.split('(')[0].strip()}: {num}", copy_text=num, emoji="🏦")])
+    rows.append(
+        [ibtn("በTelebirr ከፍያለሁ" if am else "I paid with Telebirr", f"conn:paym:TELEBIRR:{req_id}", emoji="📱", style="success")]
+    )
+    rows.append(
+        [ibtn("በባንክ ከፍያለሁ" if am else "I paid by bank transfer", f"conn:paym:BANK:{req_id}", emoji="🏦", style="primary")]
+    )
     rows.append([ibtn(tr_label("Cancel", lang), f"conn:cancel_pay:{req_id}", emoji="❌", style="danger")])
 
-    await state.set_state(ConnectionPaymentStates.waiting_for_reference)
+    await state.clear()
     await state.update_data(conn_pay_request_id=req_id)
 
     if am:
         text = (
             f"{pe('💳')} <b>የግንኙነት ክፍያ — {amount:.0f} ETB</b>\n\n"
             + "\n".join(acc_lines)
-            + "\n\n<b>ከከፈሉ በኋላ</b> የግብይት መለያ ቁጥሩን (Transaction ID) እዚህ ይጻፉ ወይም የደረሰኙን ፎቶ (screenshot) ይላኩ።\n\n"
-            "<blockquote>ክፍያው በአስተዳዳሪ ከተረጋገጠ በኋላ የሌላውን አባል Telegram እና ስልክ ቁጥር እንልክልዎታለን።</blockquote>"
+            + f"\n\n<b>{amount:.0f} ETB</b> ከከፈሉ በኋላ እንዴት እንደከፈሉ ከታች ይምረጡ።"
         )
     else:
         text = (
             f"{pe('💳')} <b>Connection Payment — {amount:.0f} ETB</b>\n\n"
             + "\n".join(acc_lines)
-            + "\n\n<b>After paying</b>, reply here with the <b>transaction ID</b> from your SMS/receipt, "
-            "or send a <b>screenshot</b> of the receipt.\n\n"
-            "<blockquote>An admin checks every payment. Once it is verified we send you their Telegram "
-            "username and phone number.</blockquote>"
+            + f"\n\nPay <b>{amount:.0f} ETB</b>, then tell us how you paid:"
         )
     await rich_answer(callback.message, text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+    await callback.answer()
+
+
+def _telebirr_qr_prompt(am: bool) -> str:
+    if am:
+        return (
+            f"{pe('📱')} <b>የTelebirr ደረሰኝ ይላኩ</b>\n\n"
+            "በtelebirr መተግበሪያ ግብይቱን ይክፈቱ፣ ደረሰኙን (Receipt) ያሳዩ እና <b>QR ኮዱ የሚታይበትን</b> "
+            "screenshot እዚህ ይላኩ።\n\n"
+            "<blockquote>QR ኮዱን አንብበን ክፍያውን ከTelebirr ደረሰኝ ጋር እናረጋግጣለን። QR ኮድ የሌለው screenshot አይቀበልም።</blockquote>"
+        )
+    return (
+        f"{pe('📱')} <b>Send your Telebirr receipt</b>\n\n"
+        "In the telebirr app open the transaction, show the <b>receipt</b>, and send a screenshot "
+        "where the <b>QR code is clearly visible</b>.\n\n"
+        "<blockquote>We scan the QR code and check the payment and amount against the official "
+        "Telebirr receipt. Screenshots without the QR code are not accepted.</blockquote>"
+    )
+
+
+@router.callback_query(F.data.startswith("conn:paym:"))
+async def cb_conn_payment_method(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(callback, store, api)
+    if not session or not callback.message:
+        return
+    parts = (callback.data or "").split(":", 3)
+    method = parts[2] if len(parts) > 2 else "BANK"
+    req_id = parts[3] if len(parts) > 3 else ""
+    lang = session.language or "en"
+    am = _is_am(lang)
+    cancel_rows = [[ibtn(tr_label("Cancel", lang), f"conn:cancel_pay:{req_id}", emoji="❌", style="danger")]]
+
+    await state.update_data(conn_pay_request_id=req_id, conn_pay_method=method)
+    if method == "TELEBIRR":
+        await state.set_state(ConnectionPaymentStates.waiting_for_telebirr_receipt)
+        text = _telebirr_qr_prompt(am)
+    else:
+        await state.set_state(ConnectionPaymentStates.waiting_for_reference)
+        text = (
+            f"{pe('🏦')} <b>የባንክ ክፍያ</b>\n\nየግብይት መለያ ቁጥሩን (Transaction ID) ይጻፉ ወይም የደረሰኙን ፎቶ ይላኩ።\n\n"
+            "<blockquote>አስተዳዳሪ ክፍያውን ካረጋገጠ በኋላ የሌላውን አባል Telegram እና ስልክ ቁጥር እንልክልዎታለን።</blockquote>"
+            if am
+            else f"{pe('🏦')} <b>Bank transfer</b>\n\nReply with the <b>transaction ID</b> from your receipt, "
+            "or send a <b>photo of the receipt</b>.\n\n"
+            "<blockquote>An admin checks bank payments. Once verified we send you their Telegram "
+            "username and phone number.</blockquote>"
+        )
+    await rich_answer(callback.message, text, reply_markup=InlineKeyboardMarkup(inline_keyboard=cancel_rows))
     await callback.answer()
 
 
@@ -386,6 +446,7 @@ async def _notify_admins_of_payment(
     reference: str,
     receipt_file_id: Optional[str],
     payer_display: str,
+    provider: str = "MANUAL",
 ) -> int:
     admin_ids = sorted(settings.admin_id_set)
     if bot is None or not admin_ids:
@@ -397,15 +458,26 @@ async def _notify_admins_of_payment(
     payer = escape(str(req.get("senderName") or payer_display or "Member"))
     target = escape(str(req.get("targetName") or "Member"))
     amount = float(req.get("amountEtb") or CONNECTION_FEE_ETB)
+    auto = result.get("autoCheck") if isinstance(result.get("autoCheck"), dict) else None
+    auto_line = ""
+    if auto:
+        found = (auto.get("details") or {}).get("amount")
+        auto_line = (
+            f"• <b>Telebirr auto-check:</b> {escape(str(auto.get('reason') or auto.get('state') or ''))}"
+            + (f" (receipt amount {escape(str(found))} ETB)" if found not in (None, "") else "")
+            + "\n"
+        )
     text = (
         f"{pe('💰')} <b>Connection payment to verify</b>\n\n"
         f"• <b>Payer:</b> {payer} (tg <code>{session.telegram_id}</code>"
         + (f", {escape(session.phone_number)}" if session.phone_number else "")
         + ")\n"
         f"• <b>For:</b> {target}\n"
-        f"• <b>Amount:</b> {amount:.0f} ETB\n"
+        f"• <b>Method:</b> {escape(provider)}\n"
+        f"• <b>Expected:</b> {amount:.0f} ETB\n"
         f"• <b>Reference:</b> <code>{escape(reference)}</code>\n"
-        f"• <b>Request:</b> <code>{escape(req_id)}</code>\n\n"
+        + auto_line
+        + f"• <b>Request:</b> <code>{escape(req_id)}</code>\n\n"
         "Check the bank / Telebirr statement, then approve or reject."
     )
     kb = InlineKeyboardMarkup(
@@ -429,6 +501,38 @@ async def _notify_admins_of_payment(
     return delivered
 
 
+async def _download_image(message: Message) -> tuple[bytes, Optional[str], str]:
+    """Return (image bytes, file_id, unique_id) for a photo or an image sent as a file."""
+    file_id: Optional[str] = None
+    unique_id = ""
+    if message.photo:
+        file_id, unique_id = message.photo[-1].file_id, message.photo[-1].file_unique_id
+    elif message.document and str(message.document.mime_type or "").startswith("image/"):
+        file_id, unique_id = message.document.file_id, message.document.file_unique_id
+    bot = _bot_of(message)
+    if not file_id or bot is None:
+        return b"", file_id, unique_id
+    try:
+        tg_file = await bot.get_file(file_id)
+        buf = BytesIO()
+        if tg_file.file_path:
+            await bot.download_file(tg_file.file_path, destination=buf)
+        return buf.getvalue(), file_id, unique_id
+    except Exception as exc:
+        logger.warning("receipt download failed: %s", exc)
+        return b"", file_id, unique_id
+
+
+_RECEIPT_ERROR_AM = {
+    "RECEIPT_AMOUNT_TOO_LOW": "በደረሰኙ ላይ ያለው መጠን ከክፍያው ያነሰ ነው።",
+    "RECEIPT_WRONG_RECEIVER": "ይህ ክፍያ ወደ እኛ የTelebirr ሂሳብ አልተላከም።",
+    "RECEIPT_NOT_FOUND": "በዚህ መለያ ቁጥር የTelebirr ግብይት አልተገኘም።",
+    "RECEIPT_NOT_COMPLETED": "ግብይቱ አልተጠናቀቀም።",
+    "REFERENCE_ALREADY_USED": "ይህ ደረሰኝ ለሌላ ግንኙነት ቀድሞ ጥቅም ላይ ውሏል።",
+    "RECEIPT_QR_REQUIRED": "QR ኮዱ የሚታይበትን የTelebirr ደረሰኝ ይላኩ።",
+}
+
+
 async def _submit_payment(
     message: Message,
     state: FSMContext,
@@ -437,6 +541,7 @@ async def _submit_payment(
     settings: Settings,
     reference: str,
     receipt_file_id: Optional[str] = None,
+    provider: str = "MANUAL",
 ) -> None:
     session = await ensure_user_ready(message, store, api)
     if not session:
@@ -462,21 +567,45 @@ async def _submit_payment(
 
     try:
         result = await api.pay_connection_request(
-            session, req_id, provider="MANUAL", reference=reference, receipt_file_id=receipt_file_id
+            session, req_id, provider=provider, reference=reference, receipt_file_id=receipt_file_id
         )
     except ApiError as exc:
-        if exc.code in ("REFERENCE_ALREADY_USED", "REFERENCE_REQUIRED"):
-            await rich_answer(message, f"⚠️ {escape(exc.message)}")
+        if exc.code.startswith("RECEIPT_") or exc.code in ("REFERENCE_ALREADY_USED", "REFERENCE_REQUIRED"):
+            # Wrong receipt: stay in the same step so the user can send the right one.
+            reason = _RECEIPT_ERROR_AM.get(exc.code, exc.message) if am else exc.message
+            await rich_answer(
+                message,
+                f"⚠️ <b>{'ክፍያው አልተረጋገጠም' if am else 'Payment not verified'}</b>\n\n{escape(reason)}\n\n"
+                + ("ትክክለኛውን ደረሰኝ እንደገና ይላኩ።" if am else "Please send the correct receipt."),
+                reply_markup=InlineKeyboardMarkup(
+                    inline_keyboard=[[ibtn(tr_label("Cancel", lang), f"conn:cancel_pay:{req_id}", emoji="❌", style="danger")]]
+                ),
+            )
             return
         await state.clear()
         await handle_api_error(message, exc, store, state)
         return
 
     await state.clear()
+    bot = _bot_of(message)
+
+    if str(result.get("status") or "").upper() == "PAID":
+        # Verified automatically from the official Telebirr receipt: share contacts now.
+        receipt = result.get("receipt") if isinstance(result.get("receipt"), dict) else {}
+        paid = receipt.get("amount")
+        await rich_answer(
+            message,
+            f"{pe('✅')} <b>{'ክፍያዎ ተረጋግጧል' if am else 'Payment verified'}</b>"
+            + (f" — {escape(str(paid))} ETB" if paid not in (None, "") else "")
+            + f"\n• <b>{'መለያ ቁጥር' if am else 'Reference'}:</b> <code>{escape(reference)}</code>",
+        )
+        await deliver_connection_contacts(bot, store, result)
+        return
+
     if not result.get("alreadySubmitted"):
         payer_display = getattr(message.from_user, "first_name", "") if message.from_user else ""
         await _notify_admins_of_payment(
-            _bot_of(message), settings, session, req_id, result, reference, receipt_file_id, str(payer_display or "")
+            bot, settings, session, req_id, result, reference, receipt_file_id, str(payer_display or ""), provider
         )
 
     text = (
@@ -498,7 +627,76 @@ async def _submit_payment(
     )
 
 
-@router.message(ConnectionPaymentStates.waiting_for_reference, F.photo)
+# --- Telebirr: the receipt screenshot must contain the QR code -------------------
+
+
+@router.message(ConnectionPaymentStates.waiting_for_telebirr_receipt, F.photo | F.document)
+async def msg_telebirr_receipt(
+    message: Message,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+    settings: Settings,
+) -> None:
+    session = await store.get(message.from_user.id) if message.from_user else None
+    am = _is_am((session.language if session else "") or "en")
+    image, file_id, _ = await _download_image(message)
+    if not image:
+        await rich_answer(message, _telebirr_qr_prompt(am))
+        return
+
+    receipt, _texts = await asyncio.to_thread(read_receipt_qr, image)
+    if receipt is None:
+        await rich_answer(
+            message,
+            (
+                "⚠️ <b>በዚህ ምስል ላይ QR ኮድ አልተገኘም።</b>\n\n"
+                if am
+                else "⚠️ <b>No QR code found in this image.</b>\n\n"
+            )
+            + _telebirr_qr_prompt(am),
+        )
+        return
+    if receipt.provider == "CBE":
+        await rich_answer(
+            message,
+            "⚠️ ይህ የCBE ደረሰኝ ይመስላል። እባክዎ ተመልሰው <b>በባንክ ከፍያለሁ</b> የሚለውን ይምረጡ።"
+            if am
+            else "⚠️ This looks like a CBE receipt. Go back and choose <b>I paid by bank transfer</b>.",
+        )
+        return
+    if receipt.provider != "TELEBIRR" or not receipt.transaction_id:
+        await rich_answer(
+            message,
+            (
+                "⚠️ <b>ይህ QR ኮድ የTelebirr ደረሰኝ አይደለም።</b>\n\n"
+                if am
+                else "⚠️ <b>This QR code is not from a Telebirr receipt.</b>\n\n"
+            )
+            + _telebirr_qr_prompt(am),
+        )
+        return
+
+    await _submit_payment(
+        message, state, store, api, settings, receipt.transaction_id, receipt_file_id=file_id, provider="TELEBIRR"
+    )
+
+
+@router.message(ConnectionPaymentStates.waiting_for_telebirr_receipt, F.text, ~F.text.startswith("/"))
+async def msg_telebirr_text_instead_of_qr(message: Message, store: SessionStore) -> None:
+    session = await store.get(message.from_user.id) if message.from_user else None
+    am = _is_am((session.language if session else "") or "en")
+    await rich_answer(
+        message,
+        ("⚠️ ለTelebirr ክፍያ የመለያ ቁጥር ብቻ በቂ አይደለም።\n\n" if am else "⚠️ For Telebirr, a typed ID is not enough.\n\n")
+        + _telebirr_qr_prompt(am),
+    )
+
+
+# --- Bank transfer: transaction ID or receipt photo, checked by an admin ---------
+
+
+@router.message(ConnectionPaymentStates.waiting_for_reference, F.photo | F.document)
 async def msg_payment_receipt_photo(
     message: Message,
     state: FSMContext,
@@ -506,9 +704,15 @@ async def msg_payment_receipt_photo(
     api: BackendApiClient,
     settings: Settings,
 ) -> None:
-    photo = message.photo[-1]
-    reference = (message.caption or "").strip() or f"RECEIPT-{photo.file_unique_id}"
-    await _submit_payment(message, state, store, api, settings, reference, receipt_file_id=photo.file_id)
+    image, file_id, unique_id = await _download_image(message)
+    reference = (message.caption or "").strip()
+    if not reference and image:
+        receipt, _texts = await asyncio.to_thread(read_receipt_qr, image)
+        if receipt and receipt.transaction_id:
+            reference = receipt.transaction_id
+    if not reference:
+        reference = f"RECEIPT-{unique_id or 'photo'}"
+    await _submit_payment(message, state, store, api, settings, reference, receipt_file_id=file_id, provider="BANK")
 
 
 @router.message(ConnectionPaymentStates.waiting_for_reference, F.text, ~F.text.startswith("/"))
@@ -519,7 +723,7 @@ async def msg_payment_reference(
     api: BackendApiClient,
     settings: Settings,
 ) -> None:
-    await _submit_payment(message, state, store, api, settings, message.text or "")
+    await _submit_payment(message, state, store, api, settings, message.text or "", provider="BANK")
 
 
 # =============================================================================

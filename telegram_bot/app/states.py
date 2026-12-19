@@ -55,7 +55,8 @@ class OnboardingStates(StatesGroup):
 
 
 class ConnectionPaymentStates(StatesGroup):
-    waiting_for_reference = State()
+    waiting_for_reference = State()  # bank transfer: transaction ID or receipt photo
+    waiting_for_telebirr_receipt = State()  # Telebirr: receipt screenshot with its QR code
 
 
 class PostStates(StatesGroup):

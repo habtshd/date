@@ -1893,6 +1893,188 @@ function contactCardFor(userId) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Telebirr receipt check. The bot reads the transaction ID from the QR code on
+// the receipt; here we load the official receipt page for that ID and compare
+// the amount, receiver and status with what we expect. Nothing in the image is
+// trusted.
+// ---------------------------------------------------------------------------
+const TELEBIRR_RECEIPT_BASE = process.env.TELEBIRR_RECEIPT_BASE || 'https://transactioninfo.ethiotelecom.et/receipt/';
+const TELEBIRR_RECEIVER_ACCOUNT = process.env.TELEBIRR_RECEIVER_ACCOUNT || '';
+const TELEBIRR_RECEIVER_NAME = process.env.TELEBIRR_RECEIVER_NAME || '';
+const TELEBIRR_TX_RE = /^[A-Z0-9]{6,20}$/;
+
+function htmlCellText(html) {
+  return String(html || '')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseReceiptTable(html) {
+  const rows = [];
+  const rowRe = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
+  let m;
+  while ((m = rowRe.exec(html))) {
+    const cells = [];
+    const cellRe = /<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi;
+    let c;
+    while ((c = cellRe.exec(m[1]))) cells.push(htmlCellText(c[1]));
+    if (cells.length) rows.push(cells);
+  }
+  return rows;
+}
+
+const RECEIPT_LABEL_RE = /payer\s*(name|telebirr|account)|credited\s*party|transaction\s*status|invoice\s*no|payment\s*date|settled\s*amount|total\s*(paid\s*)?amount|service\s*fee|discount|vat|payment\s*(mode|channel|reason)|amount\s*in\s*word/i;
+
+// Value next to a label (same row, next cell) or under it (next row, same column).
+function receiptField(rows, labelRe, wantNumber = false) {
+  const ok = (v) => v && (!wantNumber || /\d/.test(v)) && !labelRe.test(v) && !RECEIPT_LABEL_RE.test(v);
+  for (let r = 0; r < rows.length; r++) {
+    for (let c = 0; c < rows[r].length; c++) {
+      if (!labelRe.test(rows[r][c])) continue;
+      if (ok(rows[r][c + 1])) return rows[r][c + 1];
+      if (rows[r + 1] && ok(rows[r + 1][c])) return rows[r + 1][c];
+      const inline = rows[r][c].replace(labelRe, '').replace(/^[\s:/-]+/, '');
+      if (ok(inline)) return inline;
+    }
+  }
+  return '';
+}
+
+function parseEtbAmount(text) {
+  const m = String(text || '').replace(/,/g, '').match(/(\d+(?:\.\d+)?)/);
+  return m ? Number(m[1]) : NaN;
+}
+
+function normalizeEthPhonePattern(v) {
+  let d = String(v || '').replace(/[^0-9*]/g, '');
+  if (d.startsWith('0')) d = `251${d.slice(1)}`;
+  if (d.length === 9 && /^[79*]/.test(d)) d = `251${d}`;
+  return d;
+}
+
+// Receipts mask the account ("2519****4444"); '*' matches any digit.
+function receiverAccountMatches(receiptAccount, expected) {
+  const got = normalizeEthPhonePattern(receiptAccount);
+  const want = normalizeEthPhonePattern(expected);
+  if (!got || !want) return false;
+  if (got.length === want.length) {
+    return [...got].every((ch, i) => ch === '*' || ch === want[i]);
+  }
+  const tail = got.slice(-4);
+  return !tail.includes('*') && want.endsWith(tail);
+}
+
+async function verifyTelebirrReceipt(txId, expectedAmount) {
+  let html = '';
+  try {
+    const resp = await fetch(`${TELEBIRR_RECEIPT_BASE}${encodeURIComponent(txId)}`, {
+      signal: AbortSignal.timeout(15000),
+      headers: { 'User-Agent': 'Mozilla/5.0 (receipt-check)' },
+    });
+    if (resp.status === 404) return { state: 'REJECTED', code: 'RECEIPT_NOT_FOUND', reason: 'No Telebirr transaction with this ID.' };
+    if (!resp.ok) return { state: 'UNAVAILABLE', reason: `Receipt site answered ${resp.status}` };
+    html = await resp.text();
+  } catch (err) {
+    return { state: 'UNAVAILABLE', reason: `Receipt site unreachable: ${err.message}` };
+  }
+
+  const rows = parseReceiptTable(html);
+  const settled = receiptField(rows, /settled\s*amount/i, true);
+  const total = receiptField(rows, /total\s*(paid\s*)?amount/i, true);
+  const details = {
+    transactionId: txId,
+    invoiceNo: receiptField(rows, /invoice\s*no/i),
+    status: receiptField(rows, /transaction\s*status/i),
+    receiverName: receiptField(rows, /credited\s*party\s*name/i),
+    receiverAccount: receiptField(rows, /credited\s*party\s*(account|acc)/i),
+    payerName: receiptField(rows, /payer\s*name/i),
+    paymentDate: receiptField(rows, /payment\s*date/i),
+    amount: parseEtbAmount(settled || total),
+  };
+
+  if (!Number.isFinite(details.amount)) {
+    if (!html.toUpperCase().includes(txId)) {
+      return { state: 'REJECTED', code: 'RECEIPT_NOT_FOUND', reason: 'No Telebirr transaction with this ID.', details };
+    }
+    return { state: 'UNAVAILABLE', reason: 'Could not read the amount on the receipt page.', details };
+  }
+  if (details.invoiceNo && details.invoiceNo.toUpperCase() !== txId) {
+    return { state: 'REJECTED', code: 'RECEIPT_NOT_FOUND', reason: 'The receipt does not match this transaction ID.', details };
+  }
+  if (details.status && !/complet|success/i.test(details.status)) {
+    return { state: 'REJECTED', code: 'RECEIPT_NOT_COMPLETED', reason: `Transaction status is "${details.status}".`, details };
+  }
+  if (details.amount + 0.009 < expectedAmount) {
+    return {
+      state: 'REJECTED',
+      code: 'RECEIPT_AMOUNT_TOO_LOW',
+      reason: `The receipt shows ${details.amount} ETB, but the fee is ${expectedAmount} ETB.`,
+      details,
+    };
+  }
+  if (!TELEBIRR_RECEIVER_ACCOUNT && !TELEBIRR_RECEIVER_NAME) {
+    // Without a configured receiver we cannot tell whether the money came to us.
+    return { state: 'UNAVAILABLE', reason: 'TELEBIRR_RECEIVER_ACCOUNT is not set; an admin must check the receiver.', details };
+  }
+  const accountOk = TELEBIRR_RECEIVER_ACCOUNT ? receiverAccountMatches(details.receiverAccount, TELEBIRR_RECEIVER_ACCOUNT) : true;
+  const nameOk = TELEBIRR_RECEIVER_NAME
+    ? String(details.receiverName || '').toLowerCase().includes(TELEBIRR_RECEIVER_NAME.toLowerCase())
+    : true;
+  if (!accountOk || !nameOk) {
+    return { state: 'REJECTED', code: 'RECEIPT_WRONG_RECEIVER', reason: 'This payment was not sent to our Telebirr account.', details };
+  }
+  return { state: 'VERIFIED', details };
+}
+
+async function markConnectionPaid(connReq, verifiedBy) {
+  connReq.status = 'PAID';
+  connReq.paidAt = new Date().toISOString();
+  connReq.paymentVerifiedAt = connReq.paidAt;
+  connReq.paymentVerifiedBy = verifiedBy;
+
+  const senderContact = contactCardFor(connReq.senderId);
+  const receiverContact = contactCardFor(connReq.receiverId);
+
+  const paymentId = `pay-${connReq.id}`;
+  const paymentRecord = {
+    paymentId,
+    conversationId: null,
+    connectionRequestId: connReq.id,
+    userId: connReq.senderId,
+    amount: Number(connReq.amountEtb || 150),
+    currency: 'ETB',
+    provider: connReq.paymentProvider || 'MANUAL',
+    phoneNumber: senderContact.phoneNumber,
+    transactionRef: connReq.paymentReference,
+    status: 'SUCCESS',
+    createdAt: connReq.paidAt,
+  };
+  state.payments.set(paymentId, paymentRecord);
+
+  addNotification(connReq.senderId, {
+    type: 'PAYMENT_SUCCESS',
+    title: 'Connection Unlocked!',
+    body: `Your payment was verified. You can now contact ${receiverContact.name} directly on Telegram.`,
+    data: { requestId: connReq.id },
+  });
+  addNotification(connReq.receiverId, {
+    type: 'PAYMENT_SUCCESS',
+    title: 'Connection Unlocked!',
+    body: `${senderContact.name} completed the connection payment. You can now contact each other directly on Telegram.`,
+    data: { requestId: connReq.id },
+  });
+  scheduleLocalDbSave();
+  await neonDb.upsertConnectionRequest(connReq).catch(() => {});
+  await neonDb.insertPayment(paymentRecord).catch(() => {});
+  console.log(`[PAYMENT VERIFIED] Connection ${connReq.id} unlocked (${verifiedBy})`);
+  return { senderContact, receiverContact };
+}
+
 app.post('/api/v1/connections/:id/pay', async (req, res) => {
   const userId = getAuthUserId(req);
   const connReq = state.connectionRequests.get(req.params.id);
@@ -1925,7 +2107,18 @@ app.post('/api/v1/connections/:id/pay', async (req, res) => {
     });
   }
 
-  const reference = String(req.body?.reference || req.body?.transactionRef || '').trim().slice(0, 120);
+  const provider = String(req.body?.provider || 'MANUAL').toUpperCase().slice(0, 30);
+  let reference = String(req.body?.reference || req.body?.transactionRef || '').trim().slice(0, 120);
+  if (provider === 'TELEBIRR') {
+    reference = reference.toUpperCase();
+    if (!TELEBIRR_TX_RE.test(reference)) {
+      return res.status(400).json({
+        success: false,
+        error: 'RECEIPT_QR_REQUIRED',
+        message: 'Send the Telebirr receipt screenshot with its QR code visible.',
+      });
+    }
+  }
   if (reference.length < 4) {
     return res.status(400).json({
       success: false,
@@ -1949,12 +2142,44 @@ app.post('/api/v1/connections/:id/pay', async (req, res) => {
     }
   }
 
-  connReq.status = 'PAYMENT_PENDING';
-  connReq.paymentProvider = String(req.body?.provider || 'MANUAL').toUpperCase().slice(0, 30);
+  const expectedAmount = Number(connReq.amountEtb || 150);
+  let autoCheck = null;
+  if (provider === 'TELEBIRR') {
+    autoCheck = await verifyTelebirrReceipt(reference, expectedAmount);
+    console.log(`[TELEBIRR CHECK] ${connReq.id} ${reference}: ${autoCheck.state} ${autoCheck.reason || ''}`);
+    if (autoCheck.state === 'REJECTED') {
+      return res.status(400).json({
+        success: false,
+        error: autoCheck.code || 'RECEIPT_REJECTED',
+        message: autoCheck.reason,
+        expectedAmount,
+        receipt: autoCheck.details || null,
+      });
+    }
+  }
+
+  connReq.paymentProvider = provider;
   connReq.paymentReference = reference;
   connReq.paymentReceiptFileId = req.body?.receiptFileId ? String(req.body.receiptFileId).slice(0, 255) : null;
   connReq.paymentSubmittedAt = new Date().toISOString();
   connReq.paymentRejectedReason = null;
+  connReq.paymentAutoCheck = autoCheck;
+
+  if (autoCheck && autoCheck.state === 'VERIFIED') {
+    const { senderContact, receiverContact } = await markConnectionPaid(connReq, 'telebirr-receipt');
+    return res.json({
+      success: true,
+      status: 'PAID',
+      autoVerified: true,
+      message: 'Payment verified from the Telebirr receipt.',
+      request: connReq,
+      receipt: autoCheck.details,
+      senderContact,
+      receiverContact,
+    });
+  }
+
+  connReq.status = 'PAYMENT_PENDING';
   scheduleLocalDbSave();
   await neonDb.upsertConnectionRequest(connReq).catch(() => {});
 
@@ -1964,6 +2189,7 @@ app.post('/api/v1/connections/:id/pay', async (req, res) => {
     status: 'PAYMENT_PENDING',
     message: 'Payment submitted. Contact details are shared as soon as the payment is verified.',
     request: connReq,
+    autoCheck,
   });
 });
 
@@ -2022,47 +2248,8 @@ app.post('/api/v1/connections/:id/verify-payment', async (req, res) => {
     return res.status(400).json({ success: false, error: 'INVALID_ACTION', message: 'Action must be APPROVE or REJECT.' });
   }
 
-  connReq.status = 'PAID';
-  connReq.paidAt = new Date().toISOString();
-  connReq.paymentVerifiedAt = connReq.paidAt;
-  connReq.paymentVerifiedBy = isAdmin ? 'admin' : 'telegram-admin';
+  const { senderContact, receiverContact } = await markConnectionPaid(connReq, isAdmin ? 'admin' : 'telegram-admin');
 
-  const senderContact = contactCardFor(connReq.senderId);
-  const receiverContact = contactCardFor(connReq.receiverId);
-
-  const paymentId = `pay-${connReq.id}`;
-  const paymentRecord = {
-    paymentId,
-    conversationId: null,
-    connectionRequestId: connReq.id,
-    userId: connReq.senderId,
-    amount: Number(connReq.amountEtb || 150),
-    currency: 'ETB',
-    provider: connReq.paymentProvider || 'MANUAL',
-    phoneNumber: senderContact.phoneNumber,
-    transactionRef: connReq.paymentReference,
-    status: 'SUCCESS',
-    createdAt: connReq.paidAt,
-  };
-  state.payments.set(paymentId, paymentRecord);
-
-  addNotification(connReq.senderId, {
-    type: 'PAYMENT_SUCCESS',
-    title: 'Connection Unlocked!',
-    body: `Your payment was verified. You can now contact ${receiverContact.name} directly on Telegram.`,
-    data: { requestId: connReq.id },
-  });
-  addNotification(connReq.receiverId, {
-    type: 'PAYMENT_SUCCESS',
-    title: 'Connection Unlocked!',
-    body: `${senderContact.name} completed the connection payment. You can now contact each other directly on Telegram.`,
-    data: { requestId: connReq.id },
-  });
-  scheduleLocalDbSave();
-  await neonDb.upsertConnectionRequest(connReq).catch(() => {});
-  await neonDb.insertPayment(paymentRecord).catch(() => {});
-
-  console.log(`[PAYMENT VERIFIED] Connection ${connReq.id} unlocked`);
   res.json({
     success: true,
     status: 'PAID',
@@ -2457,8 +2644,8 @@ app.get(['/api/v1/payments/accounts', '/api/v1/payments/info'], (req, res) => {
       {
         id: 'telebirr',
         bank: 'Telebirr (Ethio Telecom)',
-        accountNumber: '0911223344',
-        accountName: 'Dating App Service',
+        accountNumber: TELEBIRR_RECEIVER_ACCOUNT || '0911223344',
+        accountName: TELEBIRR_RECEIVER_NAME || 'Dating App Service',
         branch: 'Mobile Money',
         type: 'MOBILE',
       },
