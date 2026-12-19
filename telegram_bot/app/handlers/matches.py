@@ -270,6 +270,8 @@ async def cb_conn_accept(
         try:
             res = await api.respond_connection_request(session, req_id, "ACCEPT")
         except ApiError as exc:
+            if await _already_answered(callback, exc, session.language or "en"):
+                return
             is_local_fallback = (
                 exc.code == "BACKEND_UNAVAILABLE"
                 or (exc.status_code == 404 and req_id.startswith("cr-local-"))
@@ -320,6 +322,25 @@ async def cb_conn_accept(
     await callback.answer("ተቀብለዋል! ✅" if lang == "am" else "Accepted! ✅", show_alert=False)
 
 
+async def _already_answered(callback: CallbackQuery, exc: ApiError, lang: str) -> bool:
+    """Old Accept/Decline buttons: tell the person instead of changing anything."""
+    if exc.code != "ALREADY_ANSWERED":
+        return False
+    status = str((exc.payload or {}).get("currentStatus") or "").upper()
+    if status == "PAID":
+        text = ("ይህ ግንኙነት አስቀድሞ ተከፍሏል — በ Connections ውስጥ ይመልከቱ።" if lang == "am"
+                else "You're already connected — see Connections.")
+    elif status == "ACCEPTED":
+        text = ("ይህን ፍላጎት አስቀድመው ተቀብለዋል።" if lang == "am"
+                else "You already accepted this interest. Waiting for their payment.")
+    elif status == "DECLINED":
+        text = "ይህን ፍላጎት አስቀድመው ውድቅ አድርገዋል።" if lang == "am" else "You already declined this interest."
+    else:
+        text = "ይህ ፍላጎት አስቀድሞ ተመልሷል።" if lang == "am" else "You already answered this interest."
+    await callback.answer(text, show_alert=True)
+    return True
+
+
 @router.callback_query(F.data.startswith("conn:decline:"))
 async def cb_conn_decline(
     callback: CallbackQuery,
@@ -340,6 +361,8 @@ async def cb_conn_decline(
         try:
             await api.respond_connection_request(session, req_id, "DECLINE")
         except ApiError as exc:
+            if await _already_answered(callback, exc, session.language or "en"):
+                return
             is_local_fallback = (
                 exc.code == "BACKEND_UNAVAILABLE"
                 or (exc.status_code == 404 and req_id.startswith("cr-local-"))

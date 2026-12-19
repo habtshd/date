@@ -182,3 +182,27 @@ async def test_undo_refused_after_ten_minutes():
     assert "10 minutes" in cb.answer.call_args[0][0]
     assert (await store.get(501)).connections == []
     await store.close()
+
+
+@pytest.mark.asyncio
+async def test_old_accept_button_after_payment_changes_nothing():
+    from app.handlers.matches import cb_conn_accept
+
+    store = await _store_with_user()
+    sess = await store.get(501)
+    api = MagicMock(spec=BackendApiClient)
+    api.respond_connection_request = AsyncMock(
+        side_effect=ApiError("answered", 409, "ALREADY_ANSWERED", {"currentStatus": "PAID"})
+    )
+    cb = MagicMock()
+    cb.from_user = SimpleNamespace(id=501, username="u", first_name="U")
+    cb.data = "conn:accept:cr-1"
+    cb.message = MagicMock()
+    cb.message.answer = AsyncMock()
+    cb.answer = AsyncMock()
+    with patch("app.handlers.matches.notify_interest_accepted", AsyncMock()) as notify:
+        await cb_conn_accept(cb, store, api)
+    notify.assert_not_called()  # the sender is NOT asked to pay again
+    assert "already connected" in cb.answer.call_args[0][0]
+    cb.message.answer.assert_not_called()
+    await store.close()

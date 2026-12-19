@@ -1639,6 +1639,12 @@ function feedProfilesFor(req, profiles) {
   const fromBot = isBotRequest(req);
   return profiles.map((p) => {
     const copy = { ...p };
+    // Badge comes from the account, not from whatever the profile row says.
+    const owner = state.users.get(p.userId);
+    if (owner) {
+      copy.isVerified = Boolean(owner.isVerified);
+      copy.faydaVerified = Boolean(owner.faydaVerified);
+    }
     for (const k of ['phoneNumber', 'phone', 'telegramUsername', 'telegram_username', 'faydaIdNumber', 'fayda_id_number']) delete copy[k];
     if (!fromBot) {
       for (const k of ['telegramId', 'telegram_id', 'telegramUserId']) delete copy[k];
