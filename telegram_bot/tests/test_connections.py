@@ -333,17 +333,18 @@ async def test_receiver_disconnect_is_refused_with_safe_options():
     with patch.object(chat, "require_fayda_verified", AsyncMock(return_value=sess)):
         await chat.cb_disconnect_confirm(cb, _state(777), store, api)
     text = cb.message.answer.call_args.args[0]
-    assert "only they can end it" in text
-    assert "150" not in text and "paid" not in text.lower()  # nothing about payment
+    assert "cannot end or block it here" in text
+    assert "150" not in text
     btns = _buttons(cb.message.answer.call_args.kwargs["reply_markup"])
-    assert ("Hide", "conn:hide:cr-1") in btns and ("Block & Report", "conn:block:cr-1") in btns
+    assert ("Hide", "conn:hide:cr-1") in btns
+    assert not any(c and c.startswith("conn:block:") for _, c in btns)
     assert any(t == "Contact Support" for t, _ in btns)
     after = await store.get(777)
     assert after.connections[0]["i_paid"] is False  # still connected, now known
     # Asking again goes straight to the options, no "Are you sure?"
     cb2 = _cb("conn:disconnect:cr-1", tg=777)
     await chat.cb_disconnect_ask(cb2, store)
-    assert "only they can end it" in cb2.message.answer.call_args.args[0]
+    assert "cannot end or block it here" in cb2.message.answer.call_args.args[0]
     await store.close()
 
 
@@ -362,9 +363,8 @@ async def test_hide_keeps_connection_but_removes_it_from_list():
 
 
 @pytest.mark.asyncio
-async def test_block_and_report_ends_connection_for_both_and_starts_report():
+async def test_non_payer_cannot_block_payer_connection():
     from app.handlers import chat
-    from app.states import SafetyStates
 
     store = await _store_with_user(tg_id=777, user_id="u2")
     await remember_connection(store, 777, request_id="cr-1", user_id="u1", name="Abel",
@@ -378,14 +378,10 @@ async def test_block_and_report_ends_connection_for_both_and_starts_report():
     sess = await store.get(777)
     with patch.object(chat, "require_fayda_verified", AsyncMock(return_value=sess)):
         await chat.cb_block_connection(cb, state, store, api)
-    api.block_user.assert_awaited_once()
-    assert api.block_user.call_args.args[1] == "u1"
-    assert (await store.get(777)).connections == []
-    assert (await store.get(501)).connections == []
-    assert await state.get_state() == SafetyStates.choosing_reason.state
-    assert "Blocked" in cb.message.answer.call_args.args[0]
-    notice = cb.bot.send_message.call_args.kwargs["text"]
-    assert "blocked" not in notice.lower() and "report" not in notice.lower()
+    api.block_user.assert_not_awaited()
+    assert len((await store.get(777)).connections) == 1
+    assert len((await store.get(501)).connections) == 1
+    assert "cannot block" in cb.answer.call_args_list[0].args[0].lower()
     await store.close()
 
 
@@ -455,7 +451,7 @@ async def test_payer_is_told_about_credit_when_receiver_blocks():
 
     store = await _store_with_user(tg_id=777, user_id="u2")
     await remember_connection(store, 777, request_id="cr-1", user_id="u1", name="Abel",
-                              telegram_username="abel", phone="", telegram_id=501, i_paid=False)
+                              telegram_username="abel", phone="", telegram_id=501, i_paid=True)
     api = MagicMock(spec=BackendApiClient)
     api.block_user = AsyncMock(return_value={"success": True, "endedConnectionId": "cr-1",
                                              "payerId": "u1", "creditPending": True})

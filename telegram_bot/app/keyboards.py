@@ -525,12 +525,21 @@ def profile_actions_keyboard(is_verified: bool = False) -> InlineKeyboardMarkup:
     )
 
 
-def report_reasons_keyboard(target_user_id: str, conversation_id: str = "") -> InlineKeyboardMarkup:
+def report_reasons_keyboard(target_user_id: str, conversation_id: str = "", lang: str = "en") -> InlineKeyboardMarkup:
+    is_am = lang == "am"
+    am_reasons = {
+        "HARASSMENT": "ትንኮሳ ወይም ተገቢ ያልሆነ ባህሪ",
+        "INAPPROPRIATE_CONTENT": "ተገቢ ያልሆነ ፎቶ ወይም ይዘት",
+        "SPAM": "ስፓም ወይም የንግድ ማስታወቂያ",
+        "FAKE_PROFILE": "ሀሰተኛ መለያ ወይም ማስመሰል",
+        "UNDERAGE": "ከ18 ዓመት በታች መሆን",
+        "OTHER": "ሌላ የደህንነት ችግር",
+    }
     rows = [
-        [ibtn(label, f"safety:reason:{code}")]
+        [ibtn(am_reasons.get(code, label) if is_am else label, f"safety:reason:{code}")]
         for code, label in REPORT_REASONS.items()
     ]
-    rows.append([ibtn("Cancel", "safety:cancel", emoji="❌", style="danger")])
+    rows.append([ibtn("ሰርዝ" if is_am else "Cancel", "safety:cancel", emoji="❌", style="danger")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
