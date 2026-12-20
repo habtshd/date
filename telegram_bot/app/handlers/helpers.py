@@ -31,7 +31,7 @@ from aiogram.types import (
 )
 
 from ..api_client import ApiError, BackendApiClient
-from ..constants import BOT_COMMANDS, BOT_COMMANDS_AM
+from ..constants import BOT_COMMANDS, BOT_COMMANDS_AM, CUSTOM_EMOJI_IDS
 from ..formatters import (
     calculate_profile_completeness,
     format_profile_incomplete_message,
@@ -50,6 +50,23 @@ from ..storage import SessionStore, UserSession
 
 logger = logging.getLogger(__name__)
 _TG_EMOJI_RE = re.compile(r'<tg-emoji\s+emoji-id="[^"]+">([^<]*)</tg-emoji>')
+_PROTECTED_HTML_RE = re.compile(r'(<tg-emoji\b[^>]*>.*?</tg-emoji>|<code\b[^>]*>.*?</code>|<[^>]+>)', re.DOTALL)
+_CUSTOM_EMOJI_RE = re.compile(
+    "|".join(re.escape(k) for k in sorted(CUSTOM_EMOJI_IDS.keys(), key=len, reverse=True))
+)
+
+
+def upgrade_to_premium_emojis(text: str) -> str:
+    """Replace plain emojis that have an animated custom ID with <tg-emoji> tags."""
+    if not text or not _CUSTOM_EMOJI_RE.search(text):
+        return text
+    parts = _PROTECTED_HTML_RE.split(text)
+    for i in range(0, len(parts), 2):  # only text outside HTML tags / <tg-emoji> / <code>
+        parts[i] = _CUSTOM_EMOJI_RE.sub(
+            lambda m: f'<tg-emoji emoji-id="{CUSTOM_EMOJI_IDS[m.group(0)]}">{m.group(0)}</tg-emoji>',
+            parts[i],
+        )
+    return "".join(parts)
 
 # Cached runtime capability flags: if Telegram rejects <tg-emoji>, icon_custom_emoji_id,
 # or message_effect_id, automatically degrade without retrying on every message.
@@ -171,7 +188,11 @@ async def rich_answer(
 ) -> Message:
     """Send a rich HTML message with custom emojis & effects, degrading gracefully if rejected."""
     global _PREMIUM_EMOJI_SUPPORTED, _MESSAGE_EFFECT_SUPPORTED
-    send_text = text if _PREMIUM_EMOJI_SUPPORTED else strip_custom_emojis_html(text)
+    send_text = (
+        upgrade_to_premium_emojis(text)
+        if _PREMIUM_EMOJI_SUPPORTED
+        else strip_custom_emojis_html(text)
+    )
     send_markup = (
         reply_markup
         if (_PREMIUM_EMOJI_SUPPORTED or not isinstance(reply_markup, InlineKeyboardMarkup))
@@ -219,7 +240,11 @@ async def send_or_swipe_card(
 ) -> None:
     """Send or edit-in-place a photo card for smooth swipe mode."""
     global _PREMIUM_EMOJI_SUPPORTED
-    send_text = text if _PREMIUM_EMOJI_SUPPORTED else strip_custom_emojis_html(text)
+    send_text = (
+        upgrade_to_premium_emojis(text)
+        if _PREMIUM_EMOJI_SUPPORTED
+        else strip_custom_emojis_html(text)
+    )
     send_markup = reply_markup if _PREMIUM_EMOJI_SUPPORTED else strip_button_custom_emojis(reply_markup)
 
     # Try smooth in-place swipe on existing photo message
@@ -773,7 +798,11 @@ async def send_bot_message_safe(
     global _PREMIUM_EMOJI_SUPPORTED
     if bot is None or not hasattr(bot, "send_message"):
         return None
-    send_text = text if _PREMIUM_EMOJI_SUPPORTED else strip_custom_emojis_html(text)
+    send_text = (
+        upgrade_to_premium_emojis(text)
+        if _PREMIUM_EMOJI_SUPPORTED
+        else strip_custom_emojis_html(text)
+    )
     send_markup = (
         reply_markup
         if (_PREMIUM_EMOJI_SUPPORTED or not isinstance(reply_markup, InlineKeyboardMarkup))
