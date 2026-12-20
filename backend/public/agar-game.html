@@ -65,7 +65,7 @@
   .toast { position: fixed; left: 50%; top: 70px; transform: translateX(-50%); background: var(--card2); border: 1px solid var(--ring); padding: 10px 16px; border-radius: 14px; font-size: 14px; z-index: 20; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; text-align: center; }
   .toast.on { opacity: 1; }
   /* coffee ceremony: animated SVG scenes */
-  .stage { position: relative; height: 250px; border-radius: 22px; background: radial-gradient(ellipse at 50% 85%, #4f2f1c, #1f140d 72%); overflow: hidden; margin-bottom: 12px; }
+  .stage { position: relative; height: 210px; border-radius: 22px; background: radial-gradient(ellipse at 50% 85%, #4f2f1c, #1f140d 72%); overflow: hidden; margin-bottom: 10px; }
   .stage svg { width: 100%; height: 100%; display: block; }
   .scene { display: none; }
   .scene.on { display: inline; }
@@ -108,6 +108,27 @@
   .steps span.done { opacity: 1; }
   .steps span.now { opacity: 1; transform: scale(1.25); }
   .btn.hold:active { transform: scale(.98); background: #ffcf6e; }
+  /* coffee ceremony puzzles */
+  .puzzle { background: var(--card); border: 1px solid rgba(255,255,255,.06); border-radius: 18px; padding: 12px; margin-top: 8px; }
+  .puz-grid { display: grid; gap: 8px; }
+  .puz-3 { grid-template-columns: repeat(3, 1fr); }
+  .puz-4 { grid-template-columns: repeat(4, 1fr); }
+  .puz-2 { grid-template-columns: repeat(2, 1fr); }
+  .puz-tile { border: 1px solid rgba(255,255,255,.08); border-radius: 14px; background: var(--card2); color: var(--text); font: inherit; font-weight: 800; font-size: 24px; min-height: 58px; display: grid; place-items: center; cursor: pointer; user-select: none; transition: transform .1s, background .15s, border-color .15s, opacity .15s; }
+  .puz-tile:active { transform: scale(.94); }
+  .puz-tile.good { background: rgba(63,174,106,.28); border-color: var(--green); }
+  .puz-tile.bad { background: rgba(224,83,61,.3); border-color: var(--red); animation: shake .28s; }
+  .puz-tile.lit { background: var(--gold); color: #241507; border-color: #ffe09a; transform: scale(1.04); box-shadow: 0 0 18px rgba(242,184,75,.55); }
+  .puz-tile.empty { background: transparent; border: 1px dashed rgba(255,255,255,.12); cursor: default; }
+  .puz-tile.solved { opacity: .45; pointer-events: none; }
+  .puz-tile.num { background: linear-gradient(155deg, #6d4327, #4a2c18); border-color: rgba(242,184,75,.28); font-size: 22px; }
+  .puz-tile.num.next-done { background: rgba(63,174,106,.25); border-color: var(--green); color: #a7f3c3; opacity: .55; pointer-events: none; }
+  .puz-tile.mem { font-size: 26px; min-height: 62px; background: linear-gradient(160deg, #3c281c, #2a1a11); }
+  .puz-tile.mem.open { background: linear-gradient(160deg, #6b4125, #472916); border-color: var(--gold); }
+  .puz-tile.mem.done { background: rgba(63,174,106,.28); border-color: var(--green); pointer-events: none; }
+  .puz-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .puz-mini { border: 0; border-radius: 10px; background: var(--card2); color: var(--text); font: inherit; font-size: 12px; font-weight: 700; padding: 6px 10px; cursor: pointer; }
+  @keyframes shake { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
   /* matches */
   .match { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 16px; background: var(--card); margin-bottom: 10px; }
   .avatar { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; font-size: 22px; background: var(--card2); flex: none; }
@@ -169,8 +190,8 @@
     <div class="stage"><svg id="scene" viewBox="0 0 320 250" preserveAspectRatio="xMidYMid meet"></svg></div>
     <p class="step-title" id="step-title"></p>
     <p class="sub" id="step-help"></p>
-    <div class="meter" id="meter" hidden><div class="zone" id="zone"></div><div class="fill" id="fill"></div><div class="needle" id="needle" hidden></div></div>
-    <button class="btn" id="action"></button>
+    <div class="puzzle" id="puzzle"></div>
+    <button class="btn" id="action" hidden></button>
   </section>
 
   <!-- Result -->
@@ -547,22 +568,28 @@
   }
 
   const STEPS = [
-    { icon: '🫘', title: '1. ቡናውን እጠቡ', help: 'ውሃ ለማፍሰስና ቡናውን ለማጠብ 6 ጊዜ ይንኩ።', action: '💧 ውሃ አፍስ' },
-    { icon: '🔥', title: '2. ቡናውን ቁሉ', help: 'ተጭነው ይያዙ — ቡናው በፍጥነት ይቆላል! አረንጓዴው ክልል (68–78%) ላይ በትክክል ይልቀቁ።', action: '🔥 ተጭነው ይቁሉ' },
-    { icon: '⚱️', title: '3. በሙቀጫ ውቀጡ', help: 'በዘነዘናው ለመውቀጥ በፍጥነት ይንኩ።', action: '⚱️ ውቀጥ!' },
-    { icon: '🫖', title: '4. በጀበና አፍሉ', help: 'ሙቀቱ በፍጥነት ይወጣል! ጠቋሚው ጠባቡ አረንጓዴ ክልል ላይ ሲደርስ ይንኩ።', action: '✋ አሁን አውርድ!' },
-    { icon: '☕', title: '5. ቅዱ፡ አቦል፣ ቶና፣ በረካ', help: 'ተጭነው ይቅዱ — እያንዳንዱ ስኒ በፍጥነት ይሞላል! አረንጓዴው መስመር ላይ ይልቀቁ።', action: '☕ ተጭነው ይቅዱ' },
+    { icon: '🫘', title: '1. ቡናውን እጠቡ (እንቆቅልሽ)', help: 'ጠጠሮቹን (🪨) ብቻ በመንካት ከቡናው ያውጡ!' },
+    { icon: '🔥', title: '2. ቡናውን ቁሉ (የቅደም ተከተል እንቆቅልሽ)', help: 'የሚበሩትን ካርዶች ይመልከቱ — በተመሳሳይ ቅደም ተከተል ይንኩ!' },
+    { icon: '⚱️', title: '3. በሙቀጫ ውቀጡ (የ3×3 እንቆቅልሽ)', help: 'ቁጥሮቹን ከ1 እስከ 8 በቅደም ተከተል ያስተካክሉ — እያንዳንዱ እንቅስቃሴ ይወቅጣል!' },
+    { icon: '🫖', title: '4. በጀበና አፍሉ (ጥንዶችን አዛምድ)', help: '4 ተመሳሳይ ጥንዶችን ያግኙ — እያንዳንዱ ጥንድ ጀበናውን ያሞቀዋል!' },
+    { icon: '☕', title: '5. ቅዱ፡ አቦል፣ ቶና፣ በረካ', help: 'ቁጥሮቹን ከ1 ጀምረው በቅደም ተከተል ይንኩ — ቡናው ወደ ስኒው ይቀዳል!' },
   ];
-  const WASH_TAPS = 6;
-  const GRIND_TAPS = 28;
   const CUP_NAMES = ['አቦል', 'ቶና', 'በረካ'];
   let step = 0;
-  let taps = 0;
-  let level = 0;
   let timer = null;
   let fxTimer = null;
   let cup = 0;
-  let holdStart = 0;
+  let puzTimeouts = [];
+
+  const shuffle = (arr) => {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  };
+  const later = (fn, ms) => { const id = setTimeout(fn, ms); puzTimeouts.push(id); return id; };
 
   function startCoffee() {
     step = 0; cup = 0;
@@ -571,142 +598,330 @@
     renderStep();
   }
 
-  function setZone(from, to) {
-    const z = $('zone'); z.style.left = from + '%'; z.style.width = (to - from) + '%';
-  }
-
   function showScene(id) {
     document.querySelectorAll('#scene .scene').forEach((s) => s.classList.toggle('on', s.id === id));
   }
 
-  function stopLoops() { clearInterval(timer); clearInterval(fxTimer); timer = null; fxTimer = null; }
+  function stopLoops() {
+    clearInterval(timer); clearInterval(fxTimer);
+    timer = null; fxTimer = null;
+    puzTimeouts.forEach(clearTimeout);
+    puzTimeouts = [];
+  }
 
   function renderStep() {
     stopLoops();
     const s = STEPS[step];
-    taps = 0; level = 0;
     document.querySelectorAll('#coffee-steps span').forEach((el, i) => { el.className = i < step ? 'done' : i === step ? 'now' : ''; });
     $('step-title').textContent = s.title;
     $('step-help').textContent = s.help;
-    $('meter').hidden = !(step === 1 || step === 3 || step === 4);
-    $('needle').hidden = step !== 3;
-    $('fill').style.width = '0%';
-    const btn = $('action');
-    btn.textContent = s.action;
-    btn.classList.toggle('hold', step === 1 || step === 4);
-    btn.onclick = null; btn.onpointerdown = null; btn.onpointerup = null; btn.onpointerleave = null; btn.onpointercancel = null;
-    [renderWash, renderRoast, renderGrind, renderBoil, renderPour][step](btn);
+    $('action').hidden = true;
+    const box = $('puzzle');
+    box.innerHTML = '';
+    [renderWash, renderRoast, renderGrind, renderBoil, renderPour][step](box);
   }
 
-  // 1. wash: water pours from the jug, the beans swirl
-  function renderWash(btn) {
+  // 1. wash: bean-sort puzzle — remove all 3 stones/twigs without touching good beans
+  function renderWash(box) {
     showScene('sc-wash');
-    $('step-help').textContent = `${STEPS[0].help} 0/${WASH_TAPS}`;
-    btn.onclick = () => {
-      taps += 1; haptic('light');
-      const stream = $('wash-stream');
-      stream.setAttribute('opacity', '1');
-      setTimeout(() => stream.setAttribute('opacity', '0'), 550);
-      $('wash-water').setAttribute('opacity', String(Math.min(.75, taps * .14)));
-      $('wash-beans').querySelectorAll('ellipse').forEach((b) => replay(b, 'jiggle'));
-      for (let i = 0; i < 6; i += 1) setTimeout(() => puff(rnd(118, 202), rnd(146, 156), { r: rnd(1.5, 3), fill: '#cfeefe', o: .8, t: .9, dx: rnd(-4, 4) }), i * 90);
-      $('step-help').textContent = `${STEPS[0].help} ${taps}/${WASH_TAPS}`;
-      if (taps >= WASH_TAPS) {
-        btn.onclick = null;
-        setTimeout(() => {
-          $('wash-water').setAttribute('opacity', '0');
-          $('wash-beans').querySelectorAll('ellipse').forEach((b) => b.setAttribute('fill', '#b9cf78'));
-          nextStep('ታጥቧል ✨');
-        }, 700);
-      }
-    };
+    const items = shuffle(['🪨', '🪨', '🪨', '🫘', '🫘', '🫘', '🫘', '🫘', '🫘']);
+    const BAD = 3;
+    let found = 0;
+    let locked = false;
+    $('step-help').textContent = `${STEPS[0].help} 0/${BAD}`;
+    const grid = document.createElement('div');
+    grid.className = 'puz-grid puz-3';
+    items.forEach((sym) => {
+      const b = document.createElement('button');
+      b.className = 'puz-tile';
+      b.textContent = sym;
+      b.onclick = () => {
+        if (locked || b.classList.contains('solved')) return;
+        if (sym === '🪨') {
+          found += 1;
+          haptic('medium');
+          b.classList.add('good', 'solved');
+          b.textContent = '💧';
+          $('wash-stream').setAttribute('opacity', '1');
+          later(() => $('wash-stream').setAttribute('opacity', '0'), 550);
+          $('wash-water').setAttribute('opacity', String(Math.min(.75, found * .26)));
+          $('wash-beans').querySelectorAll('ellipse').forEach((el) => replay(el, 'jiggle'));
+          for (let i = 0; i < 6; i += 1) later(() => puff(rnd(118, 202), rnd(146, 156), { r: rnd(1.5, 3), fill: '#cfeefe', o: .8, t: .9, dx: rnd(-4, 4) }), i * 80);
+          $('step-help').textContent = `${STEPS[0].help} ${found}/${BAD}`;
+          if (found >= BAD) {
+            locked = true;
+            later(() => {
+              $('wash-water').setAttribute('opacity', '0');
+              $('wash-beans').querySelectorAll('ellipse').forEach((el) => el.setAttribute('fill', '#b9cf78'));
+              nextStep('ታጥቧል ✨');
+            }, 650);
+          }
+        } else {
+          haptic('heavy');
+          b.classList.add('bad');
+          toast('ጥሩ ቡና ነው! 🪨 ጠጠሮቹን ብቻ ይንኩ');
+          later(() => b.classList.remove('bad'), 350);
+        }
+      };
+      grid.appendChild(b);
+    });
+    box.appendChild(grid);
   }
 
-  // 2. roast: hold to roast; beans hop and change colour, smoke rises
-  function renderRoast(btn) {
+  // 2. roast: memory sequence puzzle — watch the glowing heat pads and repeat (4 steps)
+  function renderRoast(box) {
     showScene('sc-roast');
-    setZone(68, 78);
     const beanEls = $('roast-beans').querySelectorAll('ellipse');
     const paint = (p) => beanEls.forEach((b) => b.setAttribute('fill', roastColor(p)));
     paint(0);
-    holdMeter(btn, 2100, (p) => {
-      paint(p);
-      if (Math.random() < .35) puff(rnd(120, 200), 138, { r: rnd(4, 8), fill: p > 78 ? '#3b3330' : '#d8d0c6', o: .25 + p / 250, t: 1.8 });
-    }, (holding) => {
-      $('roast-beans').classList.toggle('hop', holding);
-      $('stick-wrap').classList.toggle('stirring', holding);
-      $('roast-fire').classList.toggle('hot', holding);
-    }, (p) => {
-      if (p < 68) { toast('ገና ጥሬ ነው! እንደገና ይቁሉ 🌱'); return false; }
-      if (p > 78) { toast('ተቃጠለ! 🔥 እንደገና'); setTimeout(() => paint(0), 600); return false; }
-      return true;
-    }, () => {
-      for (let i = 0; i < 8; i += 1) setTimeout(() => puff(rnd(130, 190), 130, { r: rnd(5, 9), o: .35, t: 2 }), i * 120);
-      nextStep('መዓዛው ደስ ይላል! ☕');
+    const PADS = ['🔥', '🌡️', '🪵', '💨'];
+    const TARGET = 4;
+    let seq = [];
+    let pos = 0;
+    let showing = false;
+    const grid = document.createElement('div');
+    grid.className = 'puz-grid puz-2';
+    const btns = PADS.map((sym, i) => {
+      const b = document.createElement('button');
+      b.className = 'puz-tile';
+      b.textContent = sym;
+      b.onclick = () => onPad(i);
+      grid.appendChild(b);
+      return b;
     });
+    const row = document.createElement('div');
+    row.className = 'puz-row';
+    const status = document.createElement('span');
+    const replayBtn = document.createElement('button');
+    replayBtn.className = 'puz-mini';
+    replayBtn.textContent = '🔁 እንደገና አሳይ';
+    replayBtn.onclick = () => { if (!showing) playSeq(); };
+    row.append(status, replayBtn);
+    box.append(grid, row);
+
+    const newSeq = () => {
+      seq = Array.from({ length: TARGET }, () => Math.floor(Math.random() * 4));
+      pos = 0;
+      paint(0);
+    };
+    const playSeq = () => {
+      showing = true;
+      pos = 0;
+      status.textContent = '👀 በትኩረት ይመልከቱ...';
+      $('roast-fire').classList.add('hot');
+      seq.forEach((pad, idx) => {
+        later(() => {
+          btns[pad].classList.add('lit');
+          haptic('light');
+          later(() => btns[pad].classList.remove('lit'), 380);
+        }, 450 + idx * 620);
+      });
+      later(() => {
+        showing = false;
+        status.textContent = `👆 አሁን ይድገሙ (0/${TARGET})`;
+        $('roast-fire').classList.remove('hot');
+      }, 450 + seq.length * 620);
+    };
+    const onPad = (i) => {
+      if (showing) return;
+      btns[i].classList.add('lit');
+      later(() => btns[i].classList.remove('lit'), 200);
+      if (i === seq[pos]) {
+        pos += 1;
+        haptic('medium');
+        const pct = (pos / TARGET) * 74;
+        paint(pct);
+        $('roast-beans').classList.add('hop');
+        $('stick-wrap').classList.add('stirring');
+        $('roast-fire').classList.add('hot');
+        later(() => {
+          $('roast-beans').classList.remove('hop');
+          $('stick-wrap').classList.remove('stirring');
+          $('roast-fire').classList.remove('hot');
+        }, 420);
+        for (let k = 0; k < 4; k += 1) puff(rnd(120, 200), 138, { r: rnd(4, 7), fill: '#d8d0c6', o: .35, t: 1.5 });
+        status.textContent = `✅ ${pos}/${TARGET}`;
+        if (pos >= TARGET) {
+          showing = true;
+          for (let k = 0; k < 8; k += 1) later(() => puff(rnd(130, 190), 130, { r: rnd(5, 9), o: .35, t: 2 }), k * 100);
+          later(() => nextStep('መዓዛው ደስ ይላል! ☕'), 550);
+        }
+      } else {
+        haptic('heavy');
+        btns[i].classList.add('bad');
+        later(() => btns[i].classList.remove('bad'), 350);
+        toast('ተሳስተዋል! እንደገና ይሞክሩ');
+        newSeq();
+        later(playSeq, 650);
+      }
+    };
+    newSeq();
+    playSeq();
   }
 
-  // 3. grind (መውቀጥ): the pestle pounds, the mortar thuds, grounds fly, beans turn to powder
-  function renderGrind(btn) {
+  // 3. grind (መውቀጥ): 3×3 sliding puzzle (1-8); every slide pounds the pestle & turns beans to powder
+  function renderGrind(box) {
     showScene('sc-grind');
     const beanEls = Array.from($('grind-beans').querySelectorAll('ellipse'));
-    beanEls.forEach((b) => b.setAttribute('opacity', '1'));
     const powder = $('grind-powder');
-    powder.setAttribute('opacity', '0'); powder.setAttribute('rx', '20');
     const pestle = $('pestle');
+    beanEls.forEach((b) => b.setAttribute('opacity', '1'));
+    powder.setAttribute('opacity', '0'); powder.setAttribute('rx', '20');
     pestle.classList.remove('down');
-    $('step-help').textContent = `${STEPS[2].help} 0/${GRIND_TAPS}`;
-    btn.onclick = () => {
-      if (taps >= GRIND_TAPS) return;
-      taps += 1;
+
+    const SOLVED = [1, 2, 3, 4, 5, 6, 7, 8, 0];
+    const neighbors = (idx) => {
+      const r = Math.floor(idx / 3), c = idx % 3, out = [];
+      if (r > 0) out.push(idx - 3);
+      if (r < 2) out.push(idx + 3);
+      if (c > 0) out.push(idx - 1);
+      if (c < 2) out.push(idx + 1);
+      return out;
+    };
+    const scramble = () => {
+      const b = SOLVED.slice();
+      let prev = -1;
+      for (let m = 0; m < 18; m += 1) {
+        const empty = b.indexOf(0);
+        const opts = neighbors(empty).filter((n) => n !== prev);
+        const pick = opts[Math.floor(Math.random() * opts.length)];
+        [b[empty], b[pick]] = [b[pick], b[empty]];
+        prev = empty;
+      }
+      if (b.every((v, i) => v === SOLVED[i])) return scramble();
+      return b;
+    };
+    let board = scramble();
+    let moves = 0;
+    let done = false;
+
+    const correctCount = () => board.reduce((acc, v, i) => acc + (v !== 0 && v === SOLVED[i] ? 1 : 0), 0);
+    const poundFx = () => {
       pestle.classList.add('down');
-      setTimeout(() => {
-        haptic('heavy');
+      later(() => {
+        haptic('medium');
         replay($('mortar'), 'thud');
-        burst(160, 116, 7, taps % 2 ? '#5a3418' : '#7a4a26');
-        const k = taps / GRIND_TAPS;
+        burst(160, 116, 7, moves % 2 ? '#5a3418' : '#7a4a26');
+        const k = Math.min(1, correctCount() / 8);
         beanEls.forEach((b, i) => b.setAttribute('opacity', i < Math.round(beanEls.length * (1 - k)) ? '1' : '0'));
         powder.setAttribute('opacity', String(Math.min(1, k * 1.2)));
         powder.setAttribute('rx', String(20 + 14 * k));
         powder.setAttribute('ry', String(4 + 3 * k));
         pestle.classList.remove('down');
-      }, 55);
-      $('step-help').textContent = `${STEPS[2].help} ${taps}/${GRIND_TAPS}`;
-      if (taps >= GRIND_TAPS) setTimeout(() => nextStep('ተወቅጧል 💪'), 350);
+      }, 60);
     };
+
+    const grid = document.createElement('div');
+    grid.className = 'puz-grid puz-3';
+    const row = document.createElement('div');
+    row.className = 'puz-row';
+    const status = document.createElement('span');
+    const resetBtn = document.createElement('button');
+    resetBtn.className = 'puz-mini';
+    resetBtn.textContent = '🔀 እንደገና';
+    resetBtn.onclick = () => { if (!done) { board = scramble(); moves = 0; draw(); } };
+    row.append(status, resetBtn);
+    box.append(grid, row);
+
+    const draw = () => {
+      grid.innerHTML = '';
+      status.textContent = `እንቅስቃሴ: ${moves} · ትክክል: ${correctCount()}/8`;
+      const empty = board.indexOf(0);
+      board.forEach((val, idx) => {
+        const b = document.createElement('button');
+        b.className = 'puz-tile' + (val === 0 ? ' empty' : ' num' + (val === SOLVED[idx] ? ' good' : ''));
+        b.textContent = val === 0 ? '' : String(val);
+        b.onclick = () => {
+          if (done || val === 0) return;
+          if (!neighbors(empty).includes(idx)) return;
+          [board[empty], board[idx]] = [board[idx], board[empty]];
+          moves += 1;
+          poundFx();
+          draw();
+          if (board.every((v, i) => v === SOLVED[i])) {
+            done = true;
+            haptic('heavy');
+            later(() => burst(160, 114, 14, '#7a4a26'), 100);
+            later(() => nextStep('ተወቅጧል 💪'), 650);
+          }
+        };
+        grid.appendChild(b);
+      });
+    };
+    draw();
   }
 
-  // 4. boil: the heat needle swings; steam grows as it heats; tap in the green zone
-  function renderBoil(btn) {
+  // 4. boil: memory match pairs (4 pairs); each matched pair heats the jebena further
+  function renderBoil(box) {
     showScene('sc-boil');
-    setZone(48, 57);
-    $('boil-fire').classList.add('hot');
-    let dir = 1;
-    timer = setInterval(() => {
-      level += dir * 3.1;
-      if (level >= 100 || level <= 0) dir *= -1;
-      $('needle').style.left = Math.max(0, Math.min(98, level)) + '%';
-    }, 30);
+    $('boil-fire').classList.remove('hot');
+    const SYMS = ['☕', '🫖', '🔥', '🫘'];
+    const deck = shuffle([...SYMS, ...SYMS]);
+    let open = [];
+    let matched = 0;
+    let locked = false;
+    $('step-help').textContent = `${STEPS[3].help} 0/${SYMS.length}`;
+
     fxTimer = setInterval(() => {
-      if (Math.random() < level / 100) puff(226, 92, { r: rnd(3, 6), o: .2 + level / 160, t: 1.6, dx: rnd(2, 16) });
-      if (level > 50 && Math.random() < (level - 50) / 60) puff(160 + rnd(-6, 6), 84, { r: rnd(2, 4), fill: '#c8a27a', o: .7, t: .8, dx: rnd(-6, 6) });
-    }, 120);
-    btn.onclick = () => {
-      if (level >= 48 && level <= 57) {
-        stopLoops();
-        for (let i = 0; i < 10; i += 1) setTimeout(() => puff(226, 92, { r: rnd(4, 7), o: .6, t: 1.8, dx: rnd(4, 18) }), i * 80);
-        nextStep('ፈልቷል! ♨️');
-      } else if (level > 57) { toast('ገነፈለ! 😅 ትንሽ ቀድመው ያውርዱ'); haptic('heavy'); }
-      else { toast('ገና አልፈላም — ይጠብቁ'); haptic('heavy'); }
-    };
+      const heat = matched / SYMS.length;
+      if (Math.random() < 0.25 + heat * 0.75) puff(226, 92, { r: rnd(3, 6), o: .2 + heat * .55, t: 1.5, dx: rnd(2, 16) });
+      if (heat >= .5 && Math.random() < heat * .6) puff(160 + rnd(-6, 6), 84, { r: rnd(2, 4), fill: '#c8a27a', o: .7, t: .8, dx: rnd(-6, 6) });
+    }, 180);
+
+    const grid = document.createElement('div');
+    grid.className = 'puz-grid puz-4';
+    const tiles = deck.map((sym, idx) => {
+      const b = document.createElement('button');
+      b.className = 'puz-tile mem';
+      b.textContent = '❓';
+      b.onclick = () => {
+        if (locked || b.classList.contains('open') || b.classList.contains('done')) return;
+        b.classList.add('open');
+        b.textContent = sym;
+        haptic('light');
+        open.push({ idx, sym, el: b });
+        if (open.length === 2) {
+          const [a, c] = open;
+          open = [];
+          if (a.sym === c.sym) {
+            matched += 1;
+            haptic('medium');
+            a.el.classList.add('done');
+            c.el.classList.add('done');
+            if (matched >= 2) $('boil-fire').classList.add('hot');
+            $('step-help').textContent = `${STEPS[3].help} ${matched}/${SYMS.length}`;
+            for (let k = 0; k < 5; k += 1) later(() => puff(226, 92, { r: rnd(4, 7), o: .55, t: 1.6, dx: rnd(4, 16) }), k * 80);
+            if (matched >= SYMS.length) {
+              locked = true;
+              for (let k = 0; k < 10; k += 1) later(() => puff(226, 92, { r: rnd(4, 8), o: .65, t: 1.8, dx: rnd(4, 18) }), k * 70);
+              later(() => nextStep('ፈልቷል! ♨️'), 650);
+            }
+          } else {
+            locked = true;
+            haptic('heavy');
+            later(() => {
+              a.el.classList.remove('open'); a.el.textContent = '❓';
+              c.el.classList.remove('open'); c.el.textContent = '❓';
+              locked = false;
+            }, 600);
+          }
+        }
+      };
+      grid.appendChild(b);
+      return b;
+    });
+    box.appendChild(grid);
   }
 
-  // 5. pour: the jebena tilts over each cup; hold to pour abol, tona, bereka
-  function renderPour(btn) {
+  // 5. pour: shuffled number-order puzzle per cup (abol 1–4, tona 1–5, bereka 1–6)
+  function renderPour(box) {
     showScene('sc-pour');
-    setZone(76, 85);
-    $('step-title').textContent = `5. ቅዱ፡ ${CUP_NAMES[cup]}`;
-    CUP_X.forEach((x, i) => {
+    const total = 4 + cup; // 4, 5, 6
+    let next = 1;
+    let locked = false;
+    $('step-title').textContent = `5. ቅዱ፡ ${CUP_NAMES[cup]} (1→${total})`;
+    $('step-help').textContent = `ቁጥሮቹን ከ1 እስከ ${total} በቅደም ተከተል ይንኩ!`;
+    CUP_X.forEach((_, i) => {
       const f = $('cupfill' + i);
       const h = i < cup ? 23 : 0;
       f.setAttribute('height', h); f.setAttribute('y', CUP_Y - h);
@@ -714,61 +929,53 @@
     const x = CUP_X[cup];
     const spout = [x, 112];
     $('pour-jebena').style.transform = `translate(${spout[0] - 58}px, ${spout[1] - 20}px) rotate(60deg) scale(.75) translate(-160px, -140px)`;
-    const lineAt = (pct, id) => {
-      const y = CUP_Y - 26 * pct / 100;
-      const l = $(id); l.setAttribute('x1', x - 16); l.setAttribute('x2', x + 16); l.setAttribute('y1', y); l.setAttribute('y2', y);
-    };
-    lineAt(76, 'zone-lo'); lineAt(85, 'zone-hi');
-    $('cup-zone').setAttribute('opacity', '1');
+    $('cup-zone').setAttribute('opacity', '0');
     const stream = $('pour-stream');
     stream.setAttribute('d', `M${spout[0]} ${spout[1] + 2} Q${x + 3} ${spout[1] + 30} ${x} ${CUP_Y - 6}`);
     const fill = $('cupfill' + cup);
-    const paint = (p) => { const h = 26 * p / 100; fill.setAttribute('height', h); fill.setAttribute('y', CUP_Y - h); };
-    const pourMs = [1650, 1400, 1200][cup] || 1400;
-    holdMeter(btn, pourMs, (p) => { paint(p); }, (holding) => {
-      stream.setAttribute('opacity', holding ? '1' : '0');
-    }, (p) => {
-      if (p < 76) { toast('ስኒው አልሞላም — እንደገና'); setTimeout(() => paint(0), 500); return false; }
-      if (p > 85) { toast('ፈሰሰ! 😅 እንደገና'); setTimeout(() => paint(0), 500); return false; }
-      return true;
-    }, () => {
-      $('cup-zone').setAttribute('opacity', '0');
-      for (let i = 0; i < 5; i += 1) setTimeout(() => puff(x + rnd(-6, 6), CUP_Y - 28, { r: rnd(3, 5), o: .45, t: 1.6 }), i * 150);
-      cup += 1;
-      if (cup >= 3) setTimeout(() => nextStep('በረካ! ☕☕☕'), 500);
-      else { toast(`${CUP_NAMES[cup - 1]} ተቀድቷል ✨`); setTimeout(renderStep, 700); }
-    });
-  }
+    const paint = (pct) => { const h = 23 * pct; fill.setAttribute('height', h); fill.setAttribute('y', CUP_Y - h); };
 
-  // Hold-to-act control: onTick(pct) while held, onHold(bool) on press/release.
-  function holdMeter(btn, fullMs, onTick, onHold, check, onOk) {
-    let done = false;
-    const start = (e) => {
-      e.preventDefault();
-      if (done) return;
-      holdStart = performance.now();
-      onHold(true);
-      clearInterval(timer);
-      timer = setInterval(() => {
-        const pct = Math.min(100, ((performance.now() - holdStart) / fullMs) * 100);
-        $('fill').style.width = pct + '%';
-        onTick(pct);
-        if (pct >= 100) stop();
-      }, 30);
+    const grid = document.createElement('div');
+    grid.className = 'puz-grid puz-3';
+    const build = () => {
+      grid.innerHTML = '';
+      next = 1;
+      paint(0);
+      const nums = shuffle(Array.from({ length: total }, (_, i) => i + 1));
+      nums.forEach((n) => {
+        const b = document.createElement('button');
+        b.className = 'puz-tile num';
+        b.textContent = String(n);
+        b.onclick = () => {
+          if (locked || b.classList.contains('next-done')) return;
+          if (n === next) {
+            haptic('light');
+            b.classList.add('next-done');
+            stream.setAttribute('opacity', '1');
+            later(() => stream.setAttribute('opacity', '0'), 280);
+            paint(next / total);
+            next += 1;
+            if (next > total) {
+              locked = true;
+              haptic('medium');
+              for (let i = 0; i < 5; i += 1) later(() => puff(x + rnd(-6, 6), CUP_Y - 28, { r: rnd(3, 5), o: .45, t: 1.6 }), i * 130);
+              cup += 1;
+              if (cup >= 3) later(() => nextStep('በረካ! ☕☕☕'), 550);
+              else { toast(`${CUP_NAMES[cup - 1]} ተቀድቷል ✨`); later(renderStep, 650); }
+            }
+          } else {
+            haptic('heavy');
+            b.classList.add('bad');
+            toast(`ፈሰሰ! መጀመሪያ ${next} ይንኩ`);
+            locked = true;
+            later(() => { locked = false; build(); }, 450);
+          }
+        };
+        grid.appendChild(b);
+      });
     };
-    const stop = () => {
-      if (!holdStart) return;
-      clearInterval(timer);
-      const pct = Math.min(100, ((performance.now() - holdStart) / fullMs) * 100);
-      holdStart = 0;
-      onHold(false);
-      if (check(pct)) { done = true; haptic('medium'); onOk(); }
-      else { haptic('heavy'); setTimeout(() => { $('fill').style.width = '0%'; }, 500); }
-    };
-    btn.onpointerdown = start;
-    btn.onpointerup = stop;
-    btn.onpointerleave = stop;
-    btn.onpointercancel = stop;
+    box.appendChild(grid);
+    build();
   }
 
   function nextStep(msg) {
