@@ -163,6 +163,72 @@ class TelegraphService:
             return None
         return None
 
+    async def publish_posts_page(
+        self,
+        viewer_key: str,
+        posts: list[dict[str, Any]],
+        *,
+        lang: str = "en",
+    ) -> Optional[str]:
+        """Publish community Posts & Ideas as one Telegraph Instant View page."""
+        am = lang == "am"
+        title = "ልጥፎችና ሀሳቦች — አጋር" if am else "Posts & Ideas — Agar"
+        nodes: list[dict[str, Any]] = [
+            {
+                "tag": "p",
+                "children": [
+                    "የአጋር አባላት ሀሳቦችና የቀጠሮ ሀሳቦች።"
+                    if am
+                    else "Ideas, thoughts, and date plans shared by Agar members."
+                ],
+            }
+        ]
+        for post in posts[:30]:
+            author = str(post.get("authorName") or post.get("author") or ("አባል" if am else "Member"))
+            cat = str(post.get("category") or "")
+            content = str(post.get("content") or "").strip()
+            likes = int(post.get("likesCount") or 0)
+            img = str(post.get("imageUrl") or "").strip()
+
+            nodes.append({"tag": "hr"})
+            header = f"{author}" + (f"  •  {cat}" if cat else "")
+            nodes.append({"tag": "h3", "children": [header]})
+            if img.startswith(("http://", "https://")) and not any(h in img for h in ("localhost", "127.0.0.1")):
+                nodes.append({"tag": "figure", "children": [{"tag": "img", "attrs": {"src": img}}]})
+            if content:
+                nodes.append({"tag": "blockquote", "children": [content[:800]]})
+            nodes.append({"tag": "p", "children": [{"tag": "em", "children": [f"❤️ {likes}"]}]})
+        if len(nodes) == 1:
+            nodes.append({"tag": "p", "children": ["ገና ምንም ልጥፍ የለም።" if am else "No posts yet."]})
+
+        cache_key = f"posts:{viewer_key}:{lang}"
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                token = await self._ensure_account(client)
+                if not token:
+                    return None
+                payload = {
+                    "access_token": token,
+                    "title": f"{title} {secrets.token_hex(3)}",
+                    "author_name": "Agar 🇪🇹",
+                    "content": nodes,
+                    "return_content": False,
+                }
+                path = self._feed_paths.get(cache_key)
+                if path:
+                    resp = await client.post(f"https://api.telegra.ph/editPage/{path}", json=payload)
+                    data = resp.json()
+                    if data.get("ok"):
+                        return str(data["result"]["url"])
+                resp = await client.post("https://api.telegra.ph/createPage", json=payload)
+                data = resp.json()
+                if data.get("ok"):
+                    self._feed_paths[cache_key] = str(data["result"]["path"])
+                    return str(data["result"]["url"])
+        except Exception:
+            return None
+        return None
+
 
 # Feed page paths end in an 8-character random code before the date: "...-1a2b3c4d-12-19".
 _UNGUESSABLE_PATH = re.compile(r"(^|-)[0-9a-f]{8}-\d{2}-\d{2}(-\d+)?$")

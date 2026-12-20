@@ -117,19 +117,66 @@ async def cb_view_posts(
     callback: CallbackQuery,
     store: SessionStore,
     api: BackendApiClient,
+    telegraph=None,
 ) -> None:
     session = await ensure_user_ready(callback, store, api)
     if not session:
         return
     try:
-        session.posts_cache = await api.get_posts(session)
+        posts = await api.get_posts(session)
+        session.posts_cache = posts
         session.posts_index = 0
         session.posts_category = "All"
         await store.save(session)
     except ApiError as exc:
         await handle_api_error(callback, exc, store)
         return
-    if callback.message:
+
+    lang = session.language or "en"
+    is_am = lang == "am"
+    if not posts:
+        if callback.message:
+            await show_post(callback.message, session, edit_in_place=False)
+        await callback.answer()
+        return
+
+    url = None
+    if telegraph is not None:
+        url = await telegraph.publish_posts_page(str(session.telegram_id), posts, lang=lang)
+    if url and callback.message:
+        from aiogram.types import InlineKeyboardMarkup
+        from ..keyboards import back_to_menu_row, ibtn
+
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    ibtn(
+                        "ልጥፎችን ክፈት (Instant View)" if is_am else "Open Posts (Instant View)",
+                        url=url,
+                        emoji="👀",
+                        style="primary",
+                    )
+                ],
+                [
+                    ibtn(
+                        "አዲስ ልጥፍ ፍጠር" if is_am else "Create New Post",
+                        "post:create",
+                        emoji="➕",
+                        style="success",
+                    )
+                ],
+                back_to_menu_row(lang),
+            ]
+        )
+        text = (
+            f"{pe('💡')} <b>ልጥፎችና ሀሳቦች ({len(posts)})</b>\n\n"
+            "<blockquote>ሁሉንም ልጥፎች በፈጣን እይታ ለማንበብ ከታች ያለውን ቁልፍ ይጫኑ።</blockquote>"
+            if is_am
+            else f"{pe('💡')} <b>Posts &amp; Ideas ({len(posts)})</b>\n\n"
+            "<blockquote>Tap below to read all posts in Telegram Instant View.</blockquote>"
+        )
+        await rich_answer(callback.message, text, reply_markup=kb)
+    elif callback.message:
         await show_post(callback.message, session, edit_in_place=False)
     await callback.answer()
 
