@@ -339,10 +339,16 @@ async def cb_check_verification_status(
     status = str(res.get("status") or session.verification_status).upper()
     if callback.message:
         if status == "VERIFIED" or session.is_verified:
+            text = (
+                f"{pe('✅')} <b>የፋይዳ ማንነት ተረጋግጧል {pe('🇪🇹')}</b>\n\n"
+                "<blockquote>መገለጫዎ በፋይዳ የተረጋገጠ ሲሆን ከለውጥ የተጠበቀ ነው።</blockquote>"
+                if session.language == "am"
+                else f"{pe('✅')} <b>Fayda Identity Verified {pe('🇪🇹')}</b>\n\n"
+                "<blockquote>Your profile is verified with Fayda and protected from edits.</blockquote>"
+            )
             await rich_answer(
                 callback.message,
-                f"{pe('✅')} <b>Fayda Identity Verified {pe('🇪🇹')}</b>\n\n"
-                "<blockquote>Your profile is verified with Fayda and protected from edits.</blockquote>",
+                text,
                 reply_markup=home_button_keyboard(session.language),
             )
         else:

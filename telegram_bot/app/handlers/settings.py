@@ -29,20 +29,31 @@ async def render_settings(
         await handle_api_error(target, exc, store)
         return
 
-    phone = escape(str(user.get("phoneNumber") or session.phone_number or "Not connected"))
+    is_am = session.language == "am"
+    phone = escape(str(user.get("phoneNumber") or session.phone_number or ("አልተገናኘም" if is_am else "Not connected")))
     badge = (
-        f"{pe('✅')} Fayda ID Verified {pe('🇪🇹')}"
+        f"{pe('✅')} {'በፋይዳ ተረጋግጧል' if is_am else 'Fayda ID Verified'} {pe('🇪🇹')}"
         if session.is_verified
         else escape(session.verification_status)
     )
-    await rich_answer(
-        target,
-        f"{pe('✨')} <b>Account &amp; Security Settings</b>\n\n"
+    text = (
+        f"{pe('✨')} <b>መለያና ደህንነት</b>\n\n"
+        f"<blockquote>"
+        f"{pe('📱')} <b>ስልክ:</b> <code>{phone}</code>\n"
+        f"{pe('🪪')} <b>ማንነት:</b> {badge}"
+        f"</blockquote>\n\n"
+        "ከታች ይምረጡ:"
+        if is_am
+        else f"{pe('✨')} <b>Account &amp; Security Settings</b>\n\n"
         f"<blockquote>"
         f"{pe('📱')} <b>Phone:</b> <code>{phone}</code>\n"
         f"{pe('🪪')} <b>Identity:</b> {badge}"
         f"</blockquote>\n\n"
-        "Select an option below:",
+        "Select an option below:"
+    )
+    await rich_answer(
+        target,
+        text,
         reply_markup=settings_keyboard(),
     )
 
