@@ -908,7 +908,7 @@ async def _prompt_photo_privacy(
     lang = session.language
     text = (
         f"{pe('🔒')} <b>የፎቶ ግላዊነት — ይፋዊ ወይም ግላዊ?</b>\n\n"
-        "• <b>🌐 ይፋዊ (Public):—</b> የተረጋገጡ አባላት ፎቶዎን በግልጽ ማየት ይችላሉ።\n"
+        "• <b>🌐 ይፋዊ:—</b> የተረጋገጡ አባላት ፎቶዎን በግልጽ ማየት ይችላሉ።\n"
         "• <b>🔒 ግላዊ (በSpoiler የተቆለፈ):—</b> ፎቶዎ በSpoiler ተቆልፎ ይቆያል፤ ለማየት <b>የእርስዎ ፈቃድ</b> ያስፈልጋል።"
         if lang == "am"
         else f"{pe('🔒')} <b>Photo Privacy — Public or Private?</b>\n\n"

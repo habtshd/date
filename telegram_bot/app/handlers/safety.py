@@ -69,8 +69,11 @@ async def cb_unblock_user(
         await handle_api_error(callback, exc, store)
         return
     if callback.message:
-        await rich_answer(callback.message, f"{pe('✅')} User unblocked.")
-    await callback.answer("Unblocked")
+        await rich_answer(
+            callback.message,
+            f"{pe('✅')} እገዳ ተነስቷል።" if session.language == "am" else f"{pe('✅')} User unblocked.",
+        )
+    await callback.answer("ተነስቷል" if session.language == "am" else "Unblocked")
 
 
 @router.callback_query(F.data.startswith("safety:report:"))

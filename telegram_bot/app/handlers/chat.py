@@ -73,7 +73,7 @@ def _connections_keyboard(connections: list[dict], lang: str = "en") -> InlineKe
             rows.append([ibtn(f"ግንኙነት አቋርጥ {name}" if lang == "am" else f"Disconnect {name}", f"conn:disconnect:{conn['request_id']}", emoji="✂️", style="danger")])
         else:
             rows.append([ibtn(f"አማራጮች {name}" if lang == "am" else f"Options for {name}", f"conn:opts:{conn['request_id']}", emoji="🛡", style="primary")])
-    rows.append(back_to_menu_row())
+    rows.append(back_to_menu_row(lang))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -421,7 +421,7 @@ async def cb_disconnect_confirm(
             f"✅ <b>Disconnected from {escape(str(conn.get('name') or 'this person'))}.</b>\n\n"
             "<blockquote>You'll both show up in Explore again.\n"
             "Tapped by mistake? Tap <b>Undo</b> within 10 minutes — no new payment needed.\n"
-            "በስህተት ከሆነ በ10 ደቂቃ ውስጥ <b>Undo</b> ይጫኑ።</blockquote>",
+            "በስህተት ከሆነ በ10 ደቂቃ ውስጥ <b>መልስ</b> ይጫኑ።</blockquote>",
             reply_markup=InlineKeyboardMarkup(
                 inline_keyboard=[
                     [ibtn("Undo", f"conn:undo:{req_id}", emoji="↩️", style="success")],

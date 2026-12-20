@@ -90,11 +90,16 @@ async def cb_blocked_users(
         await callback.answer()
         return
 
+    is_am = session.language == "am"
     if not blocks:
         await rich_answer(
             callback.message,
-            "🚫 <b>Blocked Users</b>\n\n<blockquote>You haven't blocked anyone.</blockquote>",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
+            (
+                "🚫 <b>የታገዱ ሰዎች</b>\n\n<blockquote>ማንንም አላገዱም።</blockquote>"
+                if is_am
+                else "🚫 <b>Blocked Users</b>\n\n<blockquote>You haven't blocked anyone.</blockquote>"
+            ),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row(session.language)]),
         )
         await callback.answer()
         return
@@ -102,30 +107,46 @@ async def cb_blocked_users(
     rows = []
     for b in blocks[:15]:
         uid = str(b.get("blockedUserId") or b.get("userId") or b.get("id") or "")
-        name = str(b.get("firstName") or uid or "User")
+        name = str(b.get("firstName") or uid or ("ተጠቃሚ" if is_am else "User"))
         if uid:
-            rows.append([ibtn(f"Unblock {name}", f"safety:unblock:{uid}", emoji="✅", style="success")])
-    rows.append(back_to_menu_row())
+            label = f"እገዳ አንሳ {name}" if is_am else f"Unblock {name}"
+            rows.append([ibtn(label, f"safety:unblock:{uid}", emoji="✅", style="success")])
+    rows.append(back_to_menu_row(session.language))
     await rich_answer(
         callback.message,
-        "🚫 <b>Blocked Users</b>\nTap to unblock:",
+        "🚫 <b>የታገዱ ሰዎች</b>\nእገዳ ለማንሳት ይንኩ:" if is_am else "🚫 <b>Blocked Users</b>\nTap to unblock:",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
     await callback.answer()
 
 
 @router.callback_query(F.data == "settings:legal")
-async def cb_legal_info(callback: CallbackQuery) -> None:
+async def cb_legal_info(callback: CallbackQuery, store: SessionStore | None = None) -> None:
+    lang = "en"
+    if store is not None and callback.from_user is not None:
+        lang = (await store.get(callback.from_user.id)).language or "en"
+    is_am = lang == "am"
     if callback.message:
-        await rich_answer(
-            callback.message,
-            f"{pe('💎')} <b>Privacy Policy &amp; Safety Guidelines</b>\n\n"
+        text = (
+            f"{pe('💎')} <b>የግላዊነት ፖሊሲና የደህንነት መመሪያ</b>\n\n"
+            "<blockquote expandable>"
+            "• <b>ባዮሜትሪክስ አይቀመጥም:</b> የፋይዳ ማረጋገጫ ሁኔታ ብቻ ይቀመጣል።\n"
+            "• <b>ግላዊነት:</b> ስልክ ቁጥርና የግል ሪፖርቶች በጭራሽ አይጋሩም።\n"
+            "• <b>እገዳ:</b> ማገድ በፍለጋ፣ በተዛማጆችና በውይይት እንዳይታዩ ያደርጋል።\n"
+            "• <b>ትክክለኛ ግንኙነት:</b> ለአንድ ግንኙነት አንድ ጊዜ 150 ብር።"
+            "</blockquote>"
+            if is_am
+            else f"{pe('💎')} <b>Privacy Policy &amp; Safety Guidelines</b>\n\n"
             "<blockquote expandable>"
             "• <b>Zero Biometrics Storage:</b> Only cryptographic Fayda verification status is saved.\n"
             "• <b>Privacy Isolation:</b> Phone numbers and private reports are never shared.\n"
             "• <b>Bidirectional Blocking:</b> Blocking removes visibility across Discovery, Matches, and Chat.\n"
             "• <b>Intentional Conversations:</b> One-time 150 ETB unlock per match."
-            "</blockquote>",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row()]),
+            "</blockquote>"
+        )
+        await rich_answer(
+            callback.message,
+            text,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[back_to_menu_row(lang)]),
         )
     await callback.answer()

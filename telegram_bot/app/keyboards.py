@@ -150,12 +150,12 @@ def fayda_gate_keyboard(is_authenticated: bool) -> InlineKeyboardMarkup:
     )
 
 
-def back_to_menu_row() -> list[InlineKeyboardButton]:
+def back_to_menu_row(lang: str = "en") -> list[InlineKeyboardButton]:
     """Compact footer navigation row for sub-screens."""
     return [
-        ibtn("Home Hub", "flow:home", emoji="🏠", style="primary"),
-        ibtn("Discover", "nav:discover", emoji="🔍"),
-        ibtn("Connections", "nav:chats", emoji="🤝"),
+        ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary"),
+        ibtn(tr_label("Explore", lang), "nav:discover", emoji="🔍"),
+        ibtn(tr_label("Connections", lang), "nav:chats", emoji="🤝"),
     ]
 
 
@@ -531,6 +531,7 @@ def report_reasons_keyboard(target_user_id: str, conversation_id: str = "", lang
         "HARASSMENT": "ትንኮሳ ወይም ተገቢ ያልሆነ ባህሪ",
         "INAPPROPRIATE_CONTENT": "ተገቢ ያልሆነ ፎቶ ወይም ይዘት",
         "SPAM": "ስፓም ወይም የንግድ ማስታወቂያ",
+        "FAKE_ACCOUNT": "ሀሰተኛ መለያ ወይም ማስመሰል",
         "FAKE_PROFILE": "ሀሰተኛ መለያ ወይም ማስመሰል",
         "UNDERAGE": "ከ18 ዓመት በታች መሆን",
         "OTHER": "ሌላ የደህንነት ችግር",

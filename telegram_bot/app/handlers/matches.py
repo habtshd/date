@@ -324,7 +324,7 @@ async def _already_answered(callback: CallbackQuery, exc: ApiError, lang: str) -
         return False
     status = str((exc.payload or {}).get("currentStatus") or "").upper()
     if status == "PAID":
-        text = ("ይህ ግንኙነት አስቀድሞ ተከፍሏል — በ Connections ውስጥ ይመልከቱ።" if lang == "am"
+        text = ("ይህ ግንኙነት አስቀድሞ ተከፍሏል — በ<b>ግንኙነቶቼ</b> ውስጥ ይመልከቱ።" if lang == "am"
                 else "You're already connected — see Connections.")
     elif status == "ACCEPTED":
         text = ("ይህን ፍላጎት አስቀድመው ተቀብለዋል።" if lang == "am"
