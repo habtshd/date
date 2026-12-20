@@ -951,8 +951,13 @@ def format_flow_main_menu(
         else f"{pe('🔒')} <b>Unverified</b> — Photos locked (Tap Verify to unlock)"
     )
     if lang == "am":
+        status_label = (
+            f"{pe('✅')} <b>ተረጋግጧል</b> — ባጅ ንቁ · ፎቶዎች ክፍት"
+            if is_verified
+            else f"{pe('🔒')} <b>አልተረጋገጠም</b> — ፎቶዎች ተቆልፈዋል (ያረጋግጡን ይጫኑ)"
+        )
         return (
-            f"{pe('🏠')} <b>Agar — ዋና ማውጫ (Home)</b> {pe('🇪🇹')}\n\n"
+            f"{pe('🏠')} <b>አጋር — ዋና ማውጫ</b> {pe('🇪🇹')}\n\n"
             f"• <b>ተጠቃሚ:—</b> {name}\n"
             f"• <b>ሁኔታ:—</b> {status_label}\n\n"
             f"• {pe('💘')} <b>የተመረጡ:—</b> ለእርስዎ የተመረጡ 5 ሰዎች\n"

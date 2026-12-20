@@ -326,6 +326,10 @@ CUSTOM_EMOJI_IDS: dict[str, str] = {
     "📖": "6021526054294788288",
     "❓": "5807800879553715710",
     "🌐": "6019205852831947754",
+    # Aliases mapped to verified animated custom emoji IDs
+    "🤝": "6021642336239360403",  # animated people/connections icon
+    "🎮": "6025879072368761539",  # animated target/game icon
+    "🪙": "5294399519989981899",  # animated coin/wallet icon
 }
 
 # Telegram Message Effects
