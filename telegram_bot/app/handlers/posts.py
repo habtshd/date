@@ -189,40 +189,56 @@ async def cb_create_post_start(
     if not session:
         return
     await state.set_state(PostStates.choosing_category)
+    lang = session.language or "en"
     if callback.message:
         await rich_answer(
             callback.message,
-            f"{pe('➕')} <b>Create New Post</b>\n\nChoose a category:",
-            reply_markup=post_category_keyboard(),
+            f"{pe('➕')} <b>አዲስ ልጥፍ ፍጠር</b>\n\nምድብ ይምረጡ:" if lang == "am" else f"{pe('➕')} <b>Create New Post</b>\n\nChoose a category:",
+            reply_markup=post_category_keyboard(lang=lang),
         )
     await callback.answer()
 
 
 @router.callback_query(PostStates.choosing_category, F.data.startswith("post_new:cat:"))
-async def cb_new_post_cat(callback: CallbackQuery, state: FSMContext) -> None:
+async def cb_new_post_cat(callback: CallbackQuery, state: FSMContext, store: SessionStore | None = None) -> None:
+    lang = "en"
+    if store is not None and callback.from_user is not None:
+        lang = (await store.get(callback.from_user.id)).language or "en"
     cat = callback.data.split(":", 2)[2]
     await state.update_data(post_category=cat)
     await state.set_state(PostStates.waiting_for_content)
     if callback.message:
+        cat_label = post_category_label(cat, lang)
         await rich_answer(
             callback.message,
-            f"{pe('✏️')} Category: <b>{cat}</b>\n\nType your idea, thought, or question:",
+            (
+                f"{pe('✏️')} ምድብ: <b>{cat_label}</b>\n\nሀሳብዎን ወይም ጥያቄዎን ይጻፉ:"
+                if lang == "am"
+                else f"{pe('✏️')} Category: <b>{cat_label}</b>\n\nType your idea, thought, or question:"
+            ),
         )
     await callback.answer()
 
 
 @router.message(PostStates.waiting_for_content, F.text)
-async def step_new_post_content(message: Message, state: FSMContext) -> None:
+async def step_new_post_content(message: Message, state: FSMContext, store: SessionStore | None = None) -> None:
+    lang = "en"
+    if store is not None and message.from_user is not None:
+        lang = (await store.get(message.from_user.id)).language or "en"
     content = (message.text or "").strip()
     if len(content) < 3:
-        await message.answer("⚠️ Please write a bit more before posting.")
+        await message.answer("⚠️ እባክዎ ትንሽ ረዘም ያለ ጽሁፍ ይጻፉ።" if lang == "am" else "⚠️ Please write a bit more before posting.")
         return
     await state.update_data(post_content=content)
     await state.set_state(PostStates.waiting_for_photo)
     await rich_answer(
         message,
-        "📸 Send a photo to attach, pick an Ethiopian backdrop preset, or publish without a photo:",
-        reply_markup=post_photo_keyboard(),
+        (
+            "📸 ፎቶ ይላኩ፣ ከታች ዳራ ይምረጡ ወይም ያለ ፎቶ ይለጥፉ:"
+            if lang == "am"
+            else "📸 Send a photo to attach, pick an Ethiopian backdrop preset, or publish without a photo:"
+        ),
+        reply_markup=post_photo_keyboard(lang=lang),
     )
 
 
@@ -300,7 +316,7 @@ async def _publish_post(
     await state.clear()
     await rich_answer(
         message,
-        f"{pe('🔥')} <b>Post published!</b>",
+        f"{pe('🔥')} <b>ልጥፉ ተለጥፏል!</b>" if session.language == "am" else f"{pe('🔥')} <b>Post published!</b>",
         reply_markup=home_button_keyboard(session.language),
         message_effect_id=EFFECT_FIRE,
     )

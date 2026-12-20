@@ -43,14 +43,20 @@ async def cb_block_user(
         await handle_api_error(callback, exc, store, state)
         return
 
+    is_am = session.language == "am"
     if callback.message:
         await rich_answer(
             callback.message,
-            f"{pe('❌')} <b>User Blocked</b>\n\n"
-            "<blockquote>They have been removed from your Discovery, Matches, and Chat.</blockquote>",
+            (
+                f"{pe('❌')} <b>ተጠቃሚው ታግዷል</b>\n\n"
+                "<blockquote>ከፍለጋ፣ ከተዛማጆች እና ከውይይት ተወግደዋል።</blockquote>"
+                if is_am
+                else f"{pe('❌')} <b>User Blocked</b>\n\n"
+                "<blockquote>They have been removed from your Discovery, Matches, and Chat.</blockquote>"
+            ),
             reply_markup=home_button_keyboard(session.language),
         )
-    await callback.answer("Blocked")
+    await callback.answer("ታግደዋል" if is_am else "Blocked")
 
 
 @router.callback_query(F.data.startswith("safety:unblock:"))
@@ -94,35 +100,53 @@ async def cb_report_start(
         report_conversation_id=conversation_id or None,
     )
     await state.set_state(SafetyStates.choosing_reason)
+    is_am = session.language == "am"
     if callback.message:
         await rich_answer(
             callback.message,
-            "🛡 <b>Report User</b>\n\nSelect the reason for your safety report:",
-            reply_markup=report_reasons_keyboard(target_user_id, conversation_id),
+            (
+                "🛡 <b>ተጠቃሚውን ሪፖርት አድርግ</b>\n\nየሪፖርቱን ምክንያት ይምረጡ:"
+                if is_am
+                else "🛡 <b>Report User</b>\n\nSelect the reason for your safety report:"
+            ),
+            reply_markup=report_reasons_keyboard(target_user_id, conversation_id, lang=session.language),
         )
     await callback.answer()
 
 
 @router.callback_query(F.data == "safety:cancel")
-async def cb_report_cancel(callback: CallbackQuery, state: FSMContext) -> None:
+async def cb_report_cancel(callback: CallbackQuery, state: FSMContext, store: SessionStore | None = None) -> None:
+    lang = "en"
+    if store is not None and callback.from_user is not None:
+        lang = (await store.get(callback.from_user.id)).language or "en"
     await state.clear()
     if callback.message:
-        await callback.message.answer("Report cancelled.")
+        await callback.message.answer("ሪፖርት ተሰርዟል።" if lang == "am" else "Report cancelled.")
     await callback.answer()
 
 
 @router.callback_query(SafetyStates.choosing_reason, F.data.startswith("safety:reason:"))
-async def cb_report_reason(callback: CallbackQuery, state: FSMContext) -> None:
+async def cb_report_reason(callback: CallbackQuery, state: FSMContext, store: SessionStore | None = None) -> None:
+    lang = "en"
+    if store is not None and callback.from_user is not None:
+        lang = (await store.get(callback.from_user.id)).language or "en"
+    is_am = lang == "am"
     reason = callback.data.split(":", 2)[2]
     await state.update_data(report_reason=reason)
     await state.set_state(SafetyStates.waiting_for_description)
     if callback.message:
+        text = (
+            f"ምክንያት: <b>{escape(reason)}</b>\n\n"
+            "<blockquote>ተጨማሪ ዝርዝር ይጻፉ ወይም <b>አሁን ላክ</b> ይጫኑ:</blockquote>"
+            if is_am
+            else f"Reason: <b>{escape(reason)}</b>\n\n"
+            "<blockquote>Enter optional details for our Trust &amp; Safety team, or tap Submit Now:</blockquote>"
+        )
         await rich_answer(
             callback.message,
-            f"Reason: <b>{escape(reason)}</b>\n\n"
-            "<blockquote>Enter optional details for our Trust &amp; Safety team, or tap Submit Now:</blockquote>",
+            text,
             reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[[ibtn("Submit Now", "safety:submit", emoji="✅", style="success")]]
+                inline_keyboard=[[ibtn("አሁን ላክ" if is_am else "Submit Now", "safety:submit", emoji="✅", style="success")]]
             ),
         )
     await callback.answer()
@@ -180,9 +204,15 @@ async def _submit_report(
         return
 
     await state.clear()
+    is_am = session.language == "am"
     await rich_answer(
         message,
-        f"{pe('✅')} <b>Report Submitted</b>\n\n"
-        "<blockquote>Thank you for keeping our community safe. Our moderation team reviews all reports within 24 hours.</blockquote>",
+        (
+            f"{pe('✅')} <b>ሪፖርቱ ተልኳል</b>\n\n"
+            "<blockquote>ማህበረሰባችንን ደህንነቱ የተጠበቀ ለማድረግ እናመሰግናለን። ቡድናችን በ24 ሰዓት ውስጥ ይመረምረዋል።</blockquote>"
+            if is_am
+            else f"{pe('✅')} <b>Report Submitted</b>\n\n"
+            "<blockquote>Thank you for keeping our community safe. Our moderation team reviews all reports within 24 hours.</blockquote>"
+        ),
         reply_markup=home_button_keyboard(session.language),
     )

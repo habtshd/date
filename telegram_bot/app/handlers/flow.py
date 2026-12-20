@@ -3124,9 +3124,15 @@ async def send_interest(
 
             await rich_answer(
                 callback.message,
-                f"{pe('🎉')} <b>Already Accepted!</b>\n\n"
-                f"• <b>Reference:</b> <code>{escape(ref or req_id)}</code>\n\n"
-                "Continue to payment to unlock mutual contact details.",
+                (
+                    f"{pe('🎉')} <b>ቀድሞውኑ ተቀብለዋል!</b>\n\n"
+                    f"• <b>ማጣቀሻ:</b> <code>{escape(ref or req_id)}</code>\n\n"
+                    "የመገናኛ መረጃውን ለመክፈት ክፍያውን ያጠናቅቁ።"
+                    if lang == "am"
+                    else f"{pe('🎉')} <b>Already Accepted!</b>\n\n"
+                    f"• <b>Reference:</b> <code>{escape(ref or req_id)}</code>\n\n"
+                    "Continue to payment to unlock mutual contact details."
+                ),
                 reply_markup=connection_payment_keyboard(req_id, lang=lang),
             )
         return
