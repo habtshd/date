@@ -460,7 +460,7 @@ async def cb_nav_notifications(
     await rich_answer(
         callback.message,
         format_notifications(items, lang=session.language),
-        reply_markup=notifications_keyboard(has_unread),
+        reply_markup=notifications_keyboard(has_unread, lang=session.language),
     )
     await callback.answer()
 

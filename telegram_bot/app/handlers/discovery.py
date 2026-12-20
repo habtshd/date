@@ -18,13 +18,11 @@ from ..api_client import ApiError, BackendApiClient
 from ..formatters import (
     extract_photo_url,
     extract_photo_urls,
-    format_discovery_card,
     format_spec_discovery_card,
     pe,
 )
 from ..keyboards import (
     back_to_menu_row,
-    discovery_card_keyboard,
     ibtn,
     spec_discovery_card_keyboard,
 )

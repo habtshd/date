@@ -95,7 +95,6 @@ from ..keyboards import (
     flow_settings_keyboard,
     flow_matches_keyboard,
     flow_name_keyboard,
-    flow_photo_permission_respond_keyboard,
     flow_photo_privacy_keyboard,
     flow_pref_age_keyboard,
     flow_pref_education_keyboard,

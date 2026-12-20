@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import secrets
-from html import escape
 from typing import Any, Optional
 
 import httpx

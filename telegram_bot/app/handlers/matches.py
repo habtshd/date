@@ -7,7 +7,6 @@ import logging
 from html import escape
 
 from aiogram import Bot, F, Router
-from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
@@ -18,13 +17,9 @@ from ..formatters import extract_photo_url, format_match_list, format_spec_disco
 from ..keyboards import (
     credit_button,
     home_button_keyboard,
-    back_to_menu_row,
-    connection_payment_keyboard,
     connection_request_recipient_keyboard,
     ibtn,
     matches_list_keyboard,
-    photo_permission_ask_keyboard,
-    photo_permission_respond_keyboard,
 )
 from ..receipt_qr import ReceiptQrData, ReceiptQrError, clean_typed_reference, decode_receipt_qr_from_image
 from ..receipt_verify import verify_receipt

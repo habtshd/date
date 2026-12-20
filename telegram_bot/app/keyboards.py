@@ -534,30 +534,32 @@ def report_reasons_keyboard(target_user_id: str, conversation_id: str = "") -> I
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def notifications_keyboard(has_unread: bool) -> InlineKeyboardMarkup:
+def notifications_keyboard(has_unread: bool, lang: str = "en") -> InlineKeyboardMarkup:
+    is_am = lang == "am"
     rows: list[list[InlineKeyboardButton]] = []
     if has_unread:
-        rows.append([ibtn("Mark All Read", "notif:read_all", emoji="✅", style="success")])
-    rows.append([ibtn("Refresh Alerts", "notif:refresh", emoji="🔄", style="primary")])
-    rows.append(back_to_menu_row())
+        rows.append([ibtn("ሁሉንም ተነብቧል በል" if is_am else "Mark All Read", "notif:read_all", emoji="✅", style="success")])
+    rows.append([ibtn("ማሳወቂያዎችን አድስ" if is_am else "Refresh Alerts", "notif:refresh", emoji="🔄", style="primary")])
+    rows.append([ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def settings_keyboard() -> InlineKeyboardMarkup:
+def settings_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
+    is_am = lang == "am"
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                ibtn("Identity Verification", "verify:status", emoji="🪪", style="success"),
-                ibtn("Blocked Users", "settings:blocks", emoji="🛡", style="primary"),
+                ibtn("ማንነት ማረጋገጫ" if is_am else "Identity Verification", "verify:status", emoji="🪪", style="success"),
+                ibtn("የታገዱ ሰዎች" if is_am else "Blocked Users", "settings:blocks", emoji="🛡", style="primary"),
             ],
             [
-                ibtn("Privacy & Terms", "settings:legal", emoji="📖"),
-                ibtn("Log Out", "auth:logout_confirm", emoji="👋", style="primary"),
+                ibtn("ግላዊነትና ውሎች" if is_am else "Privacy & Terms", "settings:legal", emoji="📖"),
+                ibtn("ውጣ" if is_am else "Log Out", "auth:logout_confirm", emoji="👋", style="primary"),
             ],
             [
-                ibtn("Unregister Me (Leave App)", "acc:delete_prompt", emoji="🚪", style="danger"),
+                ibtn("መለያ ሰርዝ (ውጣ)" if is_am else "Unregister Me (Leave App)", "acc:delete_prompt", emoji="🚪", style="danger"),
             ],
-            back_to_menu_row(),
+            [ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary")],
         ]
     )
 

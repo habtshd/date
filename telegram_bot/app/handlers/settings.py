@@ -54,7 +54,7 @@ async def render_settings(
     await rich_answer(
         target,
         text,
-        reply_markup=settings_keyboard(),
+        reply_markup=settings_keyboard(lang=session.language),
     )
 
 

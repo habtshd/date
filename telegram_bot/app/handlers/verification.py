@@ -6,7 +6,6 @@ import logging
 from html import escape
 
 from aiogram import Bot, F, Router
-from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
@@ -19,7 +18,6 @@ from ..fayda_qr import (
     FaydaQrError,
     decode_fayda_qr_from_image,
     format_fayda_extraction_table,
-    mask_fayda_id,
 )
 from ..formatters import calculate_age, pe
 from ..keyboards import back_to_menu_row, ibtn, home_button_keyboard, relationship_goal_keyboard

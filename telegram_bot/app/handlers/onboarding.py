@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from aiogram import Bot, F, Router
-from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
@@ -13,7 +12,6 @@ from ..formatters import (
     calculate_age,
     calculate_profile_completeness,
     format_my_profile,
-    format_profile_incomplete_message,
     pe,
 )
 from ..keyboards import (
