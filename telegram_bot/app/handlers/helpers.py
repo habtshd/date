@@ -463,13 +463,17 @@ async def check_or_require_100_percent_profile(
         else:
             action_label = "explore profiles"
 
-    text = format_profile_incomplete_message(completeness, action_label=action_label)
-    kb = profile_incomplete_keyboard(completeness)
+    lang = getattr(session, "language", "en") or "en"
+    text = format_profile_incomplete_message(completeness, action_label=action_label, lang=lang)
+    kb = profile_incomplete_keyboard(completeness, lang=lang)
 
     if isinstance(event, CallbackQuery):
         if event.message:
             await rich_answer(event.message, text, reply_markup=kb)
-        await event.answer("100% profile completion required 🚫", show_alert=True)
+        await event.answer(
+            "100% የተሟላ መገለጫ ያስፈልጋል 🚫" if lang == "am" else "100% profile completion required 🚫",
+            show_alert=True,
+        )
     else:
         await rich_answer(event, text, reply_markup=kb)
 

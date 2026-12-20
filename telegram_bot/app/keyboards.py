@@ -207,19 +207,45 @@ def relationship_goal_keyboard(prefix: str = "ob_goal") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+_INTEREST_AM: dict[str, str] = {
+    "Coffee Ceremony": "የቡና ሥነ ሥርዓት",
+    "Simien Mountains & Hiking": "ጉዞና ተራራ",
+    "Ethio-Jazz & Music": "ሙዚቃና ጃዝ",
+    "Tech & Startups": "ቴክኖሎጂ",
+    "Ethiopian History": "ታሪክ",
+    "Traditional Cooking": "ባህላዊ ምግብ",
+    "Athletics & Running": "ሩጫና ስፖርት",
+    "Visual Art & Heritage": "ስነ-ጥበብና ቅርስ",
+    "World Travel": "የዓለም ጉዞ",
+    "Literature & Poetry": "ስነ-ጽሁፍና ግጥም",
+    "Football": "እግር ኳስ",
+    "Social Impact": "ማህበራዊ አገልግሎት",
+}
+
+
 def interests_keyboard(
     available: list[dict[str, str]],
     selected_ids: set[str],
+    lang: str = "en",
 ) -> InlineKeyboardMarkup:
+    is_am = lang == "am"
     rows: list[list[InlineKeyboardButton]] = []
     for idx in range(0, len(available), 2):
         row: list[InlineKeyboardButton] = []
         for item in available[idx : idx + 2]:
             iid = str(item["id"])
             is_sel = iid in selected_ids
+            raw_name = item["name"]
+            if is_am:
+                # Match ignoring leading emoji
+                for en_key, am_val in _INTEREST_AM.items():
+                    if en_key in raw_name:
+                        prefix = raw_name.split(en_key, 1)[0]
+                        raw_name = f"{prefix}{am_val}"
+                        break
             row.append(
                 ibtn(
-                    item["name"],
+                    raw_name,
                     f"ob_int:toggle:{iid}",
                     emoji="✅" if is_sel else None,
                     style="success" if is_sel else None,
@@ -227,7 +253,10 @@ def interests_keyboard(
             )
         rows.append(row)
     count = len(selected_ids)
-    done_text = f"Continue ({count} selected)" if count >= 3 else f"Select at least 3 ({count}/3)"
+    if is_am:
+        done_text = f"ቀጥል ({count} ተመርጠዋል)" if count >= 3 else f"ቢያንስ 3 ይምረጡ ({count}/3)"
+    else:
+        done_text = f"Continue ({count} selected)" if count >= 3 else f"Select at least 3 ({count}/3)"
     rows.append(
         [
             ibtn(
@@ -744,15 +773,25 @@ def my_account_keyboard(is_verified: bool = False, photo_privacy: str = "PUBLIC"
     )
 
 
-def profile_incomplete_keyboard(completeness: dict[str, Any]) -> InlineKeyboardMarkup:
+_INCOMPLETE_BTN_AM: dict[str, str] = {
+    "identity": "1. ፋይዳ ያረጋግጡ 🪪",
+    "goal": "2. የመገለጫ ዝርዝር 📝",
+    "bio": "3. መግለጫ ይጻፉ ✏️",
+    "interests": "4. ፍላጎቶችን ይምረጡ ✨",
+    "photo": "5. ፎቶ ይጫኑ 📸",
+}
+
+
+def profile_incomplete_keyboard(completeness: dict[str, Any], lang: str = "en") -> InlineKeyboardMarkup:
     """Buttons allowing the user to complete whichever items are missing to reach 100%."""
+    is_am = lang == "am"
     rows: list[list[InlineKeyboardButton]] = []
     missing = completeness.get("missing", [])
 
     action_btns: list[InlineKeyboardButton] = []
     for it in missing:
         cb = it.get("action_cb")
-        lbl = it.get("action_label")
+        lbl = _INCOMPLETE_BTN_AM.get(str(it.get("key") or ""), it.get("action_label")) if is_am else it.get("action_label")
         if cb and lbl:
             action_btns.append(ibtn(lbl, cb, style="primary"))
 
@@ -760,8 +799,8 @@ def profile_incomplete_keyboard(completeness: dict[str, Any]) -> InlineKeyboardM
         rows.append(action_btns[i : i + 2])
 
     rows.append([
-        ibtn("View My Profile", "nav:profile", emoji="👤"),
-        ibtn("Home Hub", "nav:menu", emoji="🏠"),
+        ibtn("መገለጫዬን እይ" if is_am else "View My Profile", "nav:profile", emoji="👤"),
+        ibtn(tr_label("Home", lang), "flow:home" if is_am else "nav:menu", emoji="🏠"),
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

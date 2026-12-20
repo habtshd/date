@@ -195,8 +195,12 @@ async def cb_edit_interests(
     if callback.message:
         await rich_answer(
             callback.message,
-            f"{pe('✨')} <b>Step 4 of 5: Select Your Interests</b>\nChoose at least 3 passions, then tap <b>Continue</b>:",
-            reply_markup=interests_keyboard(available, selected),
+            (
+                f"{pe('✨')} <b>ደረጃ 4 ከ 5: ፍላጎቶችዎን ይምረጡ</b>\nቢያንስ 3 ፍላጎቶችን ይምረጡና <b>ቀጥል</b> ይጫኑ:"
+                if session.language == "am"
+                else f"{pe('✨')} <b>Step 4 of 5: Select Your Interests</b>\nChoose at least 3 passions, then tap <b>Continue</b>:"
+            ),
+            reply_markup=interests_keyboard(available, selected, lang=session.language),
         )
     await callback.answer()
 
@@ -407,12 +411,20 @@ async def step_bio(
     await state.set_state(OnboardingStates.selecting_interests)
     await rich_answer(
         message,
-        f"{pe('✅')} <b>Bio Saved!</b>\n\n"
-        f"📊 <b>Profile Completion: 70%</b>\n"
-        f"<code>[███████░░░] 70%</code>\n\n"
-        f"{pe('✨')} <b>Step 4 of 5: Select Your Interests &amp; Passions</b>\n"
-        "Tap at least <b>3 interests</b> below so we can find compatible matches, then tap <b>Continue</b>:",
-        reply_markup=interests_keyboard(available, set()),
+        (
+            f"{pe('✅')} <b>መግለጫ ተቀምጧል!</b>\n\n"
+            f"📊 <b>የመገለጫ ሙላት: 70%</b>\n"
+            f"<code>[███████░░░] 70%</code>\n\n"
+            f"{pe('✨')} <b>ደረጃ 4 ከ 5: ፍላጎቶችዎን ይምረጡ</b>\n"
+            "ተዛማጆችን እንድናገኝ ቢያንስ <b>3 ፍላጎቶችን</b> ይምረጡና <b>ቀጥል</b> ይጫኑ:"
+            if session.language == "am"
+            else f"{pe('✅')} <b>Bio Saved!</b>\n\n"
+            f"📊 <b>Profile Completion: 70%</b>\n"
+            f"<code>[███████░░░] 70%</code>\n\n"
+            f"{pe('✨')} <b>Step 4 of 5: Select Your Interests &amp; Passions</b>\n"
+            "Tap at least <b>3 interests</b> below so we can find compatible matches, then tap <b>Continue</b>:"
+        ),
+        reply_markup=interests_keyboard(available, set(), lang=session.language),
     )
 
 
@@ -623,10 +635,14 @@ async def step_pref_goal(
     if callback.message:
         await rich_answer(
             callback.message,
-            f"{pe('✅')} Preferences saved!\n\n"
-            f"<b>Step 4 of 5: Interests</b>\n"
-            f"Tap at least <b>3 passions</b> below, then press Continue:",
-            reply_markup=interests_keyboard(available, set()),
+            (
+                f"{pe('✅')} ምርጫዎች ተቀምጠዋል!\n\n"
+                "<b>ደረጃ 4 ከ 5: ፍላጎቶች</b>\nቢያንስ <b>3 ፍላጎቶችን</b> ይምረጡና ቀጥል ይጫኑ:"
+                if session.language == "am"
+                else f"{pe('✅')} Preferences saved!\n\n"
+                "<b>Step 4 of 5: Interests</b>\nTap at least <b>3 passions</b> below, then press Continue:"
+            ),
+            reply_markup=interests_keyboard(available, set(), lang=session.language),
         )
     await callback.answer()
 
@@ -650,7 +666,7 @@ async def toggle_interest(callback: CallbackQuery, state: FSMContext) -> None:
     if callback.message:
         try:
             await callback.message.edit_reply_markup(
-                reply_markup=interests_keyboard(available, selected)
+                reply_markup=interests_keyboard(available, selected, lang=session.language)
             )
         except Exception:
             pass

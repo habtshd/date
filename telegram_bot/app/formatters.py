@@ -314,15 +314,73 @@ def calculate_profile_completeness(
     }
 
 
+_COMPLETENESS_AM: dict[str, dict[str, str]] = {
+    "identity": {
+        "name": "1. የፋይዳ መታወቂያ ያረጋግጡ",
+        "action_label": "1. ፋይዳ ያረጋግጡ 🪪",
+        "hint": "ስም፣ እድሜ፣ ጾታና ከተማ በፋይዳ ተረጋግጦ ይቆለፋል",
+    },
+    "goal": {
+        "name": "2. የመገለጫ ዝርዝር",
+        "action_label": "2. የመገለጫ ዝርዝር 📝",
+        "hint": "የግንኙነት ዓላማ (ጋብቻ፣ ከባድ ግንኙነት ወይም ፍቅር)",
+    },
+    "bio": {
+        "name": "3. የግል መግለጫ",
+        "action_label": "3. መግለጫ ይጻፉ ✏️",
+        "hint": "ስለራስዎና ስለሚወዱት አጭር መግለጫ",
+    },
+    "interests": {
+        "name": "4. ፍላጎቶችና መዝናኛዎች",
+        "action_label": "4. ፍላጎቶችን ይምረጡ ✨",
+        "hint": "ቢያንስ 3 ፍላጎቶች (ሙዚቃ፣ ጉዞ፣ ቡና ወዘተ.)",
+    },
+    "photo": {
+        "name": "5. ፎቶ ይጫኑ (ግዴታ)",
+        "action_label": "5. ፎቶ ይጫኑ 📸",
+        "hint": "የራስዎ የፊት ፎቶ ግዴታ ነው",
+    },
+}
+
+
 def format_profile_incomplete_message(
     completeness: dict[str, Any],
     action_label: str = "explore girls",
+    lang: str = "en",
 ) -> str:
     """Format rich notice when profile is not 100% fulfilled."""
+    is_am = lang == "am"
     pct = completeness.get("percentage", 0)
     bar = completeness.get("progress_bar", "[░░░░░░░░░░] 0%")
     completed = completeness.get("completed", [])
     missing = completeness.get("missing", [])
+
+    def _name(it: dict[str, Any]) -> str:
+        return _COMPLETENESS_AM.get(str(it.get("key") or ""), {}).get("name", it["name"]) if is_am else it["name"]
+
+    def _hint(it: dict[str, Any]) -> str:
+        return _COMPLETENESS_AM.get(str(it.get("key") or ""), {}).get("hint", it["hint"]) if is_am else it["hint"]
+
+    if is_am:
+        lines = [
+            f"{pe('🚫')} <b>100% የተሟላ መገለጫ ያስፈልጋል</b>\n",
+            "<blockquote>ለመቀጠል መገለጫዎ <b>100%</b> መሟላት አለበት። "
+            "ይህ መተማመንን፣ ጥራት ያለው ተዛማጅነትን እና እውነተኛነትን ያረጋግጣል።</blockquote>\n",
+            f"📊 <b>የመገለጫዎ ሙላት: {pct}%</b>",
+            f"<code>{bar}</code>\n",
+        ]
+        if completed:
+            lines.append("<b>የተጠናቀቁ ደረጃዎች:</b>")
+            for it in completed:
+                lines.append(f"• {pe('✅')} <b>{_name(it)}</b> ({it['weight']}%)")
+            lines.append("")
+        if missing:
+            lines.append("<b>100% ለመድረስ የሚቀሩት:</b>")
+            for it in missing:
+                lines.append(f"• ❌ <b>{_name(it)}</b> (+{it['weight']}%) — <i>{escape(_hint(it))}</i>")
+            lines.append("")
+        lines.append(f"{pe('💡')} <i>መገለጫዎን ለማጠናቀቅ ከታች ያሉትን ቁልፎች ይጫኑ!</i>")
+        return "\n".join(lines)
 
     lines = [
         f"{pe('🚫')} <b>100% Profile Completion Required</b>\n",
@@ -335,13 +393,13 @@ def format_profile_incomplete_message(
     if completed:
         lines.append("<b>Completed Steps:</b>")
         for it in completed:
-            lines.append(f"• {pe('✅')} <b>{it['name']}</b> ({it['weight']}%)")
+            lines.append(f"• {pe('✅')} <b>{_name(it)}</b> ({it['weight']}%)")
         lines.append("")
 
     if missing:
         lines.append("<b>Required to reach 100%:</b>")
         for it in missing:
-            lines.append(f"• ❌ <b>{it['name']}</b> (+{it['weight']}%) — <i>{escape(it['hint'])}</i>")
+            lines.append(f"• ❌ <b>{_name(it)}</b> (+{it['weight']}%) — <i>{escape(_hint(it))}</i>")
         lines.append("")
 
     lines.append(f"{pe('💡')} <i>Tap the buttons below to complete your profile and start exploring!</i>")
