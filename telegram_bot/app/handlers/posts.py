@@ -112,6 +112,28 @@ async def cmd_posts(
     await show_post(message, session, edit_in_place=False)
 
 
+@router.callback_query(F.data == "post:view")
+async def cb_view_posts(
+    callback: CallbackQuery,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    session = await ensure_user_ready(callback, store, api)
+    if not session:
+        return
+    try:
+        session.posts_cache = await api.get_posts(session)
+        session.posts_index = 0
+        session.posts_category = "All"
+        await store.save(session)
+    except ApiError as exc:
+        await handle_api_error(callback, exc, store)
+        return
+    if callback.message:
+        await show_post(callback.message, session, edit_in_place=False)
+    await callback.answer()
+
+
 @router.callback_query(F.data.startswith("post:nav:"))
 async def cb_post_nav(
     callback: CallbackQuery,

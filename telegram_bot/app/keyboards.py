@@ -521,7 +521,10 @@ def posts_keyboard(
             ]
         )
 
-    rows.append([ibtn("አዲስ ልጥፍ ፍጠር" if is_am else "Create New Post", "post:create", emoji="➕", style="success")])
+    rows.append([
+        ibtn("ልጥፎችን እይ" if is_am else "View Posts", "post:view", emoji="👀", style="primary"),
+        ibtn("አዲስ ልጥፍ ፍጠር" if is_am else "Create New Post", "post:create", emoji="➕", style="success"),
+    ])
     rows.extend(filter_rows)
     rows.append(back_to_menu_row(lang))
     return InlineKeyboardMarkup(inline_keyboard=rows)
