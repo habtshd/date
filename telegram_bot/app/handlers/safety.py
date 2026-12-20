@@ -10,7 +10,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..api_client import ApiError, BackendApiClient
 from ..formatters import pe
-from ..keyboards import ibtn, main_menu_inline_keyboard, report_reasons_keyboard
+from ..keyboards import ibtn, home_button_keyboard, report_reasons_keyboard
 from ..states import SafetyStates
 from ..storage import SessionStore
 from .helpers import ensure_user_ready, handle_api_error, rich_answer
@@ -48,7 +48,7 @@ async def cb_block_user(
             callback.message,
             f"{pe('❌')} <b>User Blocked</b>\n\n"
             "<blockquote>They have been removed from your Discovery, Matches, and Chat.</blockquote>",
-            reply_markup=main_menu_inline_keyboard(session.is_verified),
+            reply_markup=home_button_keyboard(session.language),
         )
     await callback.answer("Blocked")
 
@@ -181,5 +181,5 @@ async def _submit_report(
         message,
         f"{pe('✅')} <b>Report Submitted</b>\n\n"
         "<blockquote>Thank you for keeping our community safe. Our moderation team reviews all reports within 24 hours.</blockquote>",
-        reply_markup=main_menu_inline_keyboard(session.is_verified),
+        reply_markup=home_button_keyboard(session.language),
     )

@@ -296,9 +296,13 @@ def test_template_styling_and_keyboards_preserved() -> None:
     assert "Explore" in menu_labels
     assert "Verify Now" in menu_labels
     assert "Edit Profile" in menu_labels
-    assert "Help" in menu_labels
-    assert "Terms" in menu_labels
-    assert "Delete Account" in menu_labels
+    assert "Settings" in menu_labels
+    # Help, Terms, Language and Delete Account now live in Settings
+    assert "Help" not in menu_labels and "Delete Account" not in menu_labels
+    from app.keyboards import flow_settings_keyboard
+
+    settings_labels = [b.text for row in flow_settings_keyboard().inline_keyboard for b in row]
+    assert {"Help", "Terms", "Language", "Delete Account"} <= set(settings_labels)
 
     card = format_flow_profile_card(
         {"name": "Sara", "age": 24, "location": "Addis Ababa", "sensitive_status": "Virgin"},
@@ -604,6 +608,8 @@ async def test_amharic_buttons_and_bot_commands_update() -> None:
     assert menu_btns["flow:matches"] == "የተመረጡ"
     assert menu_btns["flow:edit_profile"] == "አካውንት ያስተካክሉ"
     assert "አሁን ያረጋግጡ" in menu_btns["flow:step:verify"]
+    assert menu_btns["flow:settings"] == "ቅንብሮች"
+    assert menu_btns["nav:notifications"] == "ማሳወቂያዎች"
 
     sens_am = flow_pref_sensitive_keyboard(set(), lang="am")
     sens_am_btns = {b.callback_data: b.text for row in sens_am.inline_keyboard for b in row}
@@ -1605,3 +1611,69 @@ async def test_cancel_pay_and_nav_menu_stay_on_new_flow_main_menu() -> None:
     assert "flow:matches" in cancel_menu_cbs
 
     await store.close()
+
+
+def test_verified_menu_button_opens_status_not_reupload():
+    menu = flow_main_menu_keyboard(is_verified=True)
+    btns = {b.text: b.callback_data for row in menu.inline_keyboard for b in row}
+    assert btns["Verified"] == "verify:status"
+    assert "flow:step:verify" not in btns.values()
+    assert [b.callback_data for b in menu.inline_keyboard[1]] == ["nav:chats", "nav:notifications"]
+    assert [b.callback_data for b in menu.inline_keyboard[2]] == ["nav:posts", "nav:games"]
+    assert [b.callback_data for b in menu.inline_keyboard[3]] == ["flow:edit_profile", "flow:settings"]
+
+
+@pytest.mark.asyncio
+async def test_settings_submenu_has_all_buttons():
+    from app.handlers.flow import cb_home_settings
+
+    store = SessionStore(":memory:")
+    await store.init()
+    cb = MagicMock()
+    cb.from_user = SimpleNamespace(id=601, username="x", first_name="X")
+    cb.data = "flow:settings"
+    cb.message = MagicMock()
+    cb.message.answer = AsyncMock(return_value=cb.message)
+    cb.answer = AsyncMock()
+    await cb_home_settings(cb, store)
+    markup = cb.message.answer.call_args.kwargs["reply_markup"]
+    cbs = [b.callback_data for row in markup.inline_keyboard for b in row]
+    assert cbs == ["flow:help", "flow:terms_view", "flow:lang_menu", "nav:settings", "flow:delete_prompt", "flow:home"]
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_verify_status_for_verified_user_shows_only_home():
+    from app.handlers import verification
+
+    store = SessionStore(":memory:")
+    await store.init()
+    sess = await store.get(602)
+    sess.access_token = "tok"
+    sess.verification_status = "VERIFIED"
+    await store.save(sess)
+    api = MagicMock(spec=BackendApiClient)
+    api.get_verification_status = AsyncMock(return_value={"status": "VERIFIED"})
+    api.get_me = AsyncMock(return_value={})
+    cb = MagicMock()
+    cb.from_user = SimpleNamespace(id=602, username="x", first_name="X")
+    cb.data = "verify:status"
+    cb.message = MagicMock()
+    cb.message.answer = AsyncMock(return_value=cb.message)
+    cb.answer = AsyncMock()
+    with patch.object(verification, "ensure_user_ready", AsyncMock(return_value=sess)):
+        await verification.cb_check_verification_status(cb, MagicMock(), store, api)
+    assert "Fayda Identity Verified" in cb.message.answer.call_args.args[0]
+    markup = cb.message.answer.call_args.kwargs["reply_markup"]
+    assert [b.callback_data for row in markup.inline_keyboard for b in row] == ["flow:home"]
+    await store.close()
+
+
+def test_old_main_menus_are_gone():
+    import pathlib
+
+    app_dir = pathlib.Path(__file__).resolve().parent.parent / "app"
+    for path in app_dir.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        assert "main_menu_inline_keyboard" not in text, path
+        assert "standard_main_menu_keyboard" not in text, path

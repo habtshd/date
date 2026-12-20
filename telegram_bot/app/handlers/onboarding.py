@@ -17,10 +17,10 @@ from ..formatters import (
     pe,
 )
 from ..keyboards import (
+    home_button_keyboard,
     city_keyboard,
     gender_keyboard,
     interests_keyboard,
-    main_menu_inline_keyboard,
     onboarding_photo_keyboard,
     profile_actions_keyboard,
     profile_incomplete_keyboard,
@@ -386,9 +386,7 @@ async def step_bio(
                 f"{pe('🎉')} <b>Bio Saved! Your profile is now 100% complete!</b>\n\n"
                 f"<code>{completeness['progress_bar']}</code>\n\n"
                 "You can now explore girls freely!",
-                reply_markup=main_menu_inline_keyboard(
-                    session.is_verified, is_authenticated=True, portal=session.portal
-                ),
+                reply_markup=home_button_keyboard(session.language),
                 message_effect_id=EFFECT_CONFETTI,
             )
         else:
@@ -455,9 +453,7 @@ async def step_goal(
                     f"{pe('🎉')} <b>Profile Details Saved! Profile 100% complete!</b>\n\n"
                     f"<code>{completeness['progress_bar']}</code>\n\n"
                     "You can now explore girls freely!",
-                    reply_markup=main_menu_inline_keyboard(
-                        session.is_verified, is_authenticated=True, portal=session.portal
-                    ),
+                    reply_markup=home_button_keyboard(session.language),
                     message_effect_id=EFFECT_CONFETTI,
                 )
             else:
@@ -618,9 +614,7 @@ async def step_pref_goal(
             await rich_answer(
                 callback.message,
                 f"{pe('✅')} <b>Preferences updated!</b>",
-                reply_markup=main_menu_inline_keyboard(
-                    session.is_verified, is_authenticated=True, portal=session.portal
-                ),
+                reply_markup=home_button_keyboard(session.language),
             )
         await callback.answer("Saved")
         return
@@ -699,9 +693,7 @@ async def save_interests(
                     f"{pe('🎉')} <b>Interests Saved! Profile 100% complete!</b>\n\n"
                     f"<code>{completeness['progress_bar']}</code>\n\n"
                     "You can now explore girls freely!",
-                    reply_markup=main_menu_inline_keyboard(
-                        session.is_verified, is_authenticated=True, portal=session.portal
-                    ),
+                    reply_markup=home_button_keyboard(session.language),
                     message_effect_id=EFFECT_CONFETTI,
                 )
             else:
@@ -832,9 +824,7 @@ async def _finish_onboarding(
                 f"{pe('🎉')} <b>Photo Uploaded! Profile 100% Complete!</b>\n\n"
                 f"<code>{completeness['progress_bar']}</code>\n\n"
                 "You can now explore girls freely!",
-                reply_markup=main_menu_inline_keyboard(
-                    session.is_verified, is_authenticated=True, portal=session.portal
-                ),
+                reply_markup=home_button_keyboard(session.language),
                 message_effect_id=EFFECT_CONFETTI,
             )
         else:
@@ -854,9 +844,7 @@ async def _finish_onboarding(
             f"{pe('🎉')} <b>Profile 100% Complete!</b>\n"
             f"<code>[██████████] 100%</code>\n\n"
             f"{pe('✨')} <b>Your Verified Profile is Live & Ready to Explore Girls!</b>\n\n{summary}",
-            reply_markup=main_menu_inline_keyboard(
-                session.is_verified, is_authenticated=True, portal=session.portal
-            ),
+            reply_markup=home_button_keyboard(session.language),
             message_effect_id=EFFECT_CONFETTI,
         )
     else:

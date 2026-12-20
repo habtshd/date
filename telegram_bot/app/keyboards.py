@@ -130,78 +130,6 @@ def admin_dashboard_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def main_menu_inline_keyboard(
-    is_verified: bool = True,
-    is_authenticated: bool = True,
-    portal: str = "",
-) -> InlineKeyboardMarkup:
-    """Styled 2-column premium inline hub tailored to Men, Women, Guest, and Verified states."""
-    explore_label = (
-        "Explore Women" if portal == "MEN" else "Explore Men" if portal == "WOMEN" else "Explore Profiles"
-    )
-    swipe_label = (
-        "Swipe Women" if portal == "MEN" else "Swipe Men" if portal == "WOMEN" else "Discover Swipe"
-    )
-
-    if not is_authenticated:
-        return InlineKeyboardMarkup(
-            inline_keyboard=[
-                [
-                    ibtn(f"{explore_label} (Preview)", "nav:discover", emoji="🔍", style="primary"),
-                    ibtn("Community Posts", "nav:posts", emoji="💡", style="primary"),
-                ],
-                [
-                    ibtn("How It Works", "nav:features", emoji="❓"),
-                    ibtn("My Connections", "nav:chats", emoji="🤝"),
-                ],
-                [
-                    ibtn("Verify with Fayda ID", "verify:gate_start", emoji="🪪", style="success"),
-                    ibtn("Dating Games", "nav:games", emoji="🎮", style="primary"),
-                ],
-                [ibtn("Switch Portal", "nav:portals", emoji="🌐")],
-            ]
-        )
-
-    rows: list[list[InlineKeyboardButton]] = [
-        [
-            ibtn(
-                swipe_label if is_verified else f"{explore_label} (Preview)",
-                "nav:discover",
-                emoji="🔍",
-                style="primary",
-            ),
-            ibtn("Posts & Ideas", "nav:posts", emoji="💡", style="primary"),
-        ],
-        [
-            ibtn("New Post", "post:create", emoji="➕", style="success" if is_verified else None),
-            ibtn("Matches", "nav:matches", emoji="💖"),
-        ],
-        [
-            ibtn("My Connections", "nav:chats", emoji="🤝", style="success" if is_verified else None),
-            ibtn("My Profile", "nav:profile", emoji="👤"),
-        ],
-        [
-            ibtn("Notifications", "nav:notifications", emoji="🔔", style="primary"),
-            ibtn("Dating Games", "nav:games", emoji="🎮", style="success"),
-        ],
-        [
-            ibtn("How It Works", "nav:features", emoji="❓"),
-            ibtn("Settings & Safety", "nav:settings", emoji="⚙️"),
-        ],
-        [
-            ibtn(
-                "Fayda Verified" if is_verified else "Verify Fayda Now",
-                "verify:status" if is_verified else "verify:start",
-                emoji="✅" if is_verified else "🪪",
-                style="success" if is_verified else "danger",
-            ),
-        ],
-    ]
-    if not is_verified:
-        rows.append([ibtn("Switch Portal", "nav:portals", emoji="🌐")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
 def fayda_gate_keyboard(is_authenticated: bool) -> InlineKeyboardMarkup:
     """Keyboard shown when an unverified user attempts an action requiring Fayda verification."""
     verify_cb = "verify:start" if is_authenticated else "verify:gate_start"
@@ -220,7 +148,7 @@ def fayda_gate_keyboard(is_authenticated: bool) -> InlineKeyboardMarkup:
 def back_to_menu_row() -> list[InlineKeyboardButton]:
     """Compact footer navigation row for sub-screens."""
     return [
-        ibtn("Home Hub", "nav:menu", emoji="🏠", style="primary"),
+        ibtn("Home Hub", "flow:home", emoji="🏠", style="primary"),
         ibtn("Discover", "nav:discover", emoji="🔍"),
         ibtn("Connections", "nav:chats", emoji="🤝"),
     ]
@@ -632,32 +560,6 @@ def settings_keyboard() -> InlineKeyboardMarkup:
 # =============================================================================
 # PROJECT SPECIFICATION KEYBOARDS
 # =============================================================================
-
-
-def standard_main_menu_keyboard(is_verified: bool = False) -> InlineKeyboardMarkup:
-    """The 8 main menu options defined in Section 2 of Project Spec."""
-    explore_btn_label = "Explore People" if is_verified else "Explore People (Verify 🪪)"
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [ibtn(explore_btn_label, "nav:discover", emoji="🔍", style="primary")],
-            [
-                ibtn("How It Works", "info:how_it_works", emoji="ℹ️"),
-                ibtn("About Us", "info:about_us", emoji="📖"),
-            ],
-            [
-                ibtn("Membership & Pricing", "info:pricing", emoji="💎"),
-                ibtn("Privacy & Security", "info:privacy", emoji="🔒"),
-            ],
-            [
-                ibtn("Terms & Conditions", "info:terms", emoji="📜"),
-                ibtn("Help & Support", "info:help", emoji="💬"),
-            ],
-            [
-                ibtn("My Account", "nav:account", emoji="👤", style="success"),
-                ibtn("Dating Games", "nav:games", emoji="🎮", style="primary"),
-            ],
-        ]
-    )
 
 
 def spec_discovery_card_keyboard(
@@ -1237,8 +1139,9 @@ def flow_bio_keyboard(has_bio: bool = False, lang: str = "en") -> Optional[Inlin
 def flow_main_menu_keyboard(
     is_verified: bool = False, lang: str = "en", explore_url: str = ""
 ) -> InlineKeyboardMarkup:
+    """The one main menu every screen returns to."""
     verify_btn = (
-        ibtn(tr_label("Verified", lang), "flow:step:verify", emoji="✅", style="success")
+        ibtn(tr_label("Verified", lang), "verify:status", emoji="✅", style="success")
         if is_verified
         else ibtn(tr_label("Verify Now", lang), "flow:step:verify", emoji="🪪", style="danger")
     )
@@ -1255,20 +1158,43 @@ def flow_main_menu_keyboard(
                 ibtn(tr_label("Matches (Top 5)", lang), "flow:matches", emoji="💘", style="primary"),
                 explore_btn,
             ],
-            [ibtn(tr_label("Connections", lang), "nav:chats", emoji="🤝", style="success")],
             [
-                verify_btn,
-                ibtn(tr_label("Edit Profile", lang), "flow:edit_profile", emoji="✏️"),
+                ibtn(tr_label("Connections", lang), "nav:chats", emoji="🤝", style="success"),
+                ibtn(tr_label("Notifications", lang), "nav:notifications", emoji="🔔"),
             ],
+            [
+                ibtn(tr_label("Posts & Ideas", lang), "nav:posts", emoji="💡"),
+                ibtn(tr_label("Dating Games", lang), "nav:games", emoji="🎮"),
+            ],
+            [
+                ibtn(tr_label("Edit Profile", lang), "flow:edit_profile", emoji="✏️"),
+                ibtn(tr_label("Settings", lang), "flow:settings", emoji="⚙️"),
+            ],
+            [verify_btn],
+        ]
+    )
+
+
+def flow_settings_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
+    """Settings submenu: help, terms, language, privacy & safety, delete account."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
             [
                 ibtn(tr_label("Help", lang), "flow:help", emoji="❓"),
                 ibtn(tr_label("Terms", lang), "flow:terms_view", emoji="📜"),
             ],
-            [
-                ibtn(tr_label("Language", lang), "flow:lang_menu", emoji="🌐"),
-                ibtn(tr_label("Delete Account", lang), "flow:delete_prompt", emoji="🗑", style="danger"),
-            ],
+            [ibtn(tr_label("Language", lang), "flow:lang_menu", emoji="🌐")],
+            [ibtn(tr_label("Privacy & Safety", lang), "nav:settings", emoji="🛡")],
+            [ibtn(tr_label("Delete Account", lang), "flow:delete_prompt", emoji="🗑", style="danger")],
+            [ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary")],
         ]
+    )
+
+
+def home_button_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
+    """A single 🏠 Home button back to the main menu."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary")]]
     )
 
 

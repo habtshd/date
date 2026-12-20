@@ -24,7 +24,7 @@ from ..connections import (
 )
 from ..constants import SUPPORT_CONTACTS
 from ..formatters import pe
-from ..keyboards import back_to_menu_row, ibtn, main_menu_inline_keyboard
+from ..keyboards import back_to_menu_row, ibtn, home_button_keyboard
 from ..states import ChatStates
 from ..storage import SessionStore, UserSession
 from .helpers import handle_api_error, require_fayda_verified, rich_answer, send_bot_message_safe
@@ -109,7 +109,7 @@ async def show_chats_list(
             target,
             f"{pe('🤝')} <b>ሁሉም ግንኙነቶችዎ ተደብቀዋል</b>" if session.language == "am"
             else f"{pe('🤝')} <b>All your connections are hidden.</b>",
-            reply_markup=main_menu_inline_keyboard(session.is_verified),
+            reply_markup=home_button_keyboard(session.language),
         )
         return
     connections = shown
@@ -124,7 +124,7 @@ async def show_chats_list(
             "you'll get their Telegram username and phone number here.</blockquote>"
         )
         await rich_answer(target, empty_text,
-            reply_markup=main_menu_inline_keyboard(session.is_verified),
+            reply_markup=home_button_keyboard(session.language),
         )
         return
     await rich_answer(target, _connections_text(connections, session.language), reply_markup=_connections_keyboard(connections, session.language))

@@ -22,7 +22,7 @@ from ..fayda_qr import (
     mask_fayda_id,
 )
 from ..formatters import calculate_age, pe
-from ..keyboards import back_to_menu_row, ibtn, main_menu_inline_keyboard, relationship_goal_keyboard
+from ..keyboards import back_to_menu_row, ibtn, home_button_keyboard, relationship_goal_keyboard
 from ..states import OnboardingStates, VerificationStates
 from ..storage import SessionStore, UserSession
 from .helpers import ensure_user_ready, handle_api_error, rich_answer
@@ -211,9 +211,7 @@ async def cmd_verify(
             message,
             f"{pe('✅')} <b>You're Verified! {pe('🇪🇹')}</b>\n\n"
             "<blockquote>Your Fayda identity is confirmed and your profile is active across Agar.</blockquote>",
-            reply_markup=main_menu_inline_keyboard(
-                is_verified=True, is_authenticated=True, portal=session.portal
-            ),
+            reply_markup=home_button_keyboard(session.language),
         )
         return
 
@@ -345,9 +343,7 @@ async def cb_check_verification_status(
                 callback.message,
                 f"{pe('✅')} <b>Fayda Identity Verified {pe('🇪🇹')}</b>\n\n"
                 "<blockquote>Your profile is verified with Fayda and protected from edits.</blockquote>",
-                reply_markup=main_menu_inline_keyboard(
-                    is_verified=True, is_authenticated=True, portal=session.portal
-                ),
+                reply_markup=home_button_keyboard(session.language),
             )
         else:
             await prompt_fayda_id_entry(callback.message, state)

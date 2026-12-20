@@ -16,6 +16,7 @@ from ..connections import is_connected_with, remember_connection
 from ..constants import OFFICIAL_PAYMENT_ACCOUNTS, SUPPORT_CONTACTS, CONNECTION_FEE_ETB, tr_label
 from ..formatters import extract_photo_url, format_match_list, format_spec_discovery_card, pe
 from ..keyboards import (
+    home_button_keyboard,
     back_to_menu_row,
     connection_payment_keyboard,
     connection_request_recipient_keyboard,
@@ -124,9 +125,7 @@ async def cb_unmatch(
 
 
 def _flow_home_markup(lang: str = "en") -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[[ibtn(tr_label("Home", lang), "flow:home", emoji="🏠", style="primary")]]
-    )
+    return home_button_keyboard(lang)
 
 
 def _parse_conn_callback(data: str) -> tuple[str, int]:

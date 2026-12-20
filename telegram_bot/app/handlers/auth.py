@@ -20,12 +20,12 @@ from ..formatters import (
     pe,
 )
 from ..keyboards import (
+    flow_main_menu_keyboard,
+    home_button_keyboard,
     ibtn,
-    main_menu_inline_keyboard,
     otp_helper_keyboard,
     portal_selector_keyboard,
     share_phone_keyboard,
-    standard_main_menu_keyboard,
 )
 from ..states import AuthStates, OnboardingStates
 from ..storage import SessionStore
@@ -80,7 +80,7 @@ async def cmd_start(
 
     # Initial Bot Experience matching Project Spec Section 2
     welcome_text = format_spec_welcome_message()
-    welcome_kb = standard_main_menu_keyboard(is_verified=session.is_verified)
+    welcome_kb = flow_main_menu_keyboard(is_verified=session.is_verified, lang=session.language)
 
     if show_admin:
         # Include quick Admin Command Portal button for authorized administrators
@@ -149,11 +149,7 @@ async def cancel_phone_input(
             is_authenticated=session.is_authenticated,
             portal=session.portal,
         ),
-        reply_markup=main_menu_inline_keyboard(
-            is_verified=session.is_verified,
-            is_authenticated=session.is_authenticated,
-            portal=session.portal,
-        ),
+        reply_markup=home_button_keyboard(session.language),
     )
 
 
@@ -204,22 +200,9 @@ async def _complete_auth_success(
         )
         return
 
-    await state.clear()
-    await rich_answer(
-        message,
-        format_hub_message(
-            phone=session.phone_number,
-            is_verified=session.is_verified,
-            is_authenticated=session.is_authenticated,
-            portal=session.portal,
-        ),
-        reply_markup=main_menu_inline_keyboard(
-            is_verified=session.is_verified,
-            is_authenticated=session.is_authenticated,
-            portal=session.portal,
-        ),
-        message_effect_id=EFFECT_CONFETTI,
-    )
+    from .flow import _send_main_menu
+
+    await _send_main_menu(message, session, state)
 
 
 @router.message(AuthStates.waiting_for_phone, F.contact)

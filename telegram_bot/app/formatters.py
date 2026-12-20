@@ -891,6 +891,12 @@ def format_flow_main_menu(
             f"{pe('🏠')} <b>Agar — ዋና ማውጫ (Home)</b> {pe('🇪🇹')}\n\n"
             f"• <b>ተጠቃሚ:—</b> {name}\n"
             f"• <b>ሁኔታ:—</b> {status_label}\n\n"
+            f"• {pe('💘')} <b>የተመረጡ:—</b> ለእርስዎ የተመረጡ 5 ሰዎች\n"
+            f"• {pe('🔍')} <b>አጋር ፈልግ:—</b> መገለጫዎችን ይመልከቱ\n"
+            f"• {pe('🤝')} <b>ግንኙነቶቼ:—</b> የተገናኙዋቸው ሰዎች\n"
+            f"• {pe('🔔')} <b>ማሳወቂያዎች:—</b> አዲስ ፍላጎቶችና መልዕክቶች\n"
+            f"• {pe('💡')} <b>ልጥፎችና ሀሳቦች</b> · {pe('🎮')} <b>የፍቅር ጨዋታዎች</b>\n"
+            f"• {pe('✏️')} <b>አካውንት ያስተካክሉ</b> · {pe('⚙️')} <b>ቅንብሮች:—</b> እገዛ፣ ውሎች፣ ቋንቋ፣ ደህንነት\n\n"
             f"{pe('✨')} <i>ከታች ያለውን አማራጭ ይምረጡ:-</i>"
         )
     return (
@@ -899,7 +905,10 @@ def format_flow_main_menu(
         f"• <b>Status:—</b> {status_label}\n\n"
         f"• {pe('💘')} <b>Matches:—</b> Top 5 tailored matches\n"
         f"• {pe('🔍')} <b>Explore:—</b> Browse profiles\n"
-        f"• {pe('✏️')} <b>Edit Profile:—</b> Update your questions &amp; preferences\n\n"
+        f"• {pe('🤝')} <b>Connections:—</b> People you're connected with\n"
+        f"• {pe('🔔')} <b>Notifications:—</b> New interests &amp; updates\n"
+        f"• {pe('💡')} <b>Posts &amp; Ideas</b> · {pe('🎮')} <b>Dating Games</b>\n"
+        f"• {pe('✏️')} <b>Edit Profile</b> · {pe('⚙️')} <b>Settings:—</b> Help, terms, language, safety\n\n"
         f"{pe('✨')} <i>Choose an option below:-</i>"
     )
 

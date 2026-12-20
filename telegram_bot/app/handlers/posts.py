@@ -13,7 +13,7 @@ from ..api_client import ApiError, BackendApiClient
 from ..constants import EFFECT_FIRE, PHOTO_PRESETS
 from ..formatters import format_post_card, pe
 from ..keyboards import (
-    main_menu_inline_keyboard,
+    home_button_keyboard,
     post_category_keyboard,
     post_photo_keyboard,
     posts_keyboard,
@@ -284,7 +284,7 @@ async def _publish_post(
     await rich_answer(
         message,
         f"{pe('🔥')} <b>Post published!</b>",
-        reply_markup=main_menu_inline_keyboard(session.is_verified, session.is_authenticated),
+        reply_markup=home_button_keyboard(session.language),
         message_effect_id=EFFECT_FIRE,
     )
     await show_post(message, session, edit_in_place=False)

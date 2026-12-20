@@ -90,6 +90,7 @@ from ..keyboards import (
     flow_language_keyboard,
     flow_location_keyboard,
     flow_main_menu_keyboard,
+    flow_settings_keyboard,
     flow_matches_keyboard,
     flow_name_keyboard,
     flow_photo_permission_respond_keyboard,
@@ -3300,6 +3301,20 @@ async def cb_edit_profile(
     await state.update_data(editing_profile=True)
     if callback.message:
         await _prompt_profile_photo(callback.message, state, session, onboarding_mode=True)
+
+
+@router.callback_query(F.data == "flow:settings")
+async def cb_home_settings(callback: CallbackQuery, store: SessionStore) -> None:
+    session = await store.get(callback.from_user.id)
+    if callback.message:
+        await rich_answer(
+            callback.message,
+            "⚙️ <b>ቅንብሮች</b>\n\nእገዛ፣ ውሎች፣ ቋንቋ፣ ግላዊነትና ደህንነት፣ ወይም አካውንት መሰረዝ።"
+            if session.language == "am"
+            else "⚙️ <b>Settings</b>\n\nHelp, terms, language, privacy &amp; safety, or delete your account.",
+            reply_markup=flow_settings_keyboard(session.language),
+        )
+    await callback.answer()
 
 
 @router.callback_query(F.data == "flow:help")

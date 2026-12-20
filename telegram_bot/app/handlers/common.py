@@ -11,7 +11,6 @@ from ..api_client import ApiError, BackendApiClient
 from ..config import Settings
 from ..constants import EFFECT_HEART
 from ..formatters import (
-    format_hub_message,
     format_info_about_us,
     format_info_help,
     format_info_how_it_works,
@@ -22,19 +21,17 @@ from ..formatters import (
     format_my_account_hub,
     format_notifications,
     format_portal_selector,
-    format_spec_welcome_message,
     pe,
 )
 from ..keyboards import (
+    home_button_keyboard,
     back_to_menu_row,
     ibtn,
-    main_menu_inline_keyboard,
     matches_list_keyboard,
     my_account_keyboard,
     notifications_keyboard,
     photo_privacy_toggle_keyboard,
     portal_selector_keyboard,
-    standard_main_menu_keyboard,
 )
 from ..storage import SessionStore
 from .helpers import (
@@ -74,34 +71,6 @@ async def send_portal_selector(
     )
 
 
-async def send_main_hub(
-    target: Message,
-    store: SessionStore,
-    user_id: int,
-    *,
-    username: str | None = None,
-    settings: Settings | None = None,
-    remove_reply_kb: bool = False,
-    with_effect: bool = False,
-) -> None:
-    session = await store.get(user_id)
-
-    if remove_reply_kb:
-        msg = await target.answer("✨", reply_markup=ReplyKeyboardRemove())
-        try:
-            await msg.delete()
-        except Exception:
-            pass
-
-    # Display welcoming experience & 8-option main menu (Project Spec Section 2)
-    await rich_answer(
-        target,
-        format_spec_welcome_message(),
-        reply_markup=standard_main_menu_keyboard(is_verified=session.is_verified),
-        message_effect_id=EFFECT_HEART if with_effect else None,
-    )
-
-
 async def cmd_myid(message: Message, settings: Settings) -> None:
     if message.from_user is None:
         return
@@ -133,9 +102,7 @@ async def cmd_portal(
             message,
             f"{pe('🔒')} <b>Portal Locked by Fayda ID</b>\n\n"
             "<blockquote>Your profile and portal are verified by Fayda National ID and cannot be changed.</blockquote>",
-            reply_markup=main_menu_inline_keyboard(
-                is_verified=True, is_authenticated=True, portal=session.portal
-            ),
+            reply_markup=home_button_keyboard(session.language),
         )
         return
     await send_portal_selector(
@@ -223,7 +190,9 @@ async def cb_select_portal(
         except ApiError:
             pass
 
-    await send_main_hub(callback.message, store, callback.from_user.id, with_effect=True)
+    from .flow import _send_main_menu
+
+    await _send_main_menu(callback.message, session, state)
     await callback.answer(
         "Men's Portal" if portal == "MEN" else "Women's Portal"
     )
