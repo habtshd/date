@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="am">
+<html lang="am" data-mode="coffee">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
@@ -8,166 +8,420 @@
 <style>
   :root {
     --bg: #110a06;
+    --bg-glow: #311b0e;
+    --header-fade: rgba(17, 10, 6, .88);
+    --nav-bg: rgba(14, 8, 5, .94);
+    --stage-bg: #140b06;
     --card: rgba(255, 236, 214, .06);
     --card-hi: rgba(255, 236, 214, .11);
     --line: rgba(255, 224, 186, .11);
+    --stage-line: rgba(255, 224, 186, .14);
     --text: #fdf6ec;
     --muted: #b99e84;
     --gold: #f5bf56;
+    --gold-hi: #fad06c;
+    --gold-lo: #e2992d;
+    --gold-soft: rgba(245, 191, 86, .12);
+    --gold-ring: rgba(245, 191, 86, .32);
+    --gold-glow: rgba(245, 191, 86, .28);
+    --accent-ink: #1e1107;
     --green: #3dce75;
     --red: #f15a45;
+    --art-a: linear-gradient(135deg, #1f5c3e, #4ea86d);
+    --art-b: linear-gradient(135deg, #7c4221, #d98840);
+    --art-c: linear-gradient(135deg, #7d2536, #e06154);
+    --num-bg: linear-gradient(155deg, #6e4124, #432512);
+    --mem-bg: linear-gradient(160deg, #3c2619, #24150d);
+    --mem-open-bg: linear-gradient(160deg, #744425, #472814);
+    --tile-bg: linear-gradient(160deg, rgba(255, 236, 214, .12), rgba(255, 236, 214, .04));
+    --lit-bg: linear-gradient(145deg, #ffe08a, #e79628);
+    --toast-bg: rgba(28, 17, 11, .94);
+    --choice-a: linear-gradient(160deg, #6b391e, #b86a31);
+    --choice-b: linear-gradient(160deg, #1d4d3a, #499465);
   }
-  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+  :root[data-mode="house"] {
+    --bg: #0c141c;
+    --bg-glow: #22384c;
+    --header-fade: rgba(12, 20, 28, .88);
+    --nav-bg: rgba(10, 16, 23, .94);
+    --stage-bg: #111c26;
+    --card: rgba(232, 224, 206, .06);
+    --card-hi: rgba(232, 224, 206, .11);
+    --line: rgba(212, 200, 176, .13);
+    --stage-line: rgba(238, 198, 134, .18);
+    --text: #f6f3ec;
+    --muted: #9eb0bf;
+    --gold: #f4a83b;
+    --gold-hi: #ffc563;
+    --gold-lo: #d97e24;
+    --gold-soft: rgba(244, 168, 59, .14);
+    --gold-ring: rgba(244, 168, 59, .36);
+    --gold-glow: rgba(244, 168, 59, .30);
+    --accent-ink: #1a1207;
+    --green: #3dce75;
+    --red: #f06046;
+    --art-a: linear-gradient(135deg, #b85d2c, #e59a45);
+    --art-b: linear-gradient(135deg, #27536e, #4a89a8);
+    --art-c: linear-gradient(135deg, #7c2d3e, #d96452);
+    --num-bg: linear-gradient(155deg, #3c5468, #243544);
+    --mem-bg: linear-gradient(160deg, #283a4a, #17232e);
+    --mem-open-bg: linear-gradient(160deg, #8e4f28, #573018);
+    --tile-bg: linear-gradient(160deg, rgba(226, 232, 238, .12), rgba(226, 232, 238, .04));
+    --lit-bg: linear-gradient(145deg, #ffd176, #e68224);
+    --toast-bg: rgba(16, 26, 36, .95);
+    --choice-a: linear-gradient(160deg, #7a4220, #c97736);
+    --choice-b: linear-gradient(160deg, #1d4a5c, #3d879e);
+  }
+
+  html, body, main, section, header, nav, button, div, h1, h2, h3, p, span, i, b, small {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
   [hidden] { display: none !important; }
   html, body {
-    margin: 0; min-height: 100%;
-    background: radial-gradient(ellipse at 50% -10%, #311b0e 0%, var(--bg) 56%);
+    margin: 0;
+    min-height: 100%;
+    background: radial-gradient(ellipse at 50% -10%, var(--bg-glow) 0%, var(--bg) 56%);
     color: var(--text);
     font-family: "Noto Sans Ethiopic", "Abyssinica SIL", "Nyala", system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-  body { min-height: 100vh; padding: env(safe-area-inset-top) 0 calc(72px + env(safe-area-inset-bottom)); overflow-x: hidden; }
+  body {
+    min-height: 100vh;
+    padding: env(safe-area-inset-top) 0 calc(72px + env(safe-area-inset-bottom));
+    overflow-x: hidden;
+  }
 
   header {
-    position: sticky; top: 0; z-index: 5;
-    display: flex; align-items: center; justify-content: space-between;
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     padding: 12px 16px;
     backdrop-filter: blur(14px);
-    background: linear-gradient(180deg, rgba(17,10,6,.88), rgba(17,10,6,0));
+    background: linear-gradient(180deg, var(--header-fade), transparent);
   }
   .brand { font-size: 16px; font-weight: 900; display: flex; align-items: center; gap: 7px; }
   .brand i { width: 8px; height: 8px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 12px var(--gold); }
   .head-r { display: flex; align-items: center; gap: 8px; }
   .icon-btn {
-    border: 1px solid var(--line); background: var(--card-hi); color: var(--text);
-    width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
-    font-size: 14px; cursor: pointer; padding: 0;
+    border: 1px solid var(--line);
+    background: var(--card-hi);
+    color: var(--text);
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 14px;
+    cursor: pointer;
+    padding: 0;
   }
   .pill {
-    background: var(--card-hi); border: 1px solid rgba(245,191,86,.32);
-    border-radius: 999px; padding: 5px 12px; font-weight: 800; font-size: 13.5px;
-    display: flex; align-items: center; gap: 5px;
-    transition: transform .25s cubic-bezier(.2,1.6,.4,1);
+    background: var(--card-hi);
+    border: 1px solid var(--gold-ring);
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-weight: 800;
+    font-size: 13.5px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    transition: background-color .2s, color .2s;
+    @media (prefers-reduced-motion: no-preference) {
+      transition: transform .25s cubic-bezier(.2, 1.6, .4, 1), background-color .2s, color .2s;
+    }
   }
   .pill small { color: var(--muted); font-size: 11px; font-weight: 600; }
-  .pill.pop { transform: scale(1.18); background: var(--gold); color: #1c1007; }
+  .pill.pop {
+    background: var(--gold);
+    color: var(--accent-ink);
+    @media (prefers-reduced-motion: no-preference) {
+      transform: scale(1.18);
+    }
+  }
 
   main { padding: 0 14px; max-width: 480px; margin: 0 auto; }
   .screen { display: none; }
-  .screen.on { display: block; animation: in .25s cubic-bezier(.2,.9,.3,1); }
-  @keyframes in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .screen.on {
+    display: block;
+    @media (prefers-reduced-motion: no-preference) {
+      animation: in .25s cubic-bezier(.2, .9, .3, 1);
+    }
+  }
+  @keyframes in {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: none; }
+  }
 
-  .hero { font-size: 25px; font-weight: 900; margin: 8px 0 14px; }
+  .hero-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 8px 0 14px;
+  }
+  .hero { font-size: 25px; font-weight: 900; margin: 0; }
+  .mode-badge {
+    font-size: 11.5px;
+    font-weight: 800;
+    color: var(--gold);
+    background: var(--gold-soft);
+    border: 1px solid var(--gold-ring);
+    border-radius: 999px;
+    padding: 4px 10px;
+    white-space: nowrap;
+  }
+
+  .mode-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 4px;
+    margin-bottom: 12px;
+  }
+  .mode-switch button {
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 800;
+    padding: 8px 0;
+    cursor: pointer;
+    transition: background-color .18s, color .18s;
+  }
+  .mode-switch button.on {
+    background: var(--gold);
+    color: var(--accent-ink);
+    box-shadow: 0 4px 12px var(--gold-glow);
+  }
+
   .diff-bar {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
-    background: var(--card); border: 1px solid var(--line);
-    border-radius: 14px; padding: 4px; margin-bottom: 14px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 4px;
+    margin-bottom: 14px;
   }
   .diff-bar button {
-    border: 0; border-radius: 10px; background: transparent; color: var(--muted);
-    font: inherit; font-size: 12.5px; font-weight: 800; padding: 8px 0; cursor: pointer;
-    transition: all .18s;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 800;
+    padding: 8px 0;
+    cursor: pointer;
+    transition: background-color .18s, color .18s;
   }
-  .diff-bar button.on { background: var(--gold); color: #1e1107; box-shadow: 0 4px 12px rgba(245,191,86,.28); }
+  .diff-bar button.on {
+    background: var(--gold);
+    color: var(--accent-ink);
+    box-shadow: 0 4px 12px var(--gold-glow);
+  }
 
   .stats {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-bottom: 14px;
   }
   .stat {
-    background: var(--card); border: 1px solid var(--line); border-radius: 16px;
-    padding: 10px 8px; text-align: center;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 10px 8px;
+    text-align: center;
   }
   .stat b { display: block; font-size: 17px; color: var(--gold); }
   .stat span { font-size: 10.5px; color: var(--muted); font-weight: 700; }
 
   .card {
-    display: flex; align-items: center; gap: 14px;
-    padding: 15px; border-radius: 22px; margin-bottom: 10px;
-    background: var(--card); border: 1px solid var(--line);
-    cursor: pointer; transition: transform .14s, background .18s, border-color .18s;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 15px;
+    border-radius: 22px;
+    margin-bottom: 10px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    cursor: pointer;
+    transition: background-color .18s, border-color .18s;
+    @media (prefers-reduced-motion: no-preference) {
+      transition: transform .14s, background-color .18s, border-color .18s;
+    }
   }
-  .card:active { transform: scale(.97); background: var(--card-hi); border-color: rgba(245,191,86,.35); }
+  .card:active {
+    background: var(--card-hi);
+    border-color: var(--gold-ring);
+    @media (prefers-reduced-motion: no-preference) {
+      transform: scale(.97);
+    }
+  }
   .art {
-    width: 54px; height: 54px; border-radius: 16px; flex: none;
-    display: grid; place-items: center; font-size: 27px;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 8px 20px rgba(0,0,0,.36);
+    width: 54px;
+    height: 54px;
+    border-radius: 16px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    font-size: 27px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 8px 20px rgba(0, 0, 0, .36);
   }
-  .art.a { background: linear-gradient(135deg, #1f5c3e, #4ea86d); }
-  .art.b { background: linear-gradient(135deg, #7c4221, #d98840); }
-  .art.c { background: linear-gradient(135deg, #7d2536, #e06154); }
+  .art.a { background: var(--art-a); }
+  .art.b { background: var(--art-b); }
+  .art.c { background: var(--art-c); }
   .card h3 { margin: 0; font-size: 16.5px; font-weight: 800; }
   .card p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
-  .chev { margin-left: auto; color: var(--muted); font-size: 20px; }
+  .chev { margin-inline-start: auto; color: var(--muted); font-size: 20px; }
 
-  /* Coffee stage: 100% procedural HiDPI Canvas */
+  /* Procedural HiDPI Canvas Stage */
   .hud { display: flex; align-items: center; justify-content: space-between; margin: 2px 2px 8px; }
   .steps { display: flex; gap: 6px; }
   .steps span {
-    width: 28px; height: 28px; border-radius: 50%;
-    display: grid; place-items: center; font-size: 14px;
-    background: var(--card); border: 1px solid transparent;
-    opacity: .35; transition: all .22s cubic-bezier(.2,1.4,.4,1);
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 14px;
+    background: var(--card);
+    border: 1px solid transparent;
+    opacity: .35;
+    transition: opacity .2s, background-color .2s, border-color .2s;
+    @media (prefers-reduced-motion: no-preference) {
+      transition: opacity .2s, background-color .2s, border-color .2s, transform .22s cubic-bezier(.2, 1.4, .4, 1);
+    }
   }
-  .steps span.done { opacity: 1; background: rgba(61,206,117,.2); border-color: rgba(61,206,117,.55); }
-  .steps span.now { opacity: 1; transform: scale(1.16); background: rgba(245,191,86,.2); border-color: var(--gold); }
+  .steps span.done { opacity: 1; background: rgba(61, 206, 117, .2); border-color: rgba(61, 206, 117, .55); }
+  .steps span.now {
+    opacity: 1;
+    background: var(--gold-soft);
+    border-color: var(--gold);
+    @media (prefers-reduced-motion: no-preference) {
+      transform: scale(1.16);
+    }
+  }
   .hud-r { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 800; }
   .hud-chip {
-    background: var(--card); border: 1px solid var(--line);
-    border-radius: 999px; padding: 4px 10px; color: var(--text);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 4px 10px;
+    color: var(--text);
   }
-  .hud-chip.gold { color: var(--gold); border-color: rgba(245,191,86,.3); }
+  .hud-chip.gold { color: var(--gold); border-color: var(--gold-ring); }
 
   .stage-wrap {
-    position: relative; width: 100%; aspect-ratio: 16 / 11;
-    border-radius: 24px; overflow: hidden;
-    border: 1px solid rgba(255,224,186,.14);
-    box-shadow: 0 18px 36px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.08);
-    margin-bottom: 10px; background: #140b06;
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 11;
+    border-radius: 24px;
+    overflow: hidden;
+    border: 1px solid var(--stage-line);
+    box-shadow: 0 18px 36px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .08);
+    margin-bottom: 10px;
+    background: var(--stage-bg);
   }
   #scene { width: 100%; height: 100%; display: block; }
 
   .step-head { display: flex; align-items: center; justify-content: space-between; margin: 0 2px 7px; }
   .step-title { font-size: 16px; font-weight: 800; }
   .badge {
-    font-size: 12px; font-weight: 800; color: var(--gold);
-    background: rgba(245,191,86,.12); border: 1px solid rgba(245,191,86,.28);
-    padding: 3px 10px; border-radius: 999px;
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--gold);
+    background: var(--gold-soft);
+    border: 1px solid var(--gold-ring);
+    padding: 3px 10px;
+    border-radius: 999px;
   }
 
   .puzzle {
-    background: var(--card); border: 1px solid var(--line);
-    border-radius: 20px; padding: 11px; backdrop-filter: blur(8px);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    padding: 11px;
+    backdrop-filter: blur(8px);
   }
   .grid { display: grid; gap: 7px; }
   .g2 { grid-template-columns: repeat(2, 1fr); }
   .g3 { grid-template-columns: repeat(3, 1fr); }
   .g4 { grid-template-columns: repeat(4, 1fr); }
   .tile {
-    border: 1px solid rgba(255,255,255,.09); border-radius: 14px;
-    background: linear-gradient(160deg, rgba(255,236,214,.12), rgba(255,236,214,.04));
-    color: var(--text); font: inherit; font-weight: 900; font-size: 24px;
-    min-height: 58px; display: grid; place-items: center; cursor: pointer;
-    box-shadow: 0 4px 10px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.12);
-    transition: transform .1s, background .14s, border-color .14s, opacity .18s;
+    border: 1px solid rgba(255, 255, 255, .09);
+    border-radius: 14px;
+    background: var(--tile-bg);
+    color: var(--text);
+    font: inherit;
+    font-weight: 900;
+    font-size: 24px;
+    min-height: 58px;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, .22), inset 0 1px 0 rgba(255, 255, 255, .12);
+    transition: background-color .14s, border-color .14s, opacity .18s;
+    @media (prefers-reduced-motion: no-preference) {
+      transition: transform .1s, background-color .14s, border-color .14s, opacity .18s;
+    }
   }
-  .tile:active { transform: scale(.93); }
-  .tile.good { background: rgba(61,206,117,.25); border-color: var(--green); }
-  .tile.bad { background: rgba(241,90,69,.32); border-color: var(--red); animation: shake .24s; }
-  .tile.lit { background: linear-gradient(145deg, #ffe08a, #e79628); color: #1f1106; transform: scale(1.04); box-shadow: 0 0 20px rgba(245,191,86,.65); }
-  .tile.empty { background: transparent; border: 1px dashed rgba(255,255,255,.14); box-shadow: none; }
-  .tile.solved { opacity: .35; pointer-events: none; }
-  .tile.num { background: linear-gradient(155deg, #6e4124, #432512); border-color: rgba(245,191,86,.28); font-size: 22px; }
-  .tile.num.done { background: rgba(61,206,117,.2); border-color: var(--green); color: #a7f3c3; opacity: .45; pointer-events: none; }
-  .tile.mem { min-height: 62px; background: linear-gradient(160deg, #3c2619, #24150d); }
-  .tile.mem.open { background: linear-gradient(160deg, #744425, #472814); border-color: var(--gold); }
-  .tile.mem.done { background: rgba(61,206,117,.22); border-color: var(--green); pointer-events: none; }
+  .tile:active:not(:disabled) {
+    @media (prefers-reduced-motion: no-preference) {
+      transform: scale(.93);
+    }
+  }
+  .tile.good { background: rgba(61, 206, 117, .25); border-color: var(--green); }
+  .tile.bad {
+    background: rgba(241, 90, 69, .32);
+    border-color: var(--red);
+    @media (prefers-reduced-motion: no-preference) {
+      animation: shake .24s;
+    }
+  }
+  .tile.lit {
+    background: var(--lit-bg);
+    color: var(--accent-ink);
+    box-shadow: 0 0 20px var(--gold-glow);
+    @media (prefers-reduced-motion: no-preference) {
+      transform: scale(1.04);
+    }
+  }
+  .tile.empty { background: transparent; border: 1px dashed rgba(255, 255, 255, .14); box-shadow: none; }
+  .tile.solved { opacity: .38; pointer-events: none; }
+  .tile.num { background: var(--num-bg); border-color: var(--gold-ring); font-size: 22px; }
+  .tile.num.done { background: rgba(61, 206, 117, .2); border-color: var(--green); color: #a7f3c3; opacity: .45; pointer-events: none; }
+  .tile.mem { min-height: 62px; background: var(--mem-bg); }
+  .tile.mem.open { background: var(--mem-open-bg); border-color: var(--gold); }
+  .tile.mem.done { background: rgba(61, 206, 117, .22); border-color: var(--green); pointer-events: none; }
   .puz-foot { display: flex; justify-content: flex-end; margin-top: 7px; }
   .chip {
-    border: 1px solid var(--line); border-radius: 999px;
-    background: var(--card-hi); color: var(--muted);
-    font: inherit; font-size: 11.5px; font-weight: 800; padding: 5px 11px; cursor: pointer;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--card-hi);
+    color: var(--muted);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 800;
+    padding: 5px 11px;
+    cursor: pointer;
   }
-  @keyframes shake { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
+  @keyframes shake {
+    25% { transform: translateX(-5px); }
+    75% { transform: translateX(5px); }
+  }
 
   /* Cards game */
   .progress { display: flex; gap: 6px; margin: 4px 0 14px; }
@@ -176,28 +430,63 @@
   .question { font-size: 22px; font-weight: 900; text-align: center; margin: 14px 0 20px; }
   .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .choice {
-    border: 1px solid rgba(255,255,255,.1); color: var(--text); border-radius: 24px;
-    padding: 26px 10px 20px; display: flex; flex-direction: column; align-items: center; gap: 10px;
-    font: inherit; font-size: 17px; font-weight: 800; cursor: pointer;
-    box-shadow: 0 14px 28px rgba(0,0,0,.35); transition: transform .15s, border-color .15s;
+    border: 1px solid rgba(255, 255, 255, .1);
+    color: var(--text);
+    border-radius: 24px;
+    padding: 26px 10px 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    font: inherit;
+    font-size: 17px;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 14px 28px rgba(0, 0, 0, .35);
+    transition: border-color .15s;
+    @media (prefers-reduced-motion: no-preference) {
+      transition: transform .15s, border-color .15s;
+    }
   }
-  .choice:active { transform: scale(.95); }
-  .choice.picked { transform: scale(1.03); border-color: var(--gold); }
+  .choice:active {
+    @media (prefers-reduced-motion: no-preference) {
+      transform: scale(.95);
+    }
+  }
+  .choice.picked {
+    border-color: var(--gold);
+    @media (prefers-reduced-motion: no-preference) {
+      transform: scale(1.03);
+    }
+  }
   .choice .pic { font-size: 56px; line-height: 1; }
-  .choice.a { background: linear-gradient(160deg, #6b391e, #b86a31); }
-  .choice.b { background: linear-gradient(160deg, #1d4d3a, #499465); }
+  .choice.a { background: var(--choice-a); }
+  .choice.b { background: var(--choice-b); }
 
   /* Buttons, Result, Matches */
   .btn {
-    display: block; width: 100%; border: 0; border-radius: 18px;
-    padding: 15px; font: inherit; font-size: 16px; font-weight: 900;
-    color: #211206; background: linear-gradient(135deg, #fad06c, #e2992d);
-    cursor: pointer; margin-top: 10px; box-shadow: 0 10px 24px rgba(226,153,45,.25);
+    display: block;
+    width: 100%;
+    border: 0;
+    border-radius: 18px;
+    padding: 15px;
+    font: inherit;
+    font-size: 16px;
+    font-weight: 900;
+    color: var(--accent-ink);
+    background: linear-gradient(135deg, var(--gold-hi), var(--gold-lo));
+    cursor: pointer;
+    margin-top: 10px;
+    box-shadow: 0 10px 24px var(--gold-glow);
   }
   .btn.ghost { background: var(--card); color: var(--text); border: 1px solid var(--line); box-shadow: none; }
   .result {
-    text-align: center; padding: 28px 18px; border-radius: 26px;
-    background: var(--card); border: 1px solid var(--line); margin: 12px 0;
+    text-align: center;
+    padding: 28px 18px;
+    border-radius: 26px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    margin: 12px 0;
   }
   .stars { font-size: 38px; letter-spacing: 6px; margin-bottom: 6px; }
   .result h2 { margin: 0 0 6px; font-size: 23px; }
@@ -205,8 +494,14 @@
   .result .coin-msg { font-size: 15px; color: var(--gold); font-weight: 800; min-height: 20px; }
 
   .match {
-    display: flex; align-items: center; gap: 12px; padding: 12px 14px;
-    border-radius: 18px; background: var(--card); border: 1px solid var(--line); margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: 18px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    margin-bottom: 10px;
   }
   .avatar { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-size: 21px; background: var(--card-hi); }
   .match .info { flex: 1; min-width: 0; }
@@ -218,24 +513,60 @@
   .empty { text-align: center; padding: 28px 16px; border-radius: 22px; background: var(--card); border: 1px solid var(--line); color: var(--muted); }
 
   .toast {
-    position: fixed; left: 50%; top: 60px; transform: translateX(-50%) translateY(-6px);
-    background: rgba(28,17,11,.94); border: 1px solid rgba(245,191,86,.35);
-    padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 800;
-    z-index: 20; opacity: 0; pointer-events: none; backdrop-filter: blur(10px);
-    transition: opacity .2s, transform .2s; white-space: nowrap;
+    position: fixed;
+    left: 50%;
+    top: 60px;
+    transform: translateX(-50%);
+    background: var(--toast-bg);
+    border: 1px solid var(--gold-ring);
+    padding: 8px 16px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 800;
+    z-index: 20;
+    opacity: 0;
+    pointer-events: none;
+    backdrop-filter: blur(10px);
+    transition: opacity .2s;
+    white-space: nowrap;
+    @media (prefers-reduced-motion: no-preference) {
+      transform: translateX(-50%) translateY(-6px);
+      transition: opacity .2s, transform .2s;
+    }
   }
-  .toast.on { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .toast.on {
+    opacity: 1;
+    @media (prefers-reduced-motion: no-preference) {
+      transform: translateX(-50%) translateY(0);
+    }
+  }
 
   nav {
-    position: fixed; bottom: 0; left: 0; right: 0; z-index: 10;
-    display: flex; padding-bottom: env(safe-area-inset-bottom);
-    background: rgba(14,8,5,.94); backdrop-filter: blur(16px);
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 10;
+    display: flex;
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--nav-bg);
+    backdrop-filter: blur(16px);
     border-top: 1px solid var(--line);
   }
   nav button {
-    flex: 1; background: none; border: 0; color: var(--muted);
-    font: inherit; font-size: 11px; font-weight: 700;
-    padding: 9px 0 11px; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer;
+    flex: 1;
+    background: none;
+    border: 0;
+    color: var(--muted);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 9px 0 11px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    cursor: pointer;
   }
   nav button span { font-size: 20px; }
   nav button.on { color: var(--gold); }
@@ -253,20 +584,27 @@
 <main>
   <!-- Home -->
   <section class="screen on" id="s-home">
-    <h1 class="hero">የአጋር ጨዋታ</h1>
+    <div class="hero-row">
+      <h1 class="hero" id="hero-title">የአጋር ጨዋታ</h1>
+      <span class="mode-badge" id="mode-badge">☕ ቡና</span>
+    </div>
+    <div class="mode-switch" id="mode-switch" hidden>
+      <button type="button" data-pick-mode="coffee" class="on">☕ ቡና (ሴቶች)</button>
+      <button type="button" data-pick-mode="house">🏠 ቤት (ወንዶች)</button>
+    </div>
     <div class="stats">
       <div class="stat"><b id="st-best">0</b><span>ምርጥ ነጥብ</span></div>
-      <div class="stat"><b id="st-cups">0</b><span>የፈላ ቡና</span></div>
+      <div class="stat"><b id="st-done">0</b><span id="st-done-label">የፈላ ቡና</span></div>
       <div class="stat"><b id="st-stars">0</b><span>ኮከቦች</span></div>
     </div>
     <div class="diff-bar" id="diff-bar">
-      <button data-diff="easy">ቀላል</button>
-      <button data-diff="normal" class="on">መካከለኛ</button>
-      <button data-diff="master">ባለሙያ</button>
+      <button type="button" data-diff="easy">ቀላል</button>
+      <button type="button" data-diff="normal" class="on">መካከለኛ</button>
+      <button type="button" data-diff="master">ባለሙያ</button>
     </div>
-    <div class="card" data-go="coffee">
-      <div class="art a">🫖</div>
-      <div><h3>ቡና ማፍላት</h3><p>5 እንቆቅልሾች · ከማጠብ እስከ በረካ</p></div>
+    <div class="card" data-go="craft">
+      <div class="art a" id="craft-art">🫖</div>
+      <div><h3 id="craft-title">ቡና ማፍላት</h3><p id="craft-sub">5 እንቆቅልሾች · ከማጠብ እስከ በረካ</p></div>
       <span class="chev">›</span>
     </div>
     <div class="card" data-go="cards">
@@ -281,10 +619,10 @@
     </div>
   </section>
 
-  <!-- Coffee Ceremony -->
-  <section class="screen" id="s-coffee">
+  <!-- Craft Game (Coffee for Female / House Building for Male) -->
+  <section class="screen" id="s-craft">
     <div class="hud">
-      <div class="steps" id="coffee-steps"><span>🫘</span><span>🔥</span><span>⚱️</span><span>🫖</span><span>☕</span></div>
+      <div class="steps" id="craft-steps"><span>🫘</span><span>🔥</span><span>⚱️</span><span>🫖</span><span>☕</span></div>
       <div class="hud-r">
         <span class="hud-chip" id="hud-time">0s</span>
         <span class="hud-chip gold" id="hud-score">0</span>
@@ -303,8 +641,8 @@
     <div class="progress" id="progress"></div>
     <div class="question" id="question"></div>
     <div class="choices">
-      <button class="choice a" id="choice-a"><span class="pic"></span><span class="lbl"></span></button>
-      <button class="choice b" id="choice-b"><span class="pic"></span><span class="lbl"></span></button>
+      <button type="button" class="choice a" id="choice-a"><span class="pic"></span><span class="lbl"></span></button>
+      <button type="button" class="choice b" id="choice-b"><span class="pic"></span><span class="lbl"></span></button>
     </div>
   </section>
 
@@ -316,24 +654,24 @@
       <div class="score" id="res-score"></div>
       <div class="coin-msg" id="res-coin"></div>
     </div>
-    <button class="btn" id="res-again"></button>
-    <button class="btn ghost" data-go="matches">💞 መመሳሰል</button>
-    <button class="btn ghost" data-go="home">🏠 ዋና</button>
+    <button type="button" class="btn" id="res-again"></button>
+    <button type="button" class="btn ghost" data-go="matches">💞 መመሳሰል</button>
+    <button type="button" class="btn ghost" data-go="home">🏠 ዋና</button>
   </section>
 
   <!-- Matches -->
   <section class="screen" id="s-matches">
-    <h1 class="hero" id="matches-title">መመሳሰል</h1>
+    <h1 class="hero" id="matches-title" style="margin:8px 0 14px">መመሳሰል</h1>
     <div id="match-list"></div>
-    <button class="btn" id="to-bot">🔍 አጋር ፈልግ</button>
+    <button type="button" class="btn" id="to-bot">🔍 አጋር ፈልግ</button>
   </section>
 </main>
 
 <nav>
-  <button class="on" data-go="home"><span>🏠</span>ዋና</button>
-  <button data-go="coffee"><span>🫖</span>ቡና</button>
-  <button data-go="cards"><span>☕</span>ካርዶች</button>
-  <button data-go="matches"><span>💞</span>መመሳሰል</button>
+  <button type="button" class="on" data-go="home"><span>🏠</span>ዋና</button>
+  <button type="button" data-go="craft"><span id="nav-craft-icon">🫖</span><span id="nav-craft-label" style="font-size:inherit">ቡና</span></button>
+  <button type="button" data-go="cards"><span>☕</span>ካርዶች</button>
+  <button type="button" data-go="matches"><span>💞</span>መመሳሰል</button>
 </nav>
 <div class="toast" id="toast"></div>
 
@@ -341,8 +679,8 @@
 (() => {
   const tg = window.Telegram && window.Telegram.WebApp;
   if (tg) {
-    tg.ready(); tg.expand();
-    try { tg.setHeaderColor('#110a06'); tg.setBackgroundColor('#110a06'); } catch (_) {}
+    tg.ready();
+    tg.expand();
   }
   const initData = (tg && tg.initData) || '';
   const API = location.origin + '/api/v1/games/agar';
@@ -359,12 +697,60 @@
     return a;
   };
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   let gender = null;
+  let mode = 'coffee';
+  let modeLocked = false;
   let answers = {};
   let wallet = { balance: 0, gameCoinsToday: 0, dailyGameCap: 10 };
   const online = Boolean(initData);
   const g = (m, f, n) => (gender === 'MALE' ? m : gender === 'FEMALE' ? f : n);
+
+  const MODE_META = {
+    coffee: {
+      pageTitle: 'አጋር · ቡና',
+      headerBg: '#110a06',
+      badge: '☕ ቡና',
+      art: '🫖',
+      cardTitle: 'ቡና ማፍላት',
+      cardSub: '5 እንቆቅልሾች · ከማጠብ እስከ በረካ',
+      navIcon: '🫖',
+      navLabel: 'ቡና',
+      doneLabel: 'የፈላ ቡና',
+      statsKey: 'agar_coffee_stats',
+      stepIcons: ['🫘', '🔥', '⚱️', '🫖', '☕'],
+      steps: [
+        { id: 'wash', title: '1. ቡና እጠቡ' },
+        { id: 'roast', title: '2. ቡና ቁሉ' },
+        { id: 'grind', title: '3. በሙቀጫ ውቀጡ' },
+        { id: 'boil', title: '4. በጀበና አፍሉ' },
+        { id: 'pour', title: '5. ቅዱ' },
+      ],
+      zones: ['አቦል', 'ቶና', 'በረካ'],
+    },
+    house: {
+      pageTitle: 'አጋር · ቤት',
+      headerBg: '#0c141c',
+      badge: '🏠 ቤት',
+      art: '🏗️',
+      cardTitle: 'ቤት መሥራት',
+      cardSub: '5 እንቆቅልሾች · ከመሠረት እስከ ቀለም',
+      navIcon: '🏗️',
+      navLabel: 'ቤት',
+      doneLabel: 'የተሠራ ቤት',
+      statsKey: 'agar_house_stats',
+      stepIcons: ['⛏️', '🧱', '🔨', '🪟', '🎨'],
+      steps: [
+        { id: 'foundation', title: '1. መሠረት አጽዱ' },
+        { id: 'walls', title: '2. ግድግዳ ገንቡ' },
+        { id: 'roof', title: '3. ጣሪያ ምቱ' },
+        { id: 'fixtures', title: '4. በርና መስኮት' },
+        { id: 'paint', title: '5. ቀለም ቀቡ' },
+      ],
+      zones: ['ግድግዳ', 'በርና መስኮት', 'ግቢ'],
+    },
+  };
 
   // Saved stats & difficulty
   const DIFF = {
@@ -373,27 +759,94 @@
     master: { label: 'ባለሙያ',  stones: 4, seq: 5, seqMs: 410, scramble: 26, pairs: 4, pourBase: 5, mult: 1.8 },
   };
   let diffKey = 'normal';
-  let stats = { best: 0, cups: 0, stars: 0 };
+  const allStats = {
+    coffee: { best: 0, done: 0, stars: 0 },
+    house: { best: 0, done: 0, stars: 0 },
+  };
   try {
-    const saved = JSON.parse(localStorage.getItem('agar_coffee_stats') || 'null');
-    if (saved) stats = { best: saved.best || 0, cups: saved.cups || 0, stars: saved.stars || 0 };
+    const sc = JSON.parse(localStorage.getItem('agar_coffee_stats') || 'null');
+    if (sc) allStats.coffee = { best: sc.best || 0, done: sc.done ?? sc.cups ?? 0, stars: sc.stars || 0 };
+    const sh = JSON.parse(localStorage.getItem('agar_house_stats') || 'null');
+    if (sh) allStats.house = { best: sh.best || 0, done: sh.done || 0, stars: sh.stars || 0 };
     const dk = localStorage.getItem('agar_diff');
     if (dk && DIFF[dk]) diffKey = dk;
   } catch (_) {}
-  const saveStats = () => {
-    try { localStorage.setItem('agar_coffee_stats', JSON.stringify(stats)); } catch (_) {}
-    $('st-best').textContent = stats.best;
-    $('st-cups').textContent = stats.cups;
-    $('st-stars').textContent = stats.stars;
-  };
-  saveStats();
+
+  function renderStats() {
+    const st = allStats[mode];
+    $('st-best').textContent = st.best;
+    $('st-done').textContent = st.done;
+    $('st-stars').textContent = st.stars;
+  }
+  function saveStats() {
+    const st = allStats[mode];
+    try {
+      const payload = mode === 'coffee'
+        ? { best: st.best, cups: st.done, done: st.done, stars: st.stars }
+        : { best: st.best, done: st.done, stars: st.stars };
+      localStorage.setItem(MODE_META[mode].statsKey, JSON.stringify(payload));
+    } catch (_) {}
+    renderStats();
+  }
+
+  function applyMode(nextMode, locked = modeLocked) {
+    mode = nextMode === 'house' ? 'house' : 'coffee';
+    modeLocked = Boolean(locked);
+    const meta = MODE_META[mode];
+    document.documentElement.dataset.mode = mode;
+    document.title = meta.pageTitle;
+    if (tg) {
+      try { tg.setHeaderColor(meta.headerBg); tg.setBackgroundColor(meta.headerBg); } catch (_) {}
+    }
+    try { localStorage.setItem('agar_last_mode', mode); } catch (_) {}
+
+    $('mode-badge').textContent = meta.badge;
+    $('mode-switch').hidden = modeLocked;
+    document.querySelectorAll('#mode-switch button').forEach((b) => {
+      b.classList.toggle('on', b.dataset.pickMode === mode);
+    });
+
+    $('craft-art').textContent = meta.art;
+    $('craft-title').textContent = meta.cardTitle;
+    $('craft-sub').textContent = meta.cardSub;
+    $('nav-craft-icon').textContent = meta.navIcon;
+    $('nav-craft-label').textContent = meta.navLabel;
+    $('st-done-label').textContent = meta.doneLabel;
+    $('craft-steps').innerHTML = meta.stepIcons.map((ic) => `<span>${ic}</span>`).join('');
+    renderStats();
+  }
+
+  // Initial mode before /session resolves (supports ?demo=male / ?mode=house preview)
+  const params = new URLSearchParams(location.search);
+  const demoParam = (params.get('demo') || params.get('mode') || '').toLowerCase();
+  let initialMode = 'coffee';
+  if (demoParam === 'male' || demoParam === 'house') initialMode = 'house';
+  else if (demoParam === 'female' || demoParam === 'coffee') initialMode = 'coffee';
+  else {
+    try {
+      const cached = localStorage.getItem('agar_last_mode');
+      if (cached === 'house' || cached === 'coffee') initialMode = cached;
+    } catch (_) {}
+  }
+  applyMode(initialMode, false);
+
+  document.querySelectorAll('#mode-switch button').forEach((b) => {
+    b.onclick = () => {
+      if (modeLocked) return;
+      applyMode(b.dataset.pickMode, false);
+      sfx.tap();
+      haptic('light');
+    };
+  });
+
   document.querySelectorAll('#diff-bar button').forEach((b) => {
     b.classList.toggle('on', b.dataset.diff === diffKey);
     b.onclick = () => {
       diffKey = b.dataset.diff;
       try { localStorage.setItem('agar_diff', diffKey); } catch (_) {}
       document.querySelectorAll('#diff-bar button').forEach((x) => x.classList.toggle('on', x === b));
-      sfx.tap(); haptic('light');
+      sfx.tap();
+      haptic('light');
     };
   });
 
@@ -401,15 +854,19 @@
     if (!online) return null;
     try {
       const r = await fetch(API + path, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ initData, ...body }),
       });
       return await r.json();
     } catch (_) { return null; }
   }
   function toast(text) {
-    const t = $('toast'); t.textContent = text; t.classList.add('on');
-    clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 1800);
+    const t = $('toast');
+    t.textContent = text;
+    t.classList.add('on');
+    clearTimeout(t._h);
+    t._h = setTimeout(() => t.classList.remove('on'), 1800);
   }
   function haptic(kind = 'light') {
     try { tg && tg.HapticFeedback.impactOccurred(kind); } catch (_) {}
@@ -421,7 +878,7 @@
     $('cap').textContent = `${w.gameCoinsToday}/${w.dailyGameCap}`;
   }
 
-  // ── Web Audio Synth ─────────────────────────────────────────────────────
+  // ── Web Audio Synth (Coffee + House Construction SFX) ───────────────────
   const sfx = (() => {
     let ctx = null, muted = false;
     try { muted = localStorage.getItem('agar_mute') === '1'; } catch (_) {}
@@ -458,12 +915,25 @@
     };
     setTimeout(sync, 0);
     return {
-      toggle() { muted = !muted; try { localStorage.setItem('agar_mute', muted ? '1' : '0'); } catch (_) {} sync(); if (!muted) tone(520, .08); },
+      toggle() {
+        muted = !muted;
+        try { localStorage.setItem('agar_mute', muted ? '1' : '0'); } catch (_) {}
+        sync();
+        if (!muted) tone(520, .08);
+      },
       tap() { tone(440, .05, 'triangle', .045); },
+      // Coffee SFX
       wash() { noise(.25, 1300, .07); tone(580, .1, 'sine', .05, 880); },
       roast() { noise(.15, 850, .06); tone(300, .11, 'triangle', .06, 460); },
       pound() { tone(130, .12, 'sine', .18, 44); noise(.06, 420, .08); },
       pour() { noise(.28, 680, .065); },
+      // House SFX
+      dig() { noise(.18, 520, .09); tone(210, .09, 'triangle', .09, 95); },
+      brick() { tone(360, .08, 'square', .04, 190); noise(.08, 950, .055); },
+      hammer() { tone(165, .11, 'triangle', .2, 52); tone(1480, .09, 'sine', .06, 980); noise(.05, 1600, .07); },
+      install() { tone(320, .07, 'triangle', .06, 520); setTimeout(() => tone(660, .14, 'sine', .06), 65); },
+      paint() { noise(.22, 1850, .055); tone(460, .09, 'sine', .035, 620); },
+      // Shared
       chime() { tone(587, .12, 'sine', .07); setTimeout(() => tone(880, .18, 'sine', .06), 80); },
       win() { [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, .2, 'sine', .07), i * 85)); },
       bad() { tone(175, .17, 'sawtooth', .055, 105); },
@@ -475,20 +945,26 @@
   let timers = [], cardTimer = null, hudTimer = null, busy = false;
   const later = (fn, ms) => { const id = setTimeout(fn, ms); timers.push(id); return id; };
   const clearAllTimers = () => {
-    timers.forEach(clearTimeout); timers = [];
+    timers.forEach(clearTimeout);
+    timers = [];
     if (cardTimer) { clearTimeout(cardTimer); cardTimer = null; }
     if (hudTimer) { clearInterval(hudTimer); hudTimer = null; }
     busy = false;
   };
+  function stopEngines() {
+    coffeeEngine.stop();
+    houseEngine.stop();
+  }
   function go(name) {
+    const target = (name === 'coffee' || name === 'house') ? 'craft' : name;
     clearAllTimers();
-    engine.stop();
-    document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('on', s.id === 's-' + name));
-    document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.go === name));
+    stopEngines();
+    document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('on', s.id === 's-' + target));
+    document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.go === target));
     window.scrollTo(0, 0);
-    if (name === 'coffee') startCoffee();
-    if (name === 'cards') startCards();
-    if (name === 'matches') loadMatches();
+    if (target === 'craft') startCraft();
+    if (target === 'cards') startCards();
+    if (target === 'matches') loadMatches();
   }
   document.addEventListener('click', (e) => {
     const el = e.target.closest('[data-go]');
@@ -496,16 +972,17 @@
   });
 
   // ── Rounds & Coins ──────────────────────────────────────────────────────
-  const MIN_SECONDS = { cards: 15, coffee: 20 };
+  const MIN_SECONDS = { cards: 15, coffee: 20, house: 20 };
   let roundToken = null, roundStarted = 0;
   async function startRound(kind) {
-    roundStarted = Date.now(); roundToken = null;
+    roundStarted = Date.now();
+    roundToken = null;
     const r = await post('/start', { kind });
     if (r && r.round) roundToken = r.round;
   }
   function finishRound(kind, view) {
     clearAllTimers();
-    engine.stop();
+    stopEngines();
     $('res-stars').textContent = view.stars || '⭐⭐⭐';
     $('res-title').textContent = view.title;
     $('res-score').textContent = view.scoreText || '';
@@ -514,29 +991,45 @@
     document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('on', s.id === 's-result'));
 
     if (!online) { $('res-coin').textContent = ''; return; }
-    const token = roundToken; roundToken = null;
+    const token = roundToken;
+    roundToken = null;
     const left = Math.max(0, wallet.dailyGameCap - wallet.gameCoinsToday);
     $('res-coin').textContent = token && left > 0 ? '🪙 ...' : '';
     if (!token) return;
-    const wait = Math.max(0, MIN_SECONDS[kind] * 1000 - (Date.now() - roundStarted) + 400);
+    const wait = Math.max(0, (MIN_SECONDS[kind] || 20) * 1000 - (Date.now() - roundStarted) + 400);
     setTimeout(async () => {
       const r = await post('/earn', { round: token });
       if (!r || !r.success) return;
       showWallet(r.wallet);
       if (r.earned > 0) {
-        const pill = $('coin-pill'); pill.classList.remove('pop'); void pill.offsetWidth; pill.classList.add('pop');
-        haptic('medium'); toast(`🪙 +${r.earned}`);
+        const pill = $('coin-pill');
+        pill.classList.remove('pop');
+        void pill.offsetWidth;
+        pill.classList.add('pop');
+        haptic('medium');
+        toast(`🪙 +${r.earned}`);
         if ($('s-result').classList.contains('on')) $('res-coin').textContent = `🪙 +${r.earned} ሳንቲም`;
       }
     }, wait);
   }
 
-  // ── REALISTIC PROCEDURAL CANVAS 2D ENGINE ───────────────────────────────
-  const engine = (() => {
-    const canvas = $('scene');
-    const ctx = canvas.getContext('2d');
-    const W = 384, H = 264; // logical world units (16:11)
-    let dpr = 2, raf = 0, last = 0, t = 0;
+  // ── Shared Canvas Helper ────────────────────────────────────────────────
+  const canvas = $('scene');
+  const ctx = canvas.getContext('2d');
+  const W = 384, H = 264;
+  function fitCanvas() {
+    const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+    const r = canvas.getBoundingClientRect();
+    if (!r.width) return false;
+    canvas.width = Math.round(r.width * dpr);
+    canvas.height = Math.round(r.height * dpr);
+    ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+    return true;
+  }
+
+  // ── ENGINE 1: ETHIOPIAN COFFEE CEREMONY (FEMALE) ────────────────────────
+  const coffeeEngine = (() => {
+    let raf = 0, last = 0, t = 0;
     let scene = 'wash';
     let shake = 0;
     let heat = 0.25;
@@ -545,38 +1038,22 @@
     let grindP = 0, pestle = { y: 0, v: 0, recoil: 0 };
     let pourCup = 0, pouring = 0, cupFills = [0, 0, 0];
     let particles = [], ripples = [];
-    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const CUP_X = [122, 192, 262];
     const CUP_Y = 204;
 
-    // Pre-generate realistic 3D-shaded bean positions
     const makeBeans = (n, rx, ry) => Array.from({ length: n }, () => {
       const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random());
-      return {
-        ox: Math.cos(a) * rx * d, oy: Math.sin(a) * ry * d,
-        rot: rnd(0, Math.PI), sz: rnd(.88, 1.18), ph: rnd(0, 6.28),
-      };
+      return { ox: Math.cos(a) * rx * d, oy: Math.sin(a) * ry * d, rot: rnd(0, Math.PI), sz: rnd(.88, 1.18), ph: rnd(0, 6.28) };
     });
     const washBeans = makeBeans(20, 56, 8);
     const roastBeans = makeBeans(28, 60, 8);
     const grindBeans = makeBeans(18, 30, 5);
     const grass = Array.from({ length: 26 }, (_, i) => ({
-      x: 18 + (i / 25) * (W - 36) + rnd(-6, 6),
-      h: rnd(14, 28), lean: rnd(-10, 10), ph: rnd(0, 6.28),
+      x: 18 + (i / 25) * (W - 36) + rnd(-6, 6), h: rnd(14, 28), lean: rnd(-10, 10), ph: rnd(0, 6.28),
     }));
 
-    function resize() {
-      dpr = Math.min(2.5, window.devicePixelRatio || 1);
-      const r = canvas.getBoundingClientRect();
-      if (!r.width) return;
-      canvas.width = Math.round(r.width * dpr);
-      canvas.height = Math.round(r.height * dpr);
-      ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
-    }
-    window.addEventListener('resize', resize);
-
-    function addP(p) { if (particles.length < 280) particles.push(p); }
+    function addP(p) { if (particles.length < 260) particles.push(p); }
     function emitSteam(x, y, power = 1, warm = 0) {
       const col = warm > 0
         ? `${Math.round(lerp(240, 255, warm))},${Math.round(lerp(232, 200, warm))},${Math.round(lerp(220, 155, warm))}`
@@ -589,27 +1066,18 @@
       });
     }
     function emitSpark(x, y) {
-      addP({
-        kind: 'spark', x: x + rnd(-22, 22), y,
-        vx: rnd(-20, 20), vy: rnd(-72, -32),
-        r: rnd(1.1, 2.4), life: 0, max: rnd(.55, 1.15),
-      });
+      addP({ kind: 'spark', x: x + rnd(-22, 22), y, vx: rnd(-20, 20), vy: rnd(-72, -32), r: rnd(1.1, 2.4), life: 0, max: rnd(.55, 1.15) });
     }
     function emitSplash(x, y, n = 14, col = '#a9e4ff') {
       for (let i = 0; i < n; i += 1) {
-        addP({
-          kind: 'drop', x: x + rnd(-16, 16), y,
-          vx: rnd(-65, 65), vy: rnd(-105, -36),
-          r: rnd(1.6, 3.3), life: 0, max: rnd(.36, .72), col,
-        });
+        addP({ kind: 'drop', x: x + rnd(-16, 16), y, vx: rnd(-65, 65), vy: rnd(-105, -36), r: rnd(1.6, 3.3), life: 0, max: rnd(.36, .72), col });
       }
       ripples.push({ x, y, r: 4, maxR: 46, a: .75 });
     }
     function emitGrounds(x, y, n = 20) {
       for (let i = 0; i < n; i += 1) {
         addP({
-          kind: 'drop', x: x + rnd(-12, 12), y,
-          vx: rnd(-82, 82), vy: rnd(-128, -42),
+          kind: 'drop', x: x + rnd(-12, 12), y, vx: rnd(-82, 82), vy: rnd(-128, -42),
           r: rnd(1.3, 3.0), life: 0, max: rnd(.42, .82),
           col: i % 3 === 0 ? '#965c30' : i % 2 ? '#613619' : '#3a1e0c',
         });
@@ -618,16 +1086,10 @@
     function emitGoldBurst(x, y) {
       for (let i = 0; i < 36; i += 1) {
         const a = Math.random() * Math.PI * 2, sp = rnd(40, 145);
-        addP({
-          kind: 'drop', x, y,
-          vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 40,
-          r: rnd(1.8, 3.6), life: 0, max: rnd(.6, 1.2),
-          col: i % 2 ? '#f7c95c' : '#ff9138',
-        });
+        addP({ kind: 'drop', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 40, r: rnd(1.8, 3.6), life: 0, max: rnd(.6, 1.2), col: i % 2 ? '#f7c95c' : '#ff9138' });
       }
     }
 
-    // Roast bean RGB gradient: raw green → yellow → cinnamon → espresso
     const STOPS = [[0, [152, 178, 96]], [.35, [196, 166, 86]], [.7, [132, 78, 36]], [1, [74, 40, 18]]];
     function beanRGB(p) {
       for (let i = 1; i < STOPS.length; i += 1) {
@@ -642,38 +1104,26 @@
 
     function drawBean(x, y, sz, rot, rgb, wet = 0) {
       ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(rot);
-      ctx.scale(sz, sz);
-      // Drop shadow
+      ctx.translate(x, y); ctx.rotate(rot); ctx.scale(sz, sz);
       ctx.fillStyle = 'rgba(0,0,0,.32)';
       ctx.beginPath(); ctx.ellipse(.8, 1.6, 5.4, 3.4, 0, 0, 6.283); ctx.fill();
-      // Shaded body
-      const g = ctx.createRadialGradient(-1.6, -1.3, .5, 0, 0, 6);
-      g.addColorStop(0, `rgb(${Math.min(255, rgb[0] + 45)},${Math.min(255, rgb[1] + 40)},${Math.min(255, rgb[2] + 32)})`);
-      g.addColorStop(.7, `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`);
-      g.addColorStop(1, `rgb(${Math.max(0, rgb[0] - 42)},${Math.max(0, rgb[1] - 35)},${Math.max(0, rgb[2] - 28)})`);
-      ctx.fillStyle = g;
+      const gr = ctx.createRadialGradient(-1.6, -1.3, .5, 0, 0, 6);
+      gr.addColorStop(0, `rgb(${Math.min(255, rgb[0] + 45)},${Math.min(255, rgb[1] + 40)},${Math.min(255, rgb[2] + 32)})`);
+      gr.addColorStop(.7, `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`);
+      gr.addColorStop(1, `rgb(${Math.max(0, rgb[0] - 42)},${Math.max(0, rgb[1] - 35)},${Math.max(0, rgb[2] - 28)})`);
+      ctx.fillStyle = gr;
       ctx.beginPath(); ctx.ellipse(0, 0, 5.4, 3.5, 0, 0, 6.283); ctx.fill();
-      // Characteristic center crease
-      ctx.strokeStyle = `rgba(18,10,5,.58)`;
-      ctx.lineWidth = .9;
+      ctx.strokeStyle = 'rgba(18,10,5,.58)'; ctx.lineWidth = .9;
       ctx.beginPath(); ctx.moveTo(-4, .2); ctx.quadraticCurveTo(0, -.7, 4, .2); ctx.stroke();
-      // Specular gloss (extra shiny when wet or oily roasted)
       ctx.fillStyle = `rgba(255,250,240,${.14 + wet * .32})`;
       ctx.beginPath(); ctx.ellipse(-1.8, -1.3, 2, .85, -.3, 0, 6.283); ctx.fill();
       ctx.restore();
     }
 
     function drawBackground() {
-      // Warm Ethiopian room backdrop
       const bg = ctx.createRadialGradient(W * .5, H * .58, 18, W * .5, H * .5, W * .78);
-      bg.addColorStop(0, '#5a3119');
-      bg.addColorStop(.52, '#28150b');
-      bg.addColorStop(1, '#100804');
+      bg.addColorStop(0, '#5a3119'); bg.addColorStop(.52, '#28150b'); bg.addColorStop(1, '#100804');
       ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-
-      // Subtle fire bounce glow
       if (scene === 'roast' || scene === 'boil') {
         const pulse = .85 + Math.sin(t * 7.5) * .12;
         const glow = ctx.createRadialGradient(W * .5, 198, 6, W * .5, 192, 135 * (0.85 + heat * .35));
@@ -682,17 +1132,13 @@
         glow.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
       }
-
-      // Ground mat + woven table shadow
       const floor = ctx.createLinearGradient(0, 212, 0, H);
       floor.addColorStop(0, '#2a180d'); floor.addColorStop(1, '#120a05');
       ctx.fillStyle = floor; ctx.fillRect(0, 212, W, H - 212);
       ctx.strokeStyle = 'rgba(245,191,86,.12)'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(0, 212); ctx.lineTo(W, 212); ctx.stroke();
-
-      // Swaying green qetema (ቄጠማ) grass blades
       grass.forEach((b) => {
-        const sway = Math.sin(t * 1.4 + b.ph) * 2.5;
+        const sway = reducedMotion ? 0 : Math.sin(t * 1.4 + b.ph) * 2.5;
         ctx.strokeStyle = b.h > 20 ? '#3f7c33' : '#2d5c24';
         ctx.lineWidth = 2; ctx.lineCap = 'round';
         ctx.beginPath();
@@ -700,14 +1146,10 @@
         ctx.quadraticCurveTo(b.x + b.lean * .5, 224 - b.h * .5, b.x + b.lean + sway, 224 - b.h);
         ctx.stroke();
       });
-
-      // Contact shadow under main vessel
       const sh = ctx.createRadialGradient(W * .5, 222, 8, W * .5, 222, 108);
       sh.addColorStop(0, 'rgba(0,0,0,.55)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = sh;
       ctx.beginPath(); ctx.ellipse(W * .5, 222, 108, 16, 0, 0, 6.283); ctx.fill();
-
-      // Tiny background incense burner (ዕጣን) on far left
       ctx.fillStyle = '#3d2215';
       ctx.beginPath(); ctx.moveTo(34, 216); ctx.lineTo(54, 216); ctx.lineTo(49, 200); ctx.lineTo(39, 200); ctx.closePath(); ctx.fill();
       ctx.fillStyle = '#ff8c2c';
@@ -715,26 +1157,20 @@
     }
 
     function drawBrazier(cx, y, power) {
-      // Glowing charcoal stove (ምድጃ)
       const body = ctx.createLinearGradient(cx - 56, y, cx + 56, y);
       body.addColorStop(0, '#181210'); body.addColorStop(.5, '#352823'); body.addColorStop(1, '#120d0b');
       ctx.fillStyle = body;
-      ctx.beginPath();
-      ctx.moveTo(cx - 54, y); ctx.lineTo(cx + 54, y);
+      ctx.beginPath(); ctx.moveTo(cx - 54, y); ctx.lineTo(cx + 54, y);
       ctx.lineTo(cx + 42, y + 36); ctx.lineTo(cx - 42, y + 36); ctx.closePath(); ctx.fill();
       ctx.strokeStyle = '#5c463b'; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.moveTo(cx - 54, y); ctx.lineTo(cx + 54, y); ctx.stroke();
-
-      // Air vent slots glowing inside
       for (let i = -2; i <= 2; i += 1) {
         const vx = cx + i * 16;
         ctx.fillStyle = `rgba(255,120,24,${.28 + power * .45})`;
         ctx.beginPath(); ctx.roundRect(vx - 3, y + 12, 6, 12, 3); ctx.fill();
       }
-
-      // Live glowing coals
       for (let i = -3; i <= 3; i += 1) {
-        const x = cx + i * 11, glow = .7 + Math.sin(t * 6 + i * 1.4) * .25;
+        const x = cx + i * 11, glow = .7 + (reducedMotion ? 0 : Math.sin(t * 6 + i * 1.4) * .25);
         const cg = ctx.createRadialGradient(x, y - 1, 1, x, y - 1, 10);
         cg.addColorStop(0, `rgba(255,230,120,${glow})`);
         cg.addColorStop(.55, `rgba(255,95,18,${glow * .9})`);
@@ -742,11 +1178,9 @@
         ctx.fillStyle = cg;
         ctx.beginPath(); ctx.arc(x, y - 1, 10, 0, 6.283); ctx.fill();
       }
-
-      // Multi-layered organic flickering flames
       for (let i = 0; i < 7; i += 1) {
         const x = cx - 32 + i * 10.6;
-        const ph = t * (9 + i * 1.7) + i * 2.1;
+        const ph = reducedMotion ? i * 2.1 : t * (9 + i * 1.7) + i * 2.1;
         const h = (18 + (i === 3 ? 22 : i === 2 || i === 4 ? 14 : 6)) * (0.72 + power * .55) * (.86 + Math.sin(ph) * .18);
         const lean = Math.sin(ph * .7) * 5;
         const fg = ctx.createLinearGradient(x, y, x + lean, y - h);
@@ -764,46 +1198,28 @@
 
     function drawJebena(cx, cy, tilt = 0, scale = 1) {
       ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(tilt);
-      ctx.scale(scale, scale);
-
-      // Handle
+      ctx.translate(cx, cy); ctx.rotate(tilt); ctx.scale(scale, scale);
       ctx.strokeStyle = '#120a06'; ctx.lineWidth = 8.5; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(-34, -22); ctx.bezierCurveTo(-68, -36, -66, -68, -22, -62); ctx.stroke();
-
-      // Long curved spout
       const sp = ctx.createLinearGradient(28, -14, 72, -64);
       sp.addColorStop(0, '#160d08'); sp.addColorStop(.5, '#3b261d'); sp.addColorStop(1, '#0e0805');
       ctx.fillStyle = sp;
-      ctx.beginPath();
-      ctx.moveTo(28, -8); ctx.quadraticCurveTo(58, -28, 66, -60);
+      ctx.beginPath(); ctx.moveTo(28, -8); ctx.quadraticCurveTo(58, -28, 66, -60);
       ctx.lineTo(75, -57); ctx.quadraticCurveTo(68, -20, 34, 8); ctx.closePath(); ctx.fill();
-
-      // Tall neck
       const nk = ctx.createLinearGradient(-14, 0, 14, 0);
       nk.addColorStop(0, '#0d0704'); nk.addColorStop(.38, '#4a3126'); nk.addColorStop(.68, '#23140d'); nk.addColorStop(1, '#080402');
       ctx.fillStyle = nk;
       ctx.beginPath(); ctx.moveTo(-14, -26); ctx.lineTo(-17, -64);
       ctx.quadraticCurveTo(0, -72, 17, -64); ctx.lineTo(14, -26); ctx.closePath(); ctx.fill();
-
-      // Burnished round clay belly
       const bl = ctx.createRadialGradient(-16, -14, 6, 0, 0, 44);
-      bl.addColorStop(0, '#5a3e31');
-      bl.addColorStop(.42, '#2a1a12');
-      bl.addColorStop(.82, '#110a06');
-      bl.addColorStop(1, '#070402');
+      bl.addColorStop(0, '#5a3e31'); bl.addColorStop(.42, '#2a1a12'); bl.addColorStop(.82, '#110a06'); bl.addColorStop(1, '#070402');
       ctx.fillStyle = bl;
       ctx.beginPath(); ctx.arc(0, 0, 42, 0, 6.283); ctx.fill();
-
-      // Traditional gold/carved band
       ctx.strokeStyle = '#d9ae62'; ctx.lineWidth = 2.4;
       ctx.beginPath(); ctx.moveTo(-39, 4); ctx.quadraticCurveTo(0, 20, 39, 4); ctx.stroke();
       ctx.setLineDash([2.5, 4.5]); ctx.lineWidth = 1.4;
       ctx.beginPath(); ctx.moveTo(-36, 13); ctx.quadraticCurveTo(0, 27, 36, 13); ctx.stroke();
       ctx.setLineDash([]);
-
-      // Ceramic specular highlight + warm fire bounce on belly
       ctx.fillStyle = 'rgba(255,244,228,.16)';
       ctx.beginPath(); ctx.ellipse(-18, -14, 7, 15, -.35, 0, 6.283); ctx.fill();
       if (scene === 'boil') {
@@ -812,7 +1228,6 @@
         fb.addColorStop(1, 'rgba(255,100,16,0)');
         ctx.fillStyle = fb; ctx.beginPath(); ctx.arc(0, 0, 42, 0, 6.283); ctx.fill();
       }
-      // Mouth rim & woven grass lid
       ctx.fillStyle = '#090503';
       ctx.beginPath(); ctx.ellipse(0, -64, 17, 5, 0, 0, 6.283); ctx.fill();
       ctx.fillStyle = '#c99f54';
@@ -822,7 +1237,6 @@
 
     function drawWash() {
       const cx = W * .5, by = 156;
-      // Ceramic pitcher pouring
       ctx.save(); ctx.translate(106, 80); ctx.rotate(.48 + (washFlow > 0 ? .18 : 0));
       const pg = ctx.createLinearGradient(-26, 0, 26, 0);
       pg.addColorStop(0, '#6e4228'); pg.addColorStop(.45, '#bd8054'); pg.addColorStop(1, '#58321b');
@@ -832,16 +1246,12 @@
       ctx.beginPath(); ctx.moveTo(24, -22); ctx.lineTo(44, -30); ctx.lineTo(42, -16); ctx.lineTo(26, -10); ctx.fill();
       ctx.fillStyle = '#8b5535'; ctx.beginPath(); ctx.ellipse(0, -30, 26, 6, 0, 0, 6.283); ctx.fill();
       ctx.restore();
-
-      // Dynamic curved water stream
       if (washFlow > 0) {
         ctx.strokeStyle = 'rgba(155,222,255,.88)'; ctx.lineWidth = 6; ctx.lineCap = 'round';
         ctx.beginPath(); ctx.moveTo(156, 74); ctx.quadraticCurveTo(176, 112, 182, by + 2); ctx.stroke();
         ctx.strokeStyle = 'rgba(255,255,255,.65)'; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(155, 76); ctx.quadraticCurveTo(174, 112, 180, by); ctx.stroke();
       }
-
-      // Clay bowl
       const bw = ctx.createLinearGradient(cx - 82, by, cx + 82, by);
       bw.addColorStop(0, '#5a3622'); bw.addColorStop(.42, '#a36b49'); bw.addColorStop(1, '#442615');
       ctx.fillStyle = bw;
@@ -849,8 +1259,6 @@
       ctx.quadraticCurveTo(cx + 76, by + 64, cx + 82, by); ctx.closePath(); ctx.fill();
       ctx.fillStyle = '#b47b56'; ctx.beginPath(); ctx.ellipse(cx, by, 82, 14, 0, 0, 6.283); ctx.fill();
       ctx.fillStyle = '#3b2113'; ctx.beginPath(); ctx.ellipse(cx, by + 1, 73, 11, 0, 0, 6.283); ctx.fill();
-
-      // Water surface + shimmering ripples
       if (washAmt > 0) {
         const wg = ctx.createRadialGradient(cx - 10, by, 6, cx, by, 72);
         wg.addColorStop(0, `rgba(175,232,255,${.4 + washAmt * .35})`);
@@ -858,11 +1266,9 @@
         ctx.fillStyle = wg;
         ctx.beginPath(); ctx.ellipse(cx, by + 2, 70, 9.5, 0, 0, 6.283); ctx.fill();
       }
-
-      // Wet coffee beans swirling gently
       const rgb = beanRGB(0);
       washBeans.forEach((b, i) => {
-        const sway = washFlow > 0 ? Math.sin(t * 11 + i) * 4.5 : Math.sin(t * 1.8 + b.ph) * .8;
+        const sway = washFlow > 0 ? Math.sin(t * 11 + i) * 4.5 : (reducedMotion ? 0 : Math.sin(t * 1.8 + b.ph) * .8);
         const bob = washFlow > 0 ? -Math.abs(Math.cos(t * 10 + i)) * 2.5 : 0;
         drawBean(cx + b.ox + sway, by + 2 + b.oy + bob, b.sz, b.rot + sway * .04, rgb, washAmt);
       });
@@ -871,54 +1277,40 @@
     function drawRoast() {
       const cx = W * .5, py = 148;
       drawBrazier(cx, 192, .45 + heat * .6);
-      // Long iron handle
       ctx.strokeStyle = '#34302f'; ctx.lineWidth = 8; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(cx + 80, py - 2); ctx.lineTo(W - 18, py - 22); ctx.stroke();
-      // Menkeshkesh pan
       const pan = ctx.createLinearGradient(cx - 88, py, cx + 88, py);
       pan.addColorStop(0, '#2a2828'); pan.addColorStop(.45, '#595553'); pan.addColorStop(1, '#1d1b1b');
       ctx.fillStyle = pan;
       ctx.beginPath(); ctx.ellipse(cx, py + 4, 88, 15, 0, 0, 6.283); ctx.fill();
       ctx.fillStyle = '#221e1d';
       ctx.beginPath(); ctx.ellipse(cx, py + 1, 78, 11.5, 0, 0, 6.283); ctx.fill();
-
-      // Glossy 3D beans tumbling & changing color green → espresso
       const rgb = beanRGB(roastP);
       roastBeans.forEach((b, i) => {
         const hop = roastHop > 0 ? -Math.abs(Math.sin(t * 20 + i * 1.3)) * 11 * roastHop : 0;
         const rot = b.rot + (roastHop > 0 ? Math.sin(t * 15 + i) * .5 : 0);
         drawBean(cx + b.ox, py + b.oy + hop, b.sz, rot, rgb, roastP * .6);
       });
-
-      // Wooden stirring stick
-      const sx = Math.sin(stirAng) * 28;
+      const sx = reducedMotion ? 0 : Math.sin(stirAng) * 28;
       ctx.strokeStyle = '#b9884a'; ctx.lineWidth = 5.5; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(cx + 42 + sx * .5, py - 62); ctx.lineTo(cx + sx, py - 1); ctx.stroke();
     }
 
     function drawGrind() {
-      const cx = W * .5;
-      // Spring-damped pestle physics
-      const rec = pestle.recoil;
-      // Mortar rim & inside cavity
+      const cx = W * .5, rec = pestle.recoil;
       ctx.fillStyle = '#5c3419';
       ctx.beginPath(); ctx.ellipse(cx, 126 + rec, 52, 12, 0, 0, 6.283); ctx.fill();
       ctx.fillStyle = '#1c0e07';
       ctx.beginPath(); ctx.ellipse(cx, 127 + rec, 43, 9, 0, 0, 6.283); ctx.fill();
-
-      // Rising coffee powder mound
       if (grindP > 0) {
         const pg = ctx.createRadialGradient(cx, 128 + rec, 4, cx, 128 + rec, 24 + 18 * grindP);
         pg.addColorStop(0, '#8d5930'); pg.addColorStop(1, '#3d210f');
         ctx.fillStyle = pg;
         ctx.beginPath(); ctx.ellipse(cx, 128 + rec, 20 + 21 * grindP, 4 + 5 * grindP, 0, 0, 6.283); ctx.fill();
       }
-      // Whole roasted beans decreasing as powder grows
       const rgb = beanRGB(1);
       const keep = Math.round(grindBeans.length * (1 - grindP));
       grindBeans.slice(0, keep).forEach((b) => drawBean(cx + b.ox, 126 + rec + b.oy, b.sz * .9, b.rot, rgb, .4));
-
-      // Moving wooden pestle (ዘነዘና)
       ctx.save(); ctx.translate(0, pestle.y);
       const pGrad = ctx.createLinearGradient(cx - 12, 0, cx + 12, 0);
       pGrad.addColorStop(0, '#4a2912'); pGrad.addColorStop(.4, '#b57b45'); pGrad.addColorStop(1, '#3b1f0c');
@@ -927,8 +1319,6 @@
       ctx.fillStyle = '#4e2b13';
       ctx.beginPath(); ctx.roundRect(cx - 11, 86, 22, 22, 10); ctx.fill();
       ctx.restore();
-
-      // Front carved wooden mortar body (ሙቀጫ)
       const mGrad = ctx.createLinearGradient(cx - 52, 0, cx + 52, 0);
       mGrad.addColorStop(0, '#4a2811'); mGrad.addColorStop(.38, '#ab7340'); mGrad.addColorStop(.72, '#6b3e1f'); mGrad.addColorStop(1, '#351b0b');
       ctx.fillStyle = mGrad;
@@ -941,7 +1331,6 @@
       ctx.bezierCurveTo(cx + 22, 184 + rec, cx + 52, 174 + rec, cx + 52, 126 + rec);
       ctx.quadraticCurveTo(cx, 140 + rec, cx - 52, 126 + rec);
       ctx.closePath(); ctx.fill();
-      // Rim highlight + decorative carved rings
       ctx.strokeStyle = '#d39c62'; ctx.lineWidth = 2.4;
       ctx.beginPath(); ctx.moveTo(cx - 50, 128 + rec); ctx.quadraticCurveTo(cx, 141 + rec, cx + 50, 128 + rec); ctx.stroke();
       ctx.strokeStyle = 'rgba(30,15,6,.45)'; ctx.lineWidth = 2;
@@ -950,20 +1339,15 @@
 
     function drawBoil() {
       drawBrazier(W * .5, 190, heat);
-      drawJebena(W * .5, 148, Math.sin(t * (1.2 + heat * 6)) * heat * .012, 1.02);
+      drawJebena(W * .5, 148, reducedMotion ? 0 : Math.sin(t * (1.2 + heat * 6)) * heat * .012, 1.02);
     }
 
     function drawPour() {
-      // Wooden rekebot tray
       const tr = ctx.createLinearGradient(0, CUP_Y, 0, CUP_Y + 14);
       tr.addColorStop(0, '#8c542c'); tr.addColorStop(1, '#4a2912');
       ctx.fillStyle = tr;
       ctx.beginPath(); ctx.roundRect(72, CUP_Y, 240, 13, 4); ctx.fill();
-      [92, 192, 292].forEach((lx) => {
-        ctx.fillStyle = '#3b1f0c'; ctx.fillRect(lx - 3, CUP_Y + 13, 6, 18);
-      });
-
-      // Three traditional white porcelain sini cups
+      [92, 192, 292].forEach((lx) => { ctx.fillStyle = '#3b1f0c'; ctx.fillRect(lx - 3, CUP_Y + 13, 6, 18); });
       CUP_X.forEach((x, i) => {
         const f = clamp(cupFills[i], 0, 1);
         ctx.save();
@@ -979,18 +1363,14 @@
         ctx.save(); ctx.clip();
         if (f > 0) {
           const h = 28 * f;
-          ctx.fillStyle = '#2d1609';
-          ctx.fillRect(x - 18, CUP_Y - h, 36, h + 2);
-          ctx.fillStyle = '#b98249'; // golden crema rim
-          ctx.fillRect(x - 18, CUP_Y - h, 36, 2.5);
+          ctx.fillStyle = '#2d1609'; ctx.fillRect(x - 18, CUP_Y - h, 36, h + 2);
+          ctx.fillStyle = '#b98249'; ctx.fillRect(x - 18, CUP_Y - h, 36, 2.5);
         }
         ctx.restore();
         ctx.strokeStyle = '#2e6eb2'; ctx.lineWidth = 2.2;
         ctx.beginPath(); ctx.moveTo(x - 15, CUP_Y - 22); ctx.lineTo(x + 15, CUP_Y - 22); ctx.stroke();
         ctx.restore();
       });
-
-      // Smooth parabolic coffee stream from spout to current cup
       const tx = CUP_X[pourCup];
       if (pouring > 0) {
         ctx.strokeStyle = '#33190a'; ctx.lineWidth = 4.5; ctx.lineCap = 'round';
@@ -1002,7 +1382,6 @@
     }
 
     function drawFx(dt) {
-      // Water ripples
       ripples = ripples.filter((r) => {
         r.r += 58 * dt; r.a -= dt * 1.4;
         if (r.a <= 0) return false;
@@ -1010,7 +1389,6 @@
         ctx.beginPath(); ctx.ellipse(r.x, r.y, r.r, r.r * .22, 0, 0, 6.283); ctx.stroke();
         return true;
       });
-      // Steam, sparks, droplets, grounds, gold burst
       particles = particles.filter((p) => {
         p.life += dt; if (p.life >= p.max) return false;
         const k = p.life / p.max;
@@ -1044,22 +1422,18 @@
       if (!last) last = now;
       const dt = Math.min(.05, (now - last) / 1000);
       last = now; t += dt;
-
-      // Update physics state
       washFlow = Math.max(0, washFlow - dt);
       roastHop = Math.max(0, roastHop - dt * 2);
       stirAng += dt * (roastHop > .05 ? 12 : 2.2);
       pouring = Math.max(0, pouring - dt);
       shake *= Math.pow(.0004, dt);
-
       pestle.y += pestle.v * dt;
       pestle.v += (-pestle.y * 230 - pestle.v * 18) * dt;
       if (pestle.y > 26) { pestle.y = 26; pestle.v = -110; }
       pestle.recoil *= Math.pow(.002, dt);
 
-      // Ambient emitters
-      if (!reduced) {
-        if (Math.random() < .18) emitSteam(44, 194, .45); // incense
+      if (!reducedMotion) {
+        if (Math.random() < .18) emitSteam(44, 194, .45);
         if (scene === 'boil' && Math.random() < .3 + heat * .6) {
           emitSteam(W * .5 + 70, 82, .5 + heat * 1.1, heat * .3);
           if (heat > .3 && Math.random() < .35) emitSpark(W * .5, 184);
@@ -1072,7 +1446,7 @@
       }
 
       ctx.save();
-      if (shake > .2) ctx.translate(rnd(-shake, shake), rnd(-shake, shake));
+      if (!reducedMotion && shake > .2) ctx.translate(rnd(-shake, shake), rnd(-shake, shake));
       drawBackground();
       if (scene === 'wash') drawWash();
       else if (scene === 'roast') drawRoast();
@@ -1087,7 +1461,7 @@
 
     return {
       start(s) {
-        scene = s; resize();
+        scene = s; fitCanvas();
         particles = []; ripples = [];
         heat = s === 'roast' ? .4 : .2;
         washFlow = 0; roastHop = 0; pouring = 0; shake = 0;
@@ -1095,93 +1469,793 @@
         if (!raf) { last = 0; raf = requestAnimationFrame(frame); }
       },
       stop() { if (raf) { cancelAnimationFrame(raf); raf = 0; } },
-      wash(amt) { washAmt = amt; washFlow = .65; emitSplash(W * .5, 158, 16); },
-      roast(p) { roastP = p; roastHop = 1; heat = .4 + p * .6; for (let i = 0; i < 7; i += 1) emitSteam(W * .5 + rnd(-40, 40), 138, .9, .35); },
-      grind(p) { grindP = p; pestle.v = 390; shake = 4.5; later(() => { pestle.recoil = 5.5; emitGrounds(W * .5, 124, 22); }, 62); },
-      boil(h) { heat = h; for (let i = 0; i < 6; i += 1) emitSteam(W * .5 + 70, 82, 1.15, .35); },
-      pour(idx, fill) { pourCup = idx; cupFills[idx] = fill; pouring = .42; if (fill >= .99) for (let i = 0; i < 8; i += 1) later(() => emitSteam(CUP_X[idx], CUP_Y - 28, .65), i * 100); },
-      resetPour() { cupFills = [0, 0, 0]; },
-      celebrate() { emitGoldBurst(W * .5, H * .45); },
+      reset() { cupFills = [0, 0, 0]; washAmt = 0; roastP = 0; grindP = 0; },
+      step1(amt) { washAmt = amt; washFlow = .65; if (!reducedMotion) emitSplash(W * .5, 158, 16); },
+      step2(p) { roastP = p; roastHop = 1; heat = .4 + p * .6; if (!reducedMotion) for (let i = 0; i < 7; i += 1) emitSteam(W * .5 + rnd(-40, 40), 138, .9, .35); },
+      step3(p) { grindP = p; pestle.v = 390; shake = 4.5; later(() => { pestle.recoil = 5.5; if (!reducedMotion) emitGrounds(W * .5, 124, 22); }, 62); },
+      step4(h) { heat = h; if (!reducedMotion) for (let i = 0; i < 6; i += 1) emitSteam(W * .5 + 70, 82, 1.15, .35); },
+      step5(idx, fill) { pourCup = idx; cupFills[idx] = fill; pouring = .42; if (!reducedMotion && fill >= .99) for (let i = 0; i < 8; i += 1) later(() => emitSteam(CUP_X[idx], CUP_Y - 28, .65), i * 100); },
+      celebrate() { if (!reducedMotion) emitGoldBurst(W * .5, H * .45); },
     };
   })();
 
-  // ── 5 Coffee Ceremony Puzzles (with score, timer, mistakes, difficulty) ─
-  const STEPS = [
-    { id: 'wash', title: '1. ቡና እጠቡ' },
-    { id: 'roast', title: '2. ቡና ቁሉ' },
-    { id: 'grind', title: '3. በሙቀጫ ውቀጡ' },
-    { id: 'boil', title: '4. በጀበና አፍሉ' },
-    { id: 'pour', title: '5. ቅዱ' },
-  ];
-  const CUP_NAMES = ['አቦል', 'ቶና', 'በረካ'];
-  let step = 0, cup = 0, score = 0, mistakes = 0, startedAt = 0;
+  // ── ENGINE 2: ETHIOPIAN HOUSE BUILDING (MALE) ───────────────────────────
+  const houseEngine = (() => {
+    let raf = 0, last = 0, t = 0;
+    let scene = 'foundation';
+    let shake = 0;
+    let foundP = 0, shownFoundP = 0, digSwing = 0;
+    let wallP = 0, shownWallP = 0, trowelPulse = 0;
+    let roofP = 0, shownRoofP = 0, hammer = { ang: -0.9, v: 0, recoil: 0 };
+    let fixP = 0, shownFixP = 0, fixPop = 0;
+    let zoneIdx = 0, zoneFills = [0, 0, 0], shownFills = [0, 0, 0], brushPulse = 0;
+    let particles = [];
+
+    // House footprint coordinates (centered in 384x264)
+    const HX = 98, HW = 188, GY = 212, WALL_TOP = 122, WALL_H = GY - WALL_TOP;
+    const CX = HX + HW * .5;
+    const RIDGE_Y = 74;
+
+    // Pre-generated plot boulders, clouds, stars
+    const boulders = [
+      { x: 126, y: 205, rx: 14, ry: 9, rot: -.2 },
+      { x: 162, y: 208, rx: 11, ry: 8, rot: .3 },
+      { x: 200, y: 204, rx: 15, ry: 10, rot: .1 },
+      { x: 238, y: 208, rx: 12, ry: 8, rot: -.3 },
+      { x: 266, y: 203, rx: 11, ry: 7, rot: .25 },
+      { x: 180, y: 211, rx: 9, ry: 6, rot: -.15 },
+    ];
+    const clouds = [
+      { x: 64, y: 42, s: 1.0, spd: 4.5 },
+      { x: 248, y: 54, s: 1.25, spd: 3.1 },
+      { x: 350, y: 36, s: 0.78, spd: 5.2 },
+    ];
+    const stars = Array.from({ length: 18 }, () => ({
+      x: rnd(14, W - 14), y: rnd(12, 82), r: rnd(.7, 1.6), ph: rnd(0, 6.28),
+    }));
+
+    function addP(p) { if (particles.length < 260) particles.push(p); }
+    function emitDust(x, y, n = 14, cols = ['#b5855a', '#8c6240', '#d8c3a5']) {
+      for (let i = 0; i < n; i += 1) {
+        addP({
+          kind: 'drop', x: x + rnd(-16, 16), y: y + rnd(-4, 4),
+          vx: rnd(-70, 70), vy: rnd(-95, -24),
+          r: rnd(1.8, 4.2), life: 0, max: rnd(.4, .85),
+          col: cols[i % cols.length],
+        });
+      }
+    }
+    function emitSparks(x, y, n = 16) {
+      for (let i = 0; i < n; i += 1) {
+        const a = -Math.PI + Math.random() * Math.PI, sp = rnd(55, 130);
+        addP({
+          kind: 'spark', x, y,
+          vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 20,
+          r: rnd(1.2, 2.5), life: 0, max: rnd(.32, .62),
+        });
+      }
+    }
+    function emitWoodChips(x, y, n = 10) {
+      for (let i = 0; i < n; i += 1) {
+        addP({
+          kind: 'drop', x: x + rnd(-8, 8), y,
+          vx: rnd(-75, 75), vy: rnd(-105, -35),
+          r: rnd(1.8, 3.2), life: 0, max: rnd(.4, .75),
+          col: i % 2 ? '#cfa169' : '#8a5d32',
+        });
+      }
+    }
+    function emitSmoke(x, y, a = .22) {
+      addP({
+        kind: 'steam', x: x + rnd(-3, 3), y,
+        vx: rnd(6, 18), vy: rnd(-34, -18),
+        r: rnd(4, 7), grow: rnd(10, 18), a, life: 0, max: rnd(1.4, 2.4), ph: rnd(0, 6.28),
+        col: '240,235,228',
+      });
+    }
+    function emitGoldBurst(x, y) {
+      for (let i = 0; i < 42; i += 1) {
+        const a = Math.random() * Math.PI * 2, sp = rnd(42, 155);
+        addP({
+          kind: 'drop', x, y,
+          vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 42,
+          r: rnd(2, 3.8), life: 0, max: rnd(.65, 1.3),
+          col: ['#f7c95c', '#ff9138', '#42d97c', '#fff3c4'][i % 4],
+        });
+      }
+    }
+
+    function drawAcacia(x, baseY, scale = 1, tint = '#1f3626') {
+      ctx.save();
+      ctx.translate(x, baseY); ctx.scale(scale, scale);
+      ctx.strokeStyle = '#3b2b20'; ctx.lineWidth = 4.2; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(-2, -16, 1, -30); ctx.stroke();
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.moveTo(0, -19); ctx.lineTo(-10, -29); ctx.moveTo(0, -21); ctx.lineTo(12, -29); ctx.stroke();
+      ctx.fillStyle = tint;
+      ctx.beginPath(); ctx.ellipse(-10, -32, 14, 5.5, -.1, 0, 6.283); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(10, -31, 15, 5.5, .08, 0, 6.283); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(0, -35, 18, 6.5, 0, 0, 6.283); ctx.fill();
+      ctx.restore();
+    }
+
+    function drawBackdrop() {
+      // Sky shifts smoothly from crisp highland dawn → sunny day → warm golden sunset
+      const palettes = {
+        foundation: ['#213e5d', '#5c83a6', '#e7b585'],
+        walls:      ['#1e527f', '#5ea1cb', '#f2cf9e'],
+        roof:       ['#18558f', '#57a8da', '#dcecf8'],
+        fixtures:   ['#244c77', '#d88b5b', '#f8d291'],
+        paint:      ['#1c2e4a', '#9e5347', '#f3a45b'],
+      };
+      const pal = palettes[scene] || palettes.foundation;
+      const sky = ctx.createLinearGradient(0, 0, 0, GY);
+      sky.addColorStop(0, pal[0]);
+      sky.addColorStop(.62, pal[1]);
+      sky.addColorStop(1, pal[2]);
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, W, GY);
+
+      // Stars subtly twinkle during golden-hour finish
+      if (scene === 'paint') {
+        stars.forEach((s) => {
+          const tw = .45 + (reducedMotion ? .3 : Math.sin(t * 2.2 + s.ph) * .35);
+          ctx.fillStyle = `rgba(255,248,224,${tw * (.45 + shownFills[1] * .5)})`;
+          ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 6.283); ctx.fill();
+        });
+      }
+
+      // Sun arc with soft halo
+      const sunPos = {
+        foundation: [68, 128, 19],
+        walls: [110, 74, 21],
+        roof: [286, 54, 22],
+        fixtures: [314, 102, 24],
+        paint: [322, 134, 26],
+      }[scene] || [90, 80, 20];
+      const halo = ctx.createRadialGradient(sunPos[0], sunPos[1], sunPos[2] * .4, sunPos[0], sunPos[1], sunPos[2] * 3.1);
+      halo.addColorStop(0, 'rgba(255,232,164,.75)');
+      halo.addColorStop(.45, 'rgba(255,188,108,.22)');
+      halo.addColorStop(1, 'rgba(255,160,80,0)');
+      ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(sunPos[0], sunPos[1], sunPos[2] * 3.1, 0, 6.283); ctx.fill();
+      ctx.fillStyle = scene === 'paint' ? '#ffd080' : '#fff5cf';
+      ctx.beginPath(); ctx.arc(sunPos[0], sunPos[1], sunPos[2], 0, 6.283); ctx.fill();
+
+      // Soft drifting clouds
+      clouds.forEach((c) => {
+        const cx = reducedMotion ? c.x : ((c.x + t * c.spd) % (W + 100)) - 50;
+        ctx.fillStyle = scene === 'paint' ? 'rgba(255,212,175,.34)' : 'rgba(255,252,244,.42)';
+        ctx.beginPath();
+        ctx.ellipse(cx, c.y, 26 * c.s, 9 * c.s, 0, 0, 6.283);
+        ctx.ellipse(cx - 12 * c.s, c.y + 3 * c.s, 18 * c.s, 7 * c.s, 0, 0, 6.283);
+        ctx.ellipse(cx + 14 * c.s, c.y + 2 * c.s, 20 * c.s, 8 * c.s, 0, 0, 6.283);
+        ctx.fill();
+      });
+
+      // Layered Ethiopian highland hills
+      ctx.fillStyle = scene === 'paint' ? '#2c3648' : '#3a586e';
+      ctx.beginPath(); ctx.moveTo(0, GY);
+      ctx.quadraticCurveTo(68, 134, 152, 166);
+      ctx.quadraticCurveTo(234, 120, 316, 158);
+      ctx.quadraticCurveTo(356, 144, W, 168);
+      ctx.lineTo(W, GY); ctx.closePath(); ctx.fill();
+
+      ctx.fillStyle = scene === 'paint' ? '#20322b' : '#2e513e';
+      ctx.beginPath(); ctx.moveTo(0, GY);
+      ctx.quadraticCurveTo(84, 168, 194, 184);
+      ctx.quadraticCurveTo(298, 162, W, 186);
+      ctx.lineTo(W, GY); ctx.closePath(); ctx.fill();
+
+      // Framing acacia trees
+      drawAcacia(38, 214, .95, scene === 'paint' ? '#1c3323' : '#2a4f34');
+      drawAcacia(346, 215, .86, scene === 'paint' ? '#1a2e20' : '#264830');
+
+      // Ground earth / compound grass
+      const gnd = ctx.createLinearGradient(0, GY - 2, 0, H);
+      const gardenAmt = scene === 'paint' ? shownFills[2] : 0;
+      gnd.addColorStop(0, gardenAmt > .05 ? '#35743c' : '#4d6033');
+      gnd.addColorStop(.32, gardenAmt > .05 ? '#26532c' : '#3d3020');
+      gnd.addColorStop(1, '#1a140f');
+      ctx.fillStyle = gnd; ctx.fillRect(0, GY - 2, W, H - GY + 2);
+
+      // Soft contact shadow under house footprint
+      const sh = ctx.createRadialGradient(CX, GY + 4, 18, CX, GY + 4, 126);
+      sh.addColorStop(0, 'rgba(0,0,0,.48)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = sh;
+      ctx.beginPath(); ctx.ellipse(CX, GY + 5, 126, 15, 0, 0, 6.283); ctx.fill();
+    }
+
+    function drawFoundationSlab(progress = 1) {
+      // Excavated red-earth trench
+      ctx.fillStyle = '#5e3922';
+      ctx.beginPath(); ctx.roundRect(HX - 14, GY - 8, HW + 28, 18, 4); ctx.fill();
+      ctx.fillStyle = '#3d2415';
+      ctx.beginPath(); ctx.roundRect(HX - 10, GY - 4, HW + 20, 12, 3); ctx.fill();
+
+      // Rebar rods visible early before concrete fully covers
+      if (progress > .08 && progress < .82) {
+        ctx.strokeStyle = 'rgba(130, 82, 54, .75)'; ctx.lineWidth = 1.6;
+        for (let x = HX + 8; x < HX + HW; x += 22) {
+          ctx.beginPath(); ctx.moveTo(x, GY - 12); ctx.lineTo(x, GY + 2); ctx.stroke();
+        }
+        ctx.beginPath(); ctx.moveTo(HX - 4, GY - 6); ctx.lineTo(HX + HW + 4, GY - 6); ctx.stroke();
+      }
+
+      // Poured reinforced concrete slab rising smoothly
+      if (progress > 0) {
+        const w = (HW + 18) * clamp(progress, .15, 1);
+        const sx = CX - w * .5;
+        const h = 11 * clamp(progress * 1.15, .3, 1);
+        const cg = ctx.createLinearGradient(sx, GY - h, sx, GY + 3);
+        cg.addColorStop(0, '#c2c8cc');
+        cg.addColorStop(.55, '#8c9499');
+        cg.addColorStop(1, '#585f64');
+        ctx.fillStyle = cg;
+        ctx.beginPath(); ctx.roundRect(sx, GY - h + 3, w, h, 3); ctx.fill();
+        ctx.fillStyle = '#dde2e5';
+        ctx.fillRect(sx + 2, GY - h + 3, w - 4, 2.5);
+      }
+    }
+
+    function drawBricks(x, y, w, h, maxFillY = y) {
+      ctx.save();
+      ctx.beginPath(); ctx.rect(x, maxFillY, w, y + h - maxFillY); ctx.clip();
+      // Mortar bed
+      ctx.fillStyle = '#bfb4a2';
+      ctx.fillRect(x, y, w, h);
+      const rowH = 10, brickW = 22;
+      const rows = Math.ceil(h / rowH);
+      for (let r = 0; r < rows; r += 1) {
+        const ry = y + h - (r + 1) * rowH;
+        const offset = (r % 2) * (brickW * .5);
+        for (let bx = x - offset; bx < x + w; bx += brickW) {
+          const shade = ((r * 7 + Math.round(bx)) % 5) * 4;
+          const bGrad = ctx.createLinearGradient(bx, ry, bx, ry + rowH - 1);
+          bGrad.addColorStop(0, `rgb(${182 + shade},${98 + Math.round(shade * .5)},${66 + Math.round(shade * .3)})`);
+          bGrad.addColorStop(1, `rgb(${138 + shade},${68 + Math.round(shade * .4)},${44 + Math.round(shade * .2)})`);
+          ctx.fillStyle = bGrad;
+          ctx.fillRect(bx + 1, ry + 1, brickW - 2, rowH - 2);
+        }
+      }
+      ctx.restore();
+    }
+
+    function drawWallOpenings(dark = true) {
+      // Door rough opening
+      ctx.fillStyle = dark ? '#1f1814' : '#3a2214';
+      ctx.beginPath(); ctx.roundRect(CX - 18, GY - 58, 36, 52, [16, 16, 0, 0]); ctx.fill();
+      // Left & right window rough openings
+      [HX + 24, HX + HW - 62].forEach((wx) => {
+        ctx.fillStyle = dark ? '#1c242b' : '#263948';
+        ctx.fillRect(wx, WALL_TOP + 22, 38, 32);
+      });
+    }
+
+    function drawHouseRoof(progress = 1) {
+      const rx0 = HX - 18, rx1 = HX + HW + 18, eavesY = WALL_TOP + 2;
+      // Timber trusses & purlins (0 -> 0.5)
+      const frameP = clamp(progress * 2, 0, 1);
+      if (frameP > 0) {
+        // Gable timber backdrop triangles / rafters
+        ctx.strokeStyle = '#8b5b2e'; ctx.lineWidth = 4.5; ctx.lineCap = 'round';
+        const rafters = 5;
+        for (let i = 0; i < rafters; i += 1) {
+          const frac = i / (rafters - 1);
+          if (frac > frameP) break;
+          const bx = rx0 + 18 + frac * (rx1 - rx0 - 36);
+          ctx.beginPath(); ctx.moveTo(bx, eavesY); ctx.lineTo(lerp(bx, CX, .52), RIDGE_Y + 4); ctx.stroke();
+        }
+        // Horizontal ridge beam & eaves beam
+        ctx.strokeStyle = '#6f4520'; ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.moveTo(rx0, eavesY); ctx.lineTo(rx0 + (rx1 - rx0) * frameP, eavesY); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(HX + 14, RIDGE_Y + 2); ctx.lineTo(HX + 14 + (HW - 28) * frameP, RIDGE_Y + 2); ctx.stroke();
+      }
+      // Roof panels sliding on (0.45 -> 1)
+      const tileP = clamp((progress - .42) / .58, 0, 1);
+      if (tileP > 0) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(rx0 - 4, RIDGE_Y - 18, (rx1 - rx0 + 8) * tileP, eavesY - RIDGE_Y + 28);
+        ctx.clip();
+
+        // Chimney on right slope
+        ctx.fillStyle = '#735340';
+        ctx.fillRect(HX + HW - 46, RIDGE_Y - 12, 18, 34);
+        ctx.fillStyle = '#4e372a';
+        ctx.fillRect(HX + HW - 49, RIDGE_Y - 15, 24, 5);
+
+        // Rich terracotta highland roof slope
+        const rf = ctx.createLinearGradient(0, RIDGE_Y, 0, eavesY);
+        rf.addColorStop(0, '#c75b34');
+        rf.addColorStop(.55, '#a14324');
+        rf.addColorStop(1, '#6b2814');
+        ctx.fillStyle = rf;
+        ctx.beginPath();
+        ctx.moveTo(rx0, eavesY + 2);
+        ctx.lineTo(HX + 14, RIDGE_Y);
+        ctx.lineTo(HX + HW - 14, RIDGE_Y);
+        ctx.lineTo(rx1, eavesY + 2);
+        ctx.closePath(); ctx.fill();
+
+        // Corrugated / ribbed tile lines catching light
+        ctx.strokeStyle = 'rgba(255, 212, 170, .2)'; ctx.lineWidth = 1.6;
+        for (let x = rx0 + 14; x < rx1 - 8; x += 14) {
+          const topX = clamp(x, HX + 16, HX + HW - 16);
+          ctx.beginPath(); ctx.moveTo(x, eavesY); ctx.lineTo(lerp(x, topX, .72), RIDGE_Y + 2); ctx.stroke();
+        }
+        // Dark timber fascia & crisp ridge cap
+        ctx.strokeStyle = '#3a2215'; ctx.lineWidth = 3.5;
+        ctx.beginPath(); ctx.moveTo(rx0, eavesY + 2); ctx.lineTo(rx1, eavesY + 2); ctx.stroke();
+        ctx.strokeStyle = '#e08952'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(HX + 14, RIDGE_Y); ctx.lineTo(HX + HW - 14, RIDGE_Y); ctx.stroke();
+        ctx.restore();
+      }
+      // Subtle eaves shadow on wall top
+      if (tileP > .2) {
+        const es = ctx.createLinearGradient(0, eavesY + 2, 0, eavesY + 14);
+        es.addColorStop(0, 'rgba(0,0,0,.38)'); es.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = es;
+        ctx.fillRect(HX, eavesY + 2, HW * tileP, 12);
+      }
+    }
+
+    function drawDoorAndWindows(progress, litGlow = 0, trimPaint = 0) {
+      const winP = clamp(progress * 3.1, 0, 1);
+      const doorP = clamp((progress - .28) * 3.1, 0, 1);
+      const lampP = clamp((progress - .55) * 3.2, 0, 1);
+      const hardwareP = clamp((progress - .8) * 4.5, 0, 1);
+      const trimCol = trimPaint > 0 ? lerpColor([102, 62, 34], [244, 198, 122], trimPaint * .45) : '#663e22';
+
+      // Windows
+      [HX + 24, HX + HW - 62].forEach((wx) => {
+        const wy = WALL_TOP + 22;
+        if (winP <= 0) {
+          ctx.fillStyle = '#1d2730'; ctx.fillRect(wx, wy, 38, 32);
+          return;
+        }
+        ctx.save();
+        ctx.translate(wx + 19, wy + 16); ctx.scale(winP, winP); ctx.translate(-19, -16);
+        // Optional wooden shutters enhanced during paint trim
+        if (trimPaint > .05) {
+          ctx.fillStyle = '#2d5a4f';
+          ctx.fillRect(-7, 0, 7, 32); ctx.fillRect(38, 0, 7, 32);
+        }
+        // Glass pane (sky reflection or warm amber interior glow)
+        const gl = ctx.createLinearGradient(0, 0, 38, 32);
+        const warm = Math.max(litGlow, lampP);
+        if (warm > .05) {
+          gl.addColorStop(0, `rgba(255, 224, 130, ${.65 + warm * .3})`);
+          gl.addColorStop(1, `rgba(235, 148, 52, ${.6 + warm * .35})`);
+        } else {
+          gl.addColorStop(0, '#a8d6f0'); gl.addColorStop(.5, '#4b86ab'); gl.addColorStop(1, '#264b66');
+        }
+        ctx.fillStyle = gl; ctx.fillRect(0, 0, 38, 32);
+        // Diagonal glass shine
+        ctx.strokeStyle = 'rgba(255,255,255,.32)'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(6, 26); ctx.lineTo(22, 6); ctx.stroke();
+        // Frame & mullions
+        ctx.strokeStyle = trimCol; ctx.lineWidth = 3.2;
+        ctx.strokeRect(0, 0, 38, 32);
+        ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.moveTo(19, 0); ctx.lineTo(19, 32); ctx.moveTo(0, 16); ctx.lineTo(38, 16); ctx.stroke();
+        // Sill
+        ctx.fillStyle = '#d7cfc2'; ctx.fillRect(-3, 31, 44, 4.5);
+        ctx.restore();
+      });
+
+      // Arched walnut front door
+      if (doorP > 0) {
+        ctx.save();
+        ctx.translate(CX, GY - 6); ctx.scale(1, doorP); ctx.translate(-CX, -(GY - 6));
+        // Stone entry step
+        ctx.fillStyle = '#9aa0a4'; ctx.fillRect(CX - 25, GY - 8, 50, 6);
+        const dg = ctx.createLinearGradient(CX - 18, 0, CX + 18, 0);
+        dg.addColorStop(0, '#4f2c15'); dg.addColorStop(.45, '#8b5128'); dg.addColorStop(1, '#3d200e');
+        ctx.fillStyle = dg;
+        ctx.beginPath(); ctx.roundRect(CX - 18, GY - 58, 36, 52, [16, 16, 0, 0]); ctx.fill();
+        ctx.strokeStyle = trimCol; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.roundRect(CX - 18, GY - 58, 36, 52, [16, 16, 0, 0]); ctx.stroke();
+        // Carved panels
+        ctx.strokeStyle = 'rgba(30,14,5,.48)'; ctx.lineWidth = 1.6;
+        ctx.strokeRect(CX - 12, GY - 34, 10, 21); ctx.strokeRect(CX + 2, GY - 34, 10, 21);
+        ctx.beginPath(); ctx.arc(CX, GY - 42, 9, Math.PI, 0); ctx.stroke();
+        // Brass handle glint
+        if (hardwareP > 0 || trimPaint > 0) {
+          ctx.fillStyle = '#ffd060';
+          ctx.beginPath(); ctx.arc(CX + 11, GY - 27, 2.8, 0, 6.283); ctx.fill();
+        }
+        ctx.restore();
+      } else {
+        ctx.fillStyle = '#1f1814';
+        ctx.beginPath(); ctx.roundRect(CX - 18, GY - 58, 36, 52, [16, 16, 0, 0]); ctx.fill();
+      }
+
+      // Warm brass porch lantern beside door
+      if (lampP > 0 || litGlow > 0) {
+        const lx = CX - 27, ly = GY - 42;
+        const glow = Math.max(lampP, litGlow);
+        const halo = ctx.createRadialGradient(lx, ly, 2, lx, ly, 28 * glow);
+        halo.addColorStop(0, `rgba(255, 216, 110, ${.65 * glow})`);
+        halo.addColorStop(.55, `rgba(255, 160, 48, ${.24 * glow})`);
+        halo.addColorStop(1, 'rgba(255, 150, 30, 0)');
+        ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(lx, ly, 28 * glow, 0, 6.283); ctx.fill();
+        ctx.fillStyle = '#2d241c'; ctx.fillRect(lx - 3, ly - 5, 6, 3);
+        ctx.fillStyle = '#ffe28a'; ctx.beginPath(); ctx.arc(lx, ly, 3.2, 0, 6.283); ctx.fill();
+      }
+    }
+
+    function lerpColor(a, b, k) {
+      const tK = clamp(k, 0, 1);
+      return `rgb(${Math.round(lerp(a[0], b[0], tK))},${Math.round(lerp(a[1], b[1], tK))},${Math.round(lerp(a[2], b[2], tK))})`;
+    }
+
+    function drawFoundation() {
+      // Survey stakes + taut orange builder's string line
+      [HX - 18, HX + HW + 18].forEach((sx) => {
+        ctx.fillStyle = '#9c6e3b'; ctx.fillRect(sx - 3, GY - 28, 6, 30);
+      });
+      ctx.strokeStyle = '#ff9838'; ctx.lineWidth = 1.4; ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.moveTo(HX - 16, GY - 20); ctx.lineTo(HX + HW + 16, GY - 20); ctx.stroke();
+      ctx.setLineDash([]);
+
+      drawFoundationSlab(shownFoundP);
+
+      // Remaining boulders shrink away as cleared
+      const keep = Math.ceil(boulders.length * (1 - clamp(shownFoundP, 0, 1)));
+      boulders.slice(0, keep).forEach((b) => {
+        ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.rot);
+        const rg = ctx.createRadialGradient(-3, -3, 1, 0, 0, b.rx);
+        rg.addColorStop(0, '#9ba2a8'); rg.addColorStop(.65, '#646a70'); rg.addColorStop(1, '#393d42');
+        ctx.fillStyle = rg;
+        ctx.beginPath(); ctx.ellipse(0, 0, b.rx, b.ry, 0, 0, 6.283); ctx.fill();
+        ctx.restore();
+      });
+
+      // Swinging pickaxe/shovel
+      const px = lerp(HX + 36, CX + 30, clamp(shownFoundP, 0, 1));
+      ctx.save(); ctx.translate(px, GY - 26); ctx.rotate(-.55 + digSwing * 1.15);
+      ctx.strokeStyle = '#a46c3b'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -48); ctx.stroke();
+      ctx.strokeStyle = '#cfd7de'; ctx.lineWidth = 5.5;
+      ctx.beginPath(); ctx.moveTo(-18, -44); ctx.quadraticCurveTo(0, -52, 18, -42); ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawWalls() {
+      drawFoundationSlab(1);
+      // Timber scaffolding poles
+      ctx.strokeStyle = '#8b6136'; ctx.lineWidth = 4;
+      [HX - 12, HX + HW + 12].forEach((sx) => {
+        ctx.beginPath(); ctx.moveTo(sx, GY + 2); ctx.lineTo(sx, WALL_TOP - 16); ctx.stroke();
+      });
+      const fillFrac = clamp(.14 + shownWallP * .86, .14, 1);
+      const topY = GY - 6 - WALL_H * fillFrac;
+      drawBricks(HX, WALL_TOP, HW, WALL_H - 6, topY);
+      // Show framed door/window openings as walls reach them
+      if (fillFrac > .25) drawWallOpenings(true);
+      // Plumb guideline
+      ctx.strokeStyle = 'rgba(255,212,110,.7)'; ctx.lineWidth = 1.2; ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(HX - 2, topY); ctx.lineTo(HX + HW + 2, topY); ctx.stroke();
+      ctx.setLineDash([]);
+      // Animated masonry trowel sliding along active course
+      const tx = HX + 24 + ((trowelPulse > 0 ? Math.sin(t * 16) : Math.sin(t * 2)) * .5 + .5) * (HW - 48);
+      ctx.save(); ctx.translate(tx, topY - 4);
+      ctx.fillStyle = '#c8d2da';
+      ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(14, -4); ctx.lineTo(12, 5); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#8f5228'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(-22, -7); ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawRoof() {
+      drawFoundationSlab(1);
+      drawBricks(HX, WALL_TOP, HW, WALL_H - 6, WALL_TOP);
+      drawWallOpenings(true);
+      const rec = hammer.recoil;
+      ctx.save(); ctx.translate(0, rec * .45);
+      drawHouseRoof(shownRoofP);
+      ctx.restore();
+
+      // Spring-damped steel hammer striking the active truss nail
+      const hx = lerp(HX + 26, HX + HW - 32, clamp(shownRoofP, .05, .95));
+      ctx.save();
+      ctx.translate(hx + 22, RIDGE_Y + 28 + rec);
+      ctx.rotate(hammer.ang);
+      // Wooden handle
+      ctx.fillStyle = '#b47840'; ctx.beginPath(); ctx.roundRect(-4, -52, 8, 54, 4); ctx.fill();
+      // Steel head
+      const hg = ctx.createLinearGradient(-16, -58, 16, -44);
+      hg.addColorStop(0, '#eef4f8'); hg.addColorStop(.55, '#9ea8b0'); hg.addColorStop(1, '#58626a');
+      ctx.fillStyle = hg;
+      ctx.beginPath(); ctx.roundRect(-18, -58, 36, 14, 3); ctx.fill();
+      ctx.restore();
+    }
+
+    function drawFixtures() {
+      drawFoundationSlab(1);
+      drawBricks(HX, WALL_TOP, HW, WALL_H - 6, WALL_TOP);
+      drawHouseRoof(1);
+      drawDoorAndWindows(shownFixP, clamp((shownFixP - .55) * 2.2, 0, 1), 0);
+      // Pop-sparkle indicator on latest installation
+      if (fixPop > .05) {
+        ctx.strokeStyle = `rgba(255, 224, 128, ${fixPop})`; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(CX, WALL_TOP + 46, 32 + (1 - fixPop) * 38, 0, 6.283); ctx.stroke();
+      }
+    }
+
+    function drawPaint() {
+      drawFoundationSlab(1);
+      drawBricks(HX, WALL_TOP, HW, WALL_H - 6, WALL_TOP);
+      // Zone 0: Warm ivory stucco paint coating smoothly across the brick facade
+      const wp = shownFills[0];
+      if (wp > 0) {
+        const pw = HW * wp;
+        const st = ctx.createLinearGradient(HX, WALL_TOP, HX, GY - 6);
+        st.addColorStop(0, '#f5ead6');
+        st.addColorStop(.72, '#ead8ba');
+        st.addColorStop(1, '#cfbfa3');
+        ctx.fillStyle = st;
+        ctx.fillRect(HX, WALL_TOP, pw, WALL_H - 6);
+        // Stone wainscot base trim
+        ctx.fillStyle = '#6f655c';
+        ctx.fillRect(HX, GY - 22, pw, 16);
+        // Warm ochre accent band
+        ctx.fillStyle = '#d48234';
+        ctx.fillRect(HX, WALL_TOP + 5, pw, 4);
+      }
+
+      drawHouseRoof(1);
+      drawDoorAndWindows(1, .55 + shownFills[1] * .45, shownFills[1]);
+
+      // Animated paint roller on active zone 0 or 1
+      if (zoneIdx < 2 && brushPulse > 0) {
+        const rx = HX + (zoneIdx === 0 ? wp : shownFills[1]) * (HW - 24) + 12;
+        const ry = zoneIdx === 0
+          ? WALL_TOP + 44 + Math.sin(t * 20) * 20
+          : WALL_TOP + 22 + Math.sin(t * 16) * 10;
+        ctx.fillStyle = zoneIdx === 0 ? '#f8ebd4' : '#f4a83b';
+        ctx.beginPath(); ctx.roundRect(rx - 14, ry - 6, 28, 12, 5); ctx.fill();
+        ctx.strokeStyle = '#6b4226'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(rx + 14, ry); ctx.lineTo(rx + 26, ry + 18); ctx.stroke();
+      }
+
+      // Zone 2: Compound garden, flagstone path, fence & blooming bougainvillea
+      const gp = shownFills[2];
+      if (gp > 0) {
+        // Wooden garden fence posts
+        const fenceCount = Math.round(gp * 6);
+        for (let i = 0; i < fenceCount; i += 1) {
+          const lx = 26 + i * 11, rx = W - 32 - i * 11;
+          ctx.fillStyle = '#7a4d28';
+          ctx.fillRect(lx, GY - 18, 5, 22);
+          ctx.fillRect(rx, GY - 18, 5, 22);
+        }
+        // Flagstone walkway from front step
+        const stones = Math.round(gp * 4);
+        for (let i = 0; i < stones; i += 1) {
+          ctx.fillStyle = i % 2 ? '#c4bdb0' : '#a9a296';
+          ctx.beginPath(); ctx.ellipse(CX + (i % 2 ? 4 : -4), GY + 8 + i * 11, 20 - i * 1.2, 4.5, 0, 0, 6.283); ctx.fill();
+        }
+        // Lush shrubs + pink bougainvillea blooms flanking house
+        [HX - 14, HX + HW + 14].forEach((sx, idx) => {
+          const sc = clamp(gp * 1.25 - idx * .15, 0, 1);
+          if (sc <= 0) return;
+          ctx.save(); ctx.translate(sx, GY + 2); ctx.scale(sc, sc);
+          ctx.fillStyle = '#2d6e35';
+          ctx.beginPath(); ctx.arc(-6, -8, 11, 0, 6.283); ctx.arc(6, -10, 12, 0, 6.283); ctx.arc(0, -16, 10, 0, 6.283); ctx.fill();
+          ctx.fillStyle = '#e55c8a';
+          [[-8, -11], [2, -19], [9, -9], [-1, -7]].forEach(([fx, fy]) => {
+            ctx.beginPath(); ctx.arc(fx, fy, 3.2, 0, 6.283); ctx.fill();
+          });
+          ctx.restore();
+        });
+      }
+    }
+
+    function drawFx(dt) {
+      particles = particles.filter((p) => {
+        p.life += dt; if (p.life >= p.max) return false;
+        const k = p.life / p.max;
+        if (p.kind === 'steam') {
+          p.x += (p.vx + Math.sin(t * 2.5 + p.ph) * 8) * dt;
+          p.y += p.vy * dt;
+          const rad = p.r + p.grow * k;
+          const a = p.a * Math.sin(k * Math.PI);
+          const sg = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad);
+          sg.addColorStop(0, `rgba(${p.col},${a})`); sg.addColorStop(1, `rgba(${p.col},0)`);
+          ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, 6.283); ctx.fill();
+        } else if (p.kind === 'spark') {
+          p.vy += 200 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+          ctx.fillStyle = `rgba(255,${Math.round(225 - 110 * k)},78,${1 - k})`;
+          ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (1 - k * .35), 0, 6.283); ctx.fill();
+        } else {
+          p.vy += 320 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+          ctx.globalAlpha = 1 - k;
+          ctx.fillStyle = p.col;
+          ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.283); ctx.fill();
+          ctx.globalAlpha = 1;
+        }
+        return true;
+      });
+    }
+
+    function frame(now) {
+      if (!last) last = now;
+      const dt = Math.min(.05, (now - last) / 1000);
+      last = now; t += dt;
+
+      // Smooth damped interpolation
+      const sm = 1 - Math.pow(.002, dt);
+      shownFoundP = lerp(shownFoundP, foundP, sm);
+      shownWallP = lerp(shownWallP, wallP, sm);
+      shownRoofP = lerp(shownRoofP, roofP, sm);
+      shownFixP = lerp(shownFixP, fixP, sm);
+      for (let i = 0; i < 3; i += 1) shownFills[i] = lerp(shownFills[i], zoneFills[i], sm);
+
+      digSwing = Math.max(0, digSwing - dt * 3.8);
+      trowelPulse = Math.max(0, trowelPulse - dt * 2.2);
+      fixPop = Math.max(0, fixPop - dt * 2.4);
+      brushPulse = Math.max(0, brushPulse - dt * 1.8);
+      shake *= Math.pow(.0004, dt);
+
+      // Spring-damped hammer physics
+      hammer.ang += hammer.v * dt;
+      hammer.v += ((-0.9 - hammer.ang) * 180 - hammer.v * 14) * dt;
+      if (hammer.ang > 0.35) { hammer.ang = 0.35; hammer.v = -6; }
+      hammer.recoil *= Math.pow(.003, dt);
+
+      if (!reducedMotion && scene === 'paint' && shownFills[1] > .2 && Math.random() < .16) {
+        emitSmoke(HX + HW - 37, RIDGE_Y - 17, .26);
+      }
+
+      ctx.save();
+      if (!reducedMotion && shake > .2) ctx.translate(rnd(-shake, shake), rnd(-shake, shake));
+      drawBackdrop();
+      if (scene === 'foundation') drawFoundation();
+      else if (scene === 'walls') drawWalls();
+      else if (scene === 'roof') drawRoof();
+      else if (scene === 'fixtures') drawFixtures();
+      else if (scene === 'paint') drawPaint();
+      drawFx(dt);
+      ctx.restore();
+
+      raf = requestAnimationFrame(frame);
+    }
+
+    return {
+      start(s) {
+        scene = s; fitCanvas();
+        particles = [];
+        shake = 0; digSwing = 0; trowelPulse = 0; fixPop = 0; brushPulse = 0;
+        hammer = { ang: -0.9, v: 0, recoil: 0 };
+        if (!raf) { last = 0; raf = requestAnimationFrame(frame); }
+      },
+      stop() { if (raf) { cancelAnimationFrame(raf); raf = 0; } },
+      reset() {
+        foundP = shownFoundP = 0;
+        wallP = shownWallP = 0;
+        roofP = shownRoofP = 0;
+        fixP = shownFixP = 0;
+        zoneIdx = 0; zoneFills = [0, 0, 0]; shownFills = [0, 0, 0];
+      },
+      step1(amt) { foundP = amt; digSwing = 1; shake = 3.2; if (!reducedMotion) emitDust(lerp(HX + 32, CX + 32, amt), GY - 2, 16); },
+      step2(p) { wallP = p; trowelPulse = 1; if (!reducedMotion) emitDust(CX + rnd(-45, 45), GY - 10 - WALL_H * p, 12, ['#e3d6c1', '#c77c4e', '#fff0d8']); },
+      step3(p) {
+        roofP = p; hammer.v = 14; shake = 4.2;
+        const hx = lerp(HX + 26, HX + HW - 32, clamp(p, .05, .95));
+        later(() => {
+          hammer.recoil = 4.8;
+          if (!reducedMotion) { emitSparks(hx, RIDGE_Y + 26, 14); emitWoodChips(hx, RIDGE_Y + 28, 10); }
+        }, 55);
+      },
+      step4(p) { fixP = p; fixPop = 1; if (!reducedMotion) emitSparks(CX, WALL_TOP + 46, 12); },
+      step5(idx, fill) {
+        zoneIdx = idx; zoneFills[idx] = fill; brushPulse = 1;
+        if (!reducedMotion) {
+          const cols = idx === 0 ? ['#f5ead6', '#e7cfa6', '#d48234'] : idx === 1 ? ['#ffd060', '#c75b34', '#f4a83b'] : ['#49a654', '#e55c8a', '#96d96c'];
+          emitDust(HX + fill * HW, idx === 2 ? GY - 4 : WALL_TOP + 46, 10, cols);
+        }
+      },
+      celebrate() { if (!reducedMotion) emitGoldBurst(CX, 122); },
+    };
+  })();
+
+  const activeEngine = () => (mode === 'house' ? houseEngine : coffeeEngine);
+
+  // ── 5-Step Craft Game (Shared Engine with Gender-Specific Theme & FX) ───
+  let step = 0, zone = 0, score = 0, mistakes = 0, startedAt = 0;
 
   function addScore(pts) {
     score += Math.round(pts * DIFF[diffKey].mult);
     $('hud-score').textContent = score;
   }
-  function startCoffee() {
-    step = 0; cup = 0; score = 0; mistakes = 0; startedAt = Date.now();
+  function startCraft() {
+    step = 0; zone = 0; score = 0; mistakes = 0; startedAt = Date.now();
     $('hud-score').textContent = '0';
     $('hud-time').textContent = '0s';
-    engine.resetPour();
+    activeEngine().reset();
     hudTimer = setInterval(() => {
       $('hud-time').textContent = Math.floor((Date.now() - startedAt) / 1000) + 's';
     }, 500);
-    startRound('coffee');
+    startRound(mode);
     renderStep();
   }
   function renderStep() {
-    timers.forEach(clearTimeout); timers = [];
-    const s = STEPS[step];
-    document.querySelectorAll('#coffee-steps span').forEach((el, i) => { el.className = i < step ? 'done' : i === step ? 'now' : ''; });
+    timers.forEach(clearTimeout);
+    timers = [];
+    const s = MODE_META[mode].steps[step];
+    document.querySelectorAll('#craft-steps span').forEach((el, i) => {
+      el.className = i < step ? 'done' : i === step ? 'now' : '';
+    });
     $('step-title').textContent = s.title;
     $('step-badge').textContent = '';
-    engine.start(s.id);
-    const box = $('puzzle'); box.innerHTML = '';
-    [renderWash, renderRoast, renderGrind, renderBoil, renderPour][step](box);
+    activeEngine().start(s.id);
+    const box = $('puzzle');
+    box.innerHTML = '';
+    [renderStep1, renderStep2, renderStep3, renderStep4, renderStep5][step](box);
   }
   function nextStep(msg) {
     if (msg) toast(msg);
     addScore(100);
     step += 1;
-    if (step < STEPS.length) { later(renderStep, 520); return; }
-    engine.celebrate(); sfx.win();
+    if (step < 5) { later(renderStep, 520); return; }
+    activeEngine().celebrate();
+    sfx.win();
     const secs = Math.floor((Date.now() - startedAt) / 1000);
     const starCount = mistakes <= 1 ? 3 : mistakes <= 4 ? 2 : 1;
-    stats.best = Math.max(stats.best, score);
-    stats.cups += 1;
-    stats.stars += starCount;
+    const st = allStats[mode];
+    st.best = Math.max(st.best, score);
+    st.done += 1;
+    st.stars += starCount;
     saveStats();
-    later(() => finishRound('coffee', {
+    const doneTitle = mode === 'house'
+      ? g('ቤትህ ተሠርቷል!', 'ቤትሽ ተሠርቷል!', 'ቤትዎ ተሠርቷል!')
+      : g('ቡናህ ደርሷል!', 'ቡናሽ ደርሷል!', 'ቡናዎ ደርሷል!');
+    later(() => finishRound(mode, {
       stars: '⭐'.repeat(starCount) + '☆'.repeat(3 - starCount),
-      title: g('ቡናህ ደርሷል!', 'ቡናሽ ደርሷል!', 'ቡናዎ ደርሷል!'),
+      title: doneTitle,
       scoreText: `${score} ነጥብ · ${secs}s · ${DIFF[diffKey].label}`,
       again: '🔁 እንደገና',
-      againGo: 'coffee',
+      againGo: 'craft',
     }), 550);
   }
 
-  // 1. Wash: remove only the stones
-  function renderWash(box) {
+  // Step 1: Clear stones (Wash beans / Clear boulders for foundation)
+  function renderStep1(box) {
+    const isHouse = mode === 'house';
     const need = DIFF[diffKey].stones;
-    const items = shuffle([...Array(need).fill('🪨'), ...Array(9 - need).fill('🫘')]);
+    const goodSym = isHouse ? '🟫' : '🫘';
+    const doneSym = isHouse ? '⬜' : '💧';
+    const items = shuffle([...Array(need).fill('🪨'), ...Array(9 - need).fill(goodSym)]);
     let found = 0, locked = false;
     $('step-badge').textContent = `🪨 0/${need}`;
-    const grid = document.createElement('div'); grid.className = 'grid g3';
+    const grid = document.createElement('div');
+    grid.className = 'grid g3';
     items.forEach((sym) => {
-      const b = document.createElement('button'); b.className = 'tile'; b.textContent = sym;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tile';
+      b.textContent = sym;
       b.onclick = () => {
         if (locked || b.classList.contains('solved')) return;
         if (sym === '🪨') {
-          found += 1; haptic('medium'); sfx.wash(); addScore(25);
-          b.classList.add('good', 'solved'); b.textContent = '💧';
-          engine.wash(found / need);
+          found += 1;
+          haptic('medium');
+          if (isHouse) sfx.dig(); else sfx.wash();
+          addScore(25);
+          b.classList.add('good', 'solved');
+          b.textContent = doneSym;
+          activeEngine().step1(found / need);
           $('step-badge').textContent = `🪨 ${found}/${need}`;
-          if (found >= need) { locked = true; later(() => nextStep('ታጥቧል ✨'), 600); }
+          if (found >= need) {
+            locked = true;
+            later(() => nextStep(isHouse ? 'መሠረቱ ተዘጋጀ ✨' : 'ታጥቧል ✨'), 600);
+          }
         } else {
-          mistakes += 1; haptic('heavy'); sfx.bad();
-          b.classList.add('bad'); later(() => b.classList.remove('bad'), 280);
+          mistakes += 1;
+          haptic('heavy');
+          sfx.bad();
+          b.classList.add('bad');
+          later(() => b.classList.remove('bad'), 280);
         }
       };
       grid.appendChild(b);
@@ -1189,71 +2263,114 @@
     box.appendChild(grid);
   }
 
-  // 2. Roast: glowing heat memory sequence
-  function renderRoast(box) {
+  // Step 2: Sequence Memory (Roast heat / Brick & mortar wall courses)
+  function renderStep2(box) {
+    const isHouse = mode === 'house';
     const { seq: target, seqMs } = DIFF[diffKey];
-    const PADS = ['🔥', '🌡️', '🪵', '💨'];
+    const PADS = isHouse ? ['🧱', '🪣', '📐', '📏'] : ['🔥', '🌡️', '🪵', '💨'];
     let seq = [], pos = 0, showing = false;
-    const grid = document.createElement('div'); grid.className = 'grid g2';
+    const grid = document.createElement('div');
+    grid.className = 'grid g2';
     const btns = PADS.map((sym, i) => {
-      const b = document.createElement('button'); b.className = 'tile'; b.textContent = sym;
-      b.onclick = () => onPad(i); grid.appendChild(b); return b;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tile';
+      b.textContent = sym;
+      b.onclick = () => onPad(i);
+      grid.appendChild(b);
+      return b;
     });
-    const foot = document.createElement('div'); foot.className = 'puz-foot';
-    const rep = document.createElement('button'); rep.className = 'chip'; rep.textContent = '🔁 አሳይ';
+    const foot = document.createElement('div');
+    foot.className = 'puz-foot';
+    const rep = document.createElement('button');
+    rep.type = 'button';
+    rep.className = 'chip';
+    rep.textContent = '🔁 አሳይ';
     rep.onclick = () => { if (!showing) playSeq(); };
-    foot.appendChild(rep); box.append(grid, foot);
+    foot.appendChild(rep);
+    box.append(grid, foot);
 
-    const newSeq = () => { seq = Array.from({ length: target }, () => Math.floor(Math.random() * 4)); pos = 0; engine.roast(0); };
+    const newSeq = () => {
+      seq = Array.from({ length: target }, () => Math.floor(Math.random() * 4));
+      pos = 0;
+      activeEngine().step2(0);
+    };
     const playSeq = () => {
-      showing = true; pos = 0; $('step-badge').textContent = '👀';
+      showing = true;
+      pos = 0;
+      $('step-badge').textContent = '👀';
       seq.forEach((pad, i) => later(() => {
-        btns[pad].classList.add('lit'); haptic('light');
+        btns[pad].classList.add('lit');
+        haptic('light');
         later(() => btns[pad].classList.remove('lit'), Math.round(seqMs * .62));
       }, 360 + i * seqMs));
       later(() => { showing = false; $('step-badge').textContent = `0/${target}`; }, 360 + seq.length * seqMs);
     };
     const onPad = (i) => {
       if (showing) return;
-      btns[i].classList.add('lit'); later(() => btns[i].classList.remove('lit'), 160);
+      btns[i].classList.add('lit');
+      later(() => btns[i].classList.remove('lit'), 160);
       if (i === seq[pos]) {
-        pos += 1; haptic('medium'); sfx.roast(); addScore(30);
-        engine.roast(pos / target);
+        pos += 1;
+        haptic('medium');
+        if (isHouse) sfx.brick(); else sfx.roast();
+        addScore(30);
+        activeEngine().step2(pos / target);
         $('step-badge').textContent = `${pos}/${target}`;
-        if (pos >= target) { showing = true; later(() => nextStep('መዓዛው! ☕'), 550); }
+        if (pos >= target) {
+          showing = true;
+          later(() => nextStep(isHouse ? 'ግድግዳው ቆመ! 🧱' : 'መዓዛው! ☕'), 550);
+        }
       } else {
-        mistakes += 1; haptic('heavy'); sfx.bad();
-        btns[i].classList.add('bad'); later(() => btns[i].classList.remove('bad'), 280);
-        toast('እንደገና'); newSeq(); later(playSeq, 520);
+        mistakes += 1;
+        haptic('heavy');
+        sfx.bad();
+        btns[i].classList.add('bad');
+        later(() => btns[i].classList.remove('bad'), 280);
+        toast('እንደገና');
+        newSeq();
+        later(playSeq, 520);
       }
     };
-    newSeq(); playSeq();
+    newSeq();
+    playSeq();
   }
 
-  // 3. Grind: 3×3 sliding puzzle (1–8)
-  function renderGrind(box) {
+  // Step 3: 3×3 Sliding Puzzle (Grind coffee / Nail roof trusses)
+  function renderStep3(box) {
+    const isHouse = mode === 'house';
     const SOLVED = [1, 2, 3, 4, 5, 6, 7, 8, 0];
     const nbrs = (i) => {
       const r = Math.floor(i / 3), c = i % 3, o = [];
-      if (r > 0) o.push(i - 3); if (r < 2) o.push(i + 3);
-      if (c > 0) o.push(i - 1); if (c < 2) o.push(i + 1);
+      if (r > 0) o.push(i - 3);
+      if (r < 2) o.push(i + 3);
+      if (c > 0) o.push(i - 1);
+      if (c < 2) o.push(i + 1);
       return o;
     };
     const scramble = () => {
-      const b = SOLVED.slice(); let prev = -1;
+      const b = SOLVED.slice();
+      let prev = -1;
       for (let m = 0; m < DIFF[diffKey].scramble; m += 1) {
         const e = b.indexOf(0), opts = nbrs(e).filter((n) => n !== prev);
         const p = opts[Math.floor(Math.random() * opts.length)];
-        [b[e], b[p]] = [b[p], b[e]]; prev = e;
+        [b[e], b[p]] = [b[p], b[e]];
+        prev = e;
       }
       return b.every((v, i) => v === SOLVED[i]) ? scramble() : b;
     };
     let board = scramble(), done = false;
-    const grid = document.createElement('div'); grid.className = 'grid g3';
-    const foot = document.createElement('div'); foot.className = 'puz-foot';
-    const rst = document.createElement('button'); rst.className = 'chip'; rst.textContent = '🔀';
+    const grid = document.createElement('div');
+    grid.className = 'grid g3';
+    const foot = document.createElement('div');
+    foot.className = 'puz-foot';
+    const rst = document.createElement('button');
+    rst.type = 'button';
+    rst.className = 'chip';
+    rst.textContent = '🔀';
     rst.onclick = () => { if (!done) { board = scramble(); draw(); } };
-    foot.appendChild(rst); box.append(grid, foot);
+    foot.appendChild(rst);
+    box.append(grid, foot);
 
     const draw = () => {
       const ok = board.reduce((a, v, i) => a + (v && v === SOLVED[i] ? 1 : 0), 0);
@@ -1262,54 +2379,79 @@
       const empty = board.indexOf(0);
       board.forEach((val, i) => {
         const b = document.createElement('button');
+        b.type = 'button';
         b.className = 'tile' + (val ? ' num' + (val === SOLVED[i] ? ' good' : '') : ' empty');
         b.textContent = val ? String(val) : '';
         b.onclick = () => {
           if (done || !val || !nbrs(empty).includes(i)) return;
           [board[empty], board[i]] = [board[i], board[empty]];
-          haptic('medium'); sfx.pound();
+          haptic('medium');
+          if (isHouse) sfx.hammer(); else sfx.pound();
           const newOk = board.reduce((a, v, j) => a + (v && v === SOLVED[j] ? 1 : 0), 0);
-          engine.grind(newOk / 8);
+          activeEngine().step3(newOk / 8);
           draw();
           if (board.every((v, j) => v === SOLVED[j])) {
-            done = true; addScore(120); haptic('heavy');
-            later(() => nextStep('ተወቅጧል 💪'), 600);
+            done = true;
+            addScore(120);
+            haptic('heavy');
+            later(() => nextStep(isHouse ? 'ጣሪያው ተመታ! 🔨' : 'ተወቅጧል 💪'), 600);
           }
         };
         grid.appendChild(b);
       });
     };
-    engine.grind(0); draw();
+    activeEngine().step3(0);
+    draw();
   }
 
-  // 4. Boil: memory match pairs
-  function renderBoil(box) {
+  // Step 4: Memory Match Pairs (Boil jebena / Install door, windows & lights)
+  function renderStep4(box) {
+    const isHouse = mode === 'house';
     const count = DIFF[diffKey].pairs;
-    const SYMS = ['☕', '🫖', '🔥', '🫘'].slice(0, count);
+    const SYMS = (isHouse ? ['🪟', '🚪', '💡', '🔑'] : ['☕', '🫖', '🔥', '🫘']).slice(0, count);
     const deck = shuffle([...SYMS, ...SYMS]);
     let open = [], matched = 0, locked = false;
     $('step-badge').textContent = `0/${count}`;
     const grid = document.createElement('div');
     grid.className = `grid ${count === 3 ? 'g3' : 'g4'}`;
     deck.forEach((sym) => {
-      const b = document.createElement('button'); b.className = 'tile mem'; b.textContent = '·';
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tile mem';
+      b.textContent = '·';
       b.onclick = () => {
         if (locked || b.classList.contains('open') || b.classList.contains('done')) return;
-        b.classList.add('open'); b.textContent = sym; haptic('light'); sfx.tap();
+        b.classList.add('open');
+        b.textContent = sym;
+        haptic('light');
+        sfx.tap();
         open.push({ sym, el: b });
         if (open.length === 2) {
-          const [a, c] = open; open = [];
+          const [a, c] = open;
+          open = [];
           if (a.sym === c.sym) {
-            matched += 1; haptic('medium'); sfx.chime(); addScore(40);
-            a.el.classList.add('done'); c.el.classList.add('done');
-            engine.boil(matched / count);
+            matched += 1;
+            haptic('medium');
+            if (isHouse) sfx.install(); else sfx.chime();
+            addScore(40);
+            a.el.classList.add('done');
+            c.el.classList.add('done');
+            activeEngine().step4(matched / count);
             $('step-badge').textContent = `${matched}/${count}`;
-            if (matched >= count) { locked = true; later(() => nextStep('ፈልቷል! ♨️'), 650); }
+            if (matched >= count) {
+              locked = true;
+              later(() => nextStep(isHouse ? 'ቤቱ አበራ! 💡' : 'ፈልቷል! ♨️'), 650);
+            }
           } else {
-            mistakes += 1; locked = true; haptic('heavy'); sfx.bad();
+            mistakes += 1;
+            locked = true;
+            haptic('heavy');
+            sfx.bad();
             later(() => {
-              a.el.classList.remove('open'); a.el.textContent = '·';
-              c.el.classList.remove('open'); c.el.textContent = '·';
+              a.el.classList.remove('open');
+              a.el.textContent = '·';
+              c.el.classList.remove('open');
+              c.el.textContent = '·';
               locked = false;
             }, 500);
           }
@@ -1320,41 +2462,62 @@
     box.appendChild(grid);
   }
 
-  // 5. Pour: shuffled 1→N order per cup (abol, tona, bereka)
-  function renderPour(box) {
-    const total = DIFF[diffKey].pourBase + cup;
+  // Step 5: Shuffled 1→N order across 3 zones (Abol/Tona/Bereka or Wall/Trim/Garden)
+  function renderStep5(box) {
+    const isHouse = mode === 'house';
+    const zones = MODE_META[mode].zones;
+    const total = DIFF[diffKey].pourBase + zone;
     let next = 1, locked = false;
-    $('step-title').textContent = `5. ${CUP_NAMES[cup]}`;
+    $('step-title').textContent = `5. ${zones[zone]}`;
     $('step-badge').textContent = `1→${total}`;
-    const grid = document.createElement('div'); grid.className = 'grid g3';
+    const grid = document.createElement('div');
+    grid.className = 'grid g3';
     const build = () => {
-      grid.innerHTML = ''; next = 1; engine.pour(cup, 0);
+      grid.innerHTML = '';
+      next = 1;
+      activeEngine().step5(zone, 0);
       shuffle(Array.from({ length: total }, (_, i) => i + 1)).forEach((n) => {
-        const b = document.createElement('button'); b.className = 'tile num'; b.textContent = String(n);
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'tile num';
+        b.textContent = String(n);
         b.onclick = () => {
           if (locked || b.classList.contains('done')) return;
           if (n === next) {
-            haptic('light'); sfx.pour(); b.classList.add('done'); addScore(20);
-            engine.pour(cup, next / total);
+            haptic('light');
+            if (isHouse) sfx.paint(); else sfx.pour();
+            b.classList.add('done');
+            addScore(20);
+            activeEngine().step5(zone, next / total);
             next += 1;
             if (next > total) {
-              locked = true; haptic('medium'); cup += 1;
-              if (cup >= 3) later(() => nextStep('በረካ! ☕'), 550);
-              else { toast(`${CUP_NAMES[cup - 1]} ✨`); later(renderStep, 600); }
+              locked = true;
+              haptic('medium');
+              zone += 1;
+              if (zone >= 3) later(() => nextStep(isHouse ? 'አምሯል! 🏡' : 'በረካ! ☕'), 550);
+              else {
+                toast(`${zones[zone - 1]} ✨`);
+                later(renderStep, 600);
+              }
             }
           } else {
-            mistakes += 1; haptic('heavy'); sfx.bad();
-            b.classList.add('bad'); toast(`መጀመሪያ ${next}`);
-            locked = true; later(() => { locked = false; build(); }, 360);
+            mistakes += 1;
+            haptic('heavy');
+            sfx.bad();
+            b.classList.add('bad');
+            toast(`መጀመሪያ ${next}`);
+            locked = true;
+            later(() => { locked = false; build(); }, 360);
           }
         };
         grid.appendChild(b);
       });
     };
-    box.appendChild(grid); build();
+    box.appendChild(grid);
+    build();
   }
 
-  // ── Cards Game ──────────────────────────────────────────────────────────
+  // ── Shared Cards Game (IDs stay identical for male/female matching) ─────
   const CARDS = [
     { id: 'coffee_tea', q: 'ቡና ወይስ ሻይ?', a: ['☕', 'ቡና'], b: ['🍵', 'ሻይ'] },
     { id: 'city_rural', q: 'ከተማ ወይስ ገጠር?', a: ['🏙️', 'ከተማ'], b: ['🌄', 'ገጠር'] },
@@ -1376,28 +2539,39 @@
   function startCards() {
     const fresh = CARDS.filter((c) => !answers[c.id]);
     deck = shuffle(fresh.length >= 5 ? fresh : CARDS).slice(0, 5);
-    idx = 0; startRound('cards'); renderCard();
+    idx = 0;
+    startRound('cards');
+    renderCard();
   }
   function renderCard() {
     const c = deck[idx];
     $('progress').innerHTML = deck.map((_, i) => `<i class="${i < idx ? 'done' : ''}"></i>`).join('');
     $('question').textContent = c.q;
     for (const side of ['a', 'b']) {
-      const el = $('choice-' + side); el.classList.remove('picked');
+      const el = $('choice-' + side);
+      el.classList.remove('picked');
       el.querySelector('.pic').textContent = c[side][0];
       el.querySelector('.lbl').textContent = c[side][1];
       el.onclick = () => {
-        if (busy) return; busy = true; haptic('medium'); sfx.tap();
-        el.classList.add('picked'); answers[c.id] = side;
+        if (busy) return;
+        busy = true;
+        haptic('medium');
+        sfx.tap();
+        el.classList.add('picked');
+        answers[c.id] = side;
         if (cardTimer) clearTimeout(cardTimer);
         cardTimer = setTimeout(() => {
-          cardTimer = null; busy = false; idx += 1;
+          cardTimer = null;
+          busy = false;
+          idx += 1;
           if (idx < deck.length) renderCard();
           else {
             post('/answers', { answers: Object.fromEntries(deck.map((d) => [d.id, answers[d.id]])) });
             finishRound('cards', {
-              stars: '🃏', title: g('ጎበዝ! ጨርሰሃል', 'ጎበዝ! ጨርሰሻል', 'ጎበዝ! ጨርሰዋል'),
-              again: '🔁 እንደገና', againGo: 'cards',
+              stars: '🃏',
+              title: g('ጎበዝ! ጨርሰሃል', 'ጎበዝ! ጨርሰሻል', 'ጎበዝ! ጨርሰዋል'),
+              again: '🔁 እንደገና',
+              againGo: 'cards',
             });
           }
         }, 260);
@@ -1411,7 +2585,7 @@
     $('matches-title').textContent = `መመሳሰል · ${word}`;
     if (!online) { list.innerHTML = '<div class="empty">ጨዋታውን ከአጋር ቦት ይክፈቱ።</div>'; return; }
     if (Object.keys(answers).length < 3) {
-      list.innerHTML = '<div class="empty">መጀመሪያ ካርዶችን ይጫወቱ</div><button class="btn" data-go="cards">☕ ካርዶች</button>';
+      list.innerHTML = '<div class="empty">መጀመሪያ ካርዶችን ይጫወቱ</div><button type="button" class="btn" data-go="cards">☕ ካርዶች</button>';
       return;
     }
     list.innerHTML = '<div class="empty">⏳</div>';
@@ -1432,14 +2606,30 @@
       </div>`).join('');
   }
 
+  window.addEventListener('resize', () => {
+    if ($('s-craft').classList.contains('on')) fitCanvas();
+  });
+
   $('to-bot').onclick = () => { if (tg) tg.close(); };
 
   (async () => {
     if (!online) return;
     const r = await post('/session');
     if (!r || !r.success) return;
-    gender = r.player.gender; answers = r.answers || {}; showWallet(r.wallet);
+    gender = r.player.gender;
+    answers = r.answers || {};
+    showWallet(r.wallet);
     if (r.player.name) $('hello').textContent = r.player.name;
+    // Female users get the Coffee Ceremony; Male users get House Building.
+    const prevMode = mode;
+    if (gender === 'MALE') applyMode('house', true);
+    else if (gender === 'FEMALE') applyMode('coffee', true);
+    else applyMode(mode, false);
+    if (prevMode !== mode && $('s-craft').classList.contains('on')) {
+      stopEngines();
+      clearAllTimers();
+      startCraft();
+    }
   })();
 })();
 </script>

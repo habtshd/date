@@ -29,40 +29,76 @@ def games_hub_keyboard(webapp_url: str = "", lang: str = "am") -> InlineKeyboard
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _hub_text(has_webapp: bool = False, lang: str = "am") -> str:
+def _resolve_gender(session) -> str:
+    if session is None:
+        return ""
+    for raw in (
+        getattr(session, "fayda_gender", ""),
+        (getattr(session, "profile_draft", None) or {}).get("gender", ""),
+    ):
+        g = str(raw or "").strip().upper()
+        if g in ("MALE", "FEMALE"):
+            return g
+    portal = str(getattr(session, "portal", "") or "").strip().upper()
+    if portal == "MEN":
+        return "MALE"
+    if portal == "WOMEN":
+        return "FEMALE"
+    return ""
+
+
+def _hub_text(has_webapp: bool = False, lang: str = "am", gender: str = "") -> str:
     if lang != "am":
-        if has_webapp:
+        if not has_webapp:
             return (
                 f"{pe('🎮')} <b>Agar Dating Game</b>\n\n"
-                "☕ <b>Coffee or Tea?</b> — Pick picture cards to see your match %.\n"
-                "🫖 <b>Brew Coffee</b> — Complete all 5 coffee ceremony puzzles.\n\n"
-                f"🪙 Earn up to {GAME_DAILY_COIN_CAP} coins/day."
+                "⚠️ Game URL is not configured. Set HTTPS <code>GAME_WEBAPP_URL</code>."
+            )
+        if gender == "MALE":
+            craft_line = "🏗️ <b>Build a House</b> — Complete all 5 house-building puzzles."
+        elif gender == "FEMALE":
+            craft_line = "🫖 <b>Brew Coffee</b> — Complete all 5 coffee ceremony puzzles."
+        else:
+            craft_line = (
+                "🫖 <b>Brew Coffee</b> (Women) / 🏗️ <b>Build a House</b> (Men) — "
+                "Complete 5 interactive puzzles."
             )
         return (
             f"{pe('🎮')} <b>Agar Dating Game</b>\n\n"
-            "⚠️ Game URL is not configured. Set HTTPS <code>GAME_WEBAPP_URL</code>."
+            "☕ <b>Coffee or Tea?</b> — Pick picture cards to see your match %.\n"
+            f"{craft_line}\n\n"
+            f"🪙 Earn up to {GAME_DAILY_COIN_CAP} coins/day."
         )
-    if has_webapp:
+    if not has_webapp:
         return (
             f"{pe('🎮')} <b>የአጋር ጨዋታ</b>\n\n"
-            "☕ <b>ቡና ወይስ ሻይ?</b> — የስዕል ካርዶችን ይምረጡ፣ የመመሳሰል መጠንዎን (%) ይዩ።\n"
-            "🫖 <b>ቡና ማፍላት</b> — 5 የቡና እንቆቅልሾችን ያጠናቅቁ።\n\n"
-            f"🪙 በቀን እስከ {GAME_DAILY_COIN_CAP} ሳንቲም ያግኙ።"
+            "⚠️ የጨዋታው አድራሻ ገና አልተዘጋጀም። HTTPS <code>GAME_WEBAPP_URL</code> ያስገቡ።"
         )
+    if gender == "MALE":
+        craft_line = "🏗️ <b>ቤት መሥራት</b> — 5 የቤት ግንባታ እንቆቅልሾችን ያጠናቅቁ።"
+    elif gender == "FEMALE":
+        craft_line = "🫖 <b>ቡና ማፍላት</b> — 5 የቡና እንቆቅልሾችን ያጠናቅቁ።"
+    else:
+        craft_line = "🫖 <b>ቡና ማፍላት</b> (ለሴቶች) / 🏗️ <b>ቤት መሥራት</b> (ለወንዶች) — 5 እንቆቅልሾችን ያጠናቅቁ።"
     return (
         f"{pe('🎮')} <b>የአጋር ጨዋታ</b>\n\n"
-        "⚠️ የጨዋታው አድራሻ ገና አልተዘጋጀም። HTTPS <code>GAME_WEBAPP_URL</code> ያስገቡ።"
+        "☕ <b>ቡና ወይስ ሻይ?</b> — የስዕል ካርዶችን ይምረጡ፣ የመመሳሰል መጠንዎን (%) ይዩ።\n"
+        f"{craft_line}\n\n"
+        f"🪙 በቀን እስከ {GAME_DAILY_COIN_CAP} ሳንቲም ያግኙ።"
     )
 
 
 async def cmd_games(message: Message, settings: Settings, store: SessionStore | None = None) -> None:
     lang = "am"
+    gender = ""
     if store is not None and message.from_user is not None:
-        lang = (await store.get(message.from_user.id)).language or "am"
+        session = await store.get(message.from_user.id)
+        lang = session.language or "am"
+        gender = _resolve_gender(session)
     url = settings.game_webapp_url.strip()
     await rich_answer(
         message,
-        _hub_text(has_webapp=url.startswith("https://"), lang=lang),
+        _hub_text(has_webapp=url.startswith("https://"), lang=lang, gender=gender),
         reply_markup=games_hub_keyboard(url, lang=lang),
     )
 
@@ -70,13 +106,16 @@ async def cmd_games(message: Message, settings: Settings, store: SessionStore | 
 @router.callback_query(F.data == "nav:games")
 async def cb_games_hub(callback: CallbackQuery, settings: Settings, store: SessionStore | None = None) -> None:
     lang = "am"
+    gender = ""
     if store is not None and callback.from_user is not None:
-        lang = (await store.get(callback.from_user.id)).language or "am"
+        session = await store.get(callback.from_user.id)
+        lang = session.language or "am"
+        gender = _resolve_gender(session)
     url = settings.game_webapp_url.strip()
     if callback.message:
         await rich_answer(
             callback.message,
-            _hub_text(has_webapp=url.startswith("https://"), lang=lang),
+            _hub_text(has_webapp=url.startswith("https://"), lang=lang, gender=gender),
             reply_markup=games_hub_keyboard(url, lang=lang),
         )
     await callback.answer()

@@ -199,6 +199,18 @@ test('game earn stops at 10 coins a day', async () => {
   assert.strictEqual(coins(a), 10);
 });
 
+test('game earn supports house rounds (male game) with 20s minimum and 3 coins', async () => {
+  const m = member({ faydaProfile: { gender: 'MALE' } });
+  let r = await call('POST', '/api/v1/games/agar/start', { body: { initData: initDataFor(tgOf(m)), kind: 'house' } });
+  assert.strictEqual(r.status, 200);
+  assert.ok(r.body.round.startsWith('house.'));
+  r = await call('POST', '/api/v1/games/agar/earn', { body: { initData: initDataFor(tgOf(m)), round: oldRound(m, 'house', 5) } });
+  assert.strictEqual(r.body.error, 'ROUND_TIME');
+  r = await call('POST', '/api/v1/games/agar/earn', { body: { initData: initDataFor(tgOf(m)), round: oldRound(m, 'house', 30) } });
+  assert.strictEqual(r.body.earned, 3);
+  assert.strictEqual(coins(m), 3);
+});
+
 test('game matches: opposite gender only, with match %', async () => {
   const man = member({ faydaProfile: { gender: 'MALE' } });
   const woman = member({ faydaProfile: { gender: 'FEMALE' } });

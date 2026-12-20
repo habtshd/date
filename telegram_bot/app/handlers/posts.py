@@ -45,10 +45,16 @@ async def show_post(
 ) -> None:
     items = _filtered_posts(session)
     if not items:
+        text = (
+            f"{pe('💡')} <b>በ{session.posts_category} ውስጥ ገና ልጥፍ የለም</b>\n"
+            "<blockquote>ሀሳብ ወይም የቀጠሮ ሀሳብ ለማጋራት የመጀመሪያው ይሁኑ!</blockquote>"
+            if session.language == "am"
+            else f"{pe('💡')} <b>No posts in {session.posts_category}</b>\n"
+            "<blockquote>Be the first to share a thought or date idea!</blockquote>"
+        )
         await rich_answer(
             target,
-            f"{pe('💡')} <b>No posts in {session.posts_category}</b>\n"
-            "<blockquote>Be the first to share a thought or date idea!</blockquote>",
+            text,
             reply_markup=posts_keyboard("none", False, 0, 0, 1, session.posts_category),
         )
         return

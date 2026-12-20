@@ -2147,8 +2147,8 @@ function gamePlayer(req) {
   return findUserByTelegramId(tgUser.id);
 }
 
-const GAME_ROUND_MIN_SECONDS = { cards: 15, coffee: 20 };
-const GAME_ROUND_COINS = { cards: 2, coffee: 3 };
+const GAME_ROUND_MIN_SECONDS = { cards: 15, coffee: 20, house: 20 };
+const GAME_ROUND_COINS = { cards: 2, coffee: 3, house: 3 };
 const usedGameRounds = new Map(); // nonce -> expiry
 
 function signGameRound(userId, kind, startedAt, nonce) {

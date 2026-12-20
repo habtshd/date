@@ -485,10 +485,15 @@ def format_post_card(post: dict[str, Any], index: int, total: int) -> str:
     return f"{header}\n{meta}\n\n<blockquote>{content}</blockquote>\n{footer}"
 
 
-def format_notifications(items: list[dict[str, Any]]) -> str:
+def format_notifications(items: list[dict[str, Any]], lang: str = "en") -> str:
     """Format notification center list."""
+    is_am = lang == "am"
     if not items:
-        return f"{pe('🔔')} <b>Notifications</b>\n\n<blockquote>You're all caught up — no alerts yet.</blockquote>"
+        return (
+            f"{pe('🔔')} <b>ማሳወቂያዎች</b>\n\n<blockquote>አዲስ ማሳወቂያ የለም።</blockquote>"
+            if is_am
+            else f"{pe('🔔')} <b>Notifications</b>\n\n<blockquote>You're all caught up — no alerts yet.</blockquote>"
+        )
     icon_map = {
         "VERIFICATION_COMPLETE": pe("🪪"),
         "NEW_MATCH": pe("💖"),
@@ -496,13 +501,14 @@ def format_notifications(items: list[dict[str, Any]]) -> str:
         "PAYMENT_SUCCESS": pe("💰"),
         "REPORT_UPDATE": "📋",
     }
-    lines = [f"{pe('🔔')} <b>Notification Center</b>\n"]
+    heading = f"{pe('🔔')} <b>የማሳወቂያ ማዕከል</b>\n" if is_am else f"{pe('🔔')} <b>Notification Center</b>\n"
+    lines = [heading]
     blocks: list[str] = []
     for item in items[:15]:
         n_type = str(item.get("type") or "")
         icon = icon_map.get(n_type, pe("🔔"))
         unread = "🔵 " if not item.get("readAt") else ""
-        title = escape(str(item.get("title") or "Update"))
+        title = escape(str(item.get("title") or ("አዲስ መረጃ" if is_am else "Update")))
         body = escape(str(item.get("body") or ""))
         blocks.append(f"{unread}{icon} <b>{title}</b>\n{body}")
     lines.append("<blockquote expandable>" + "\n\n".join(blocks) + "</blockquote>")

@@ -459,7 +459,7 @@ async def cb_nav_notifications(
     has_unread = any(not item.get("readAt") for item in items)
     await rich_answer(
         callback.message,
-        format_notifications(items),
+        format_notifications(items, lang=session.language),
         reply_markup=notifications_keyboard(has_unread),
     )
     await callback.answer()
