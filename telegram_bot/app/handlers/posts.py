@@ -14,6 +14,7 @@ from ..formatters import format_post_card, pe
 from ..keyboards import (
     home_button_keyboard,
     post_category_keyboard,
+    post_category_label,
     post_photo_keyboard,
     posts_keyboard,
 )
@@ -44,17 +45,27 @@ async def show_post(
 ) -> None:
     items = _filtered_posts(session)
     if not items:
-        text = (
-            f"{pe('💡')} <b>በ{session.posts_category} ውስጥ ገና ልጥፍ የለም</b>\n"
-            "<blockquote>ሀሳብ ወይም የቀጠሮ ሀሳብ ለማጋራት የመጀመሪያው ይሁኑ!</blockquote>"
-            if session.language == "am"
-            else f"{pe('💡')} <b>No posts in {session.posts_category}</b>\n"
-            "<blockquote>Be the first to share a thought or date idea!</blockquote>"
-        )
+        lang = session.language or "en"
+        cat_label = post_category_label(session.posts_category, lang)
+        if lang == "am":
+            heading = (
+                "ገና ምንም ልጥፍ የለም"
+                if session.posts_category == "All"
+                else f"በ{cat_label} ውስጥ ገና ልጥፍ የለም"
+            )
+            text = (
+                f"{pe('💡')} <b>{heading}</b>\n"
+                "<blockquote>ሀሳብ ወይም የቀጠሮ ሀሳብ ለማጋራት የመጀመሪያው ይሁኑ!</blockquote>"
+            )
+        else:
+            text = (
+                f"{pe('💡')} <b>No posts in {cat_label}</b>\n"
+                "<blockquote>Be the first to share a thought or date idea!</blockquote>"
+            )
         await rich_answer(
             target,
             text,
-            reply_markup=posts_keyboard("none", False, 0, 0, 1, session.posts_category),
+            reply_markup=posts_keyboard("none", False, 0, 0, 1, session.posts_category, lang=lang),
         )
         return
 
@@ -69,6 +80,7 @@ async def show_post(
         index=idx,
         total=len(items),
         active_category=session.posts_category,
+        lang=session.language or "en",
     )
     await send_or_swipe_card(
         target,

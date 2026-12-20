@@ -435,6 +435,20 @@ def active_chat_keyboard(conversation_id: str, other_user_id: str) -> InlineKeyb
     )
 
 
+_POST_CAT_AM: dict[str, str] = {
+    "All": "ሁሉም",
+    "Date Idea": "የቀጠሮ ሀሳብ",
+    "Deep Thought": "ጥልቅ ሀሳብ",
+    "Coffee & Culture": "ቡናና ባህል",
+    "Weekend Plan": "የእረፍት ቀን",
+    "Question": "ጥያቄ",
+}
+
+
+def post_category_label(cat: str, lang: str = "en") -> str:
+    return _POST_CAT_AM.get(cat, cat) if lang == "am" else cat
+
+
 def posts_keyboard(
     post_id: str,
     is_liked: bool,
@@ -442,21 +456,26 @@ def posts_keyboard(
     index: int,
     total: int,
     active_category: str,
+    lang: str = "en",
 ) -> InlineKeyboardMarkup:
-    like_label = f"Like ({likes_count})"
-    nav_row: list[InlineKeyboardButton] = []
-    if index > 0:
-        nav_row.append(ibtn("◀ Prev", f"post:nav:{index - 1}", style="primary"))
-    nav_row.append(
-        ibtn(
-            like_label,
-            f"post:like:{post_id}:{index}",
-            emoji="❤️" if is_liked else "💖",
-            style="danger" if is_liked else "success",
+    is_am = lang == "am"
+    rows: list[list[InlineKeyboardButton]] = []
+    if post_id != "none":
+        like_label = f"ወደድኩት ({likes_count})" if is_am else f"Like ({likes_count})"
+        nav_row: list[InlineKeyboardButton] = []
+        if index > 0:
+            nav_row.append(ibtn("◀ ቀዳሚ" if is_am else "◀ Prev", f"post:nav:{index - 1}", style="primary"))
+        nav_row.append(
+            ibtn(
+                like_label,
+                f"post:like:{post_id}:{index}",
+                emoji="❤️" if is_liked else "💖",
+                style="danger" if is_liked else "success",
+            )
         )
-    )
-    if index + 1 < total:
-        nav_row.append(ibtn("Next ▶", f"post:nav:{index + 1}", style="primary"))
+        if index + 1 < total:
+            nav_row.append(ibtn("ቀጣይ ▶" if is_am else "Next ▶", f"post:nav:{index + 1}", style="primary"))
+        rows.append(nav_row)
 
     filter_rows: list[list[InlineKeyboardButton]] = []
     cats = ["All", *POST_CATEGORIES]
@@ -464,7 +483,7 @@ def posts_keyboard(
         filter_rows.append(
             [
                 ibtn(
-                    c,
+                    post_category_label(c, lang),
                     f"post:cat:{c}",
                     emoji="✅" if c == active_category else None,
                     style="primary" if c == active_category else None,
@@ -473,21 +492,17 @@ def posts_keyboard(
             ]
         )
 
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            nav_row,
-            [ibtn("Create New Post", "post:create", emoji="➕", style="success")],
-            *filter_rows,
-            back_to_menu_row(),
-        ]
-    )
+    rows.append([ibtn("አዲስ ልጥፍ ፍጠር" if is_am else "Create New Post", "post:create", emoji="➕", style="success")])
+    rows.extend(filter_rows)
+    rows.append(back_to_menu_row(lang))
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def post_category_keyboard() -> InlineKeyboardMarkup:
+def post_category_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     rows = [
         [
             ibtn(
-                c,
+                post_category_label(c, lang),
                 f"post_new:cat:{c}",
                 emoji=POST_CATEGORY_ICONS.get(c, "💡"),
                 style="primary",
@@ -495,16 +510,16 @@ def post_category_keyboard() -> InlineKeyboardMarkup:
         ]
         for c in POST_CATEGORIES
     ]
-    rows.append([ibtn("Cancel", "nav:posts", emoji="❌", style="danger")])
+    rows.append([ibtn("ሰርዝ" if lang == "am" else "Cancel", "nav:posts", emoji="❌", style="danger")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def post_photo_keyboard() -> InlineKeyboardMarkup:
+def post_photo_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     rows = [
         [ibtn(p["label"], f"post_new:preset:{p['id']}")]
         for p in PHOTO_PRESETS
     ]
-    rows.append([ibtn("Publish Without Photo", "post_new:publish", emoji="🔥", style="success")])
+    rows.append([ibtn("ያለ ፎቶ ለጥፍ" if lang == "am" else "Publish Without Photo", "post_new:publish", emoji="🔥", style="success")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
