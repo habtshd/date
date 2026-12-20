@@ -367,6 +367,7 @@ async def cb_nav_posts(
     state: FSMContext,
     store: SessionStore,
     api: BackendApiClient,
+    telegraph=None,
 ) -> None:
     from .posts import show_post
 
@@ -374,11 +375,15 @@ async def cb_nav_posts(
     if callback.from_user is None or callback.message is None:
         return
     session = await store.get(callback.from_user.id)
-    session.posts_cache = await api.get_posts(session)
+    posts = await api.get_posts(session)
+    session.posts_cache = posts
     session.posts_index = 0
     session.posts_category = "All"
     await store.save(session)
-    await show_post(callback.message, session, edit_in_place=False)
+    view_url = ""
+    if posts and telegraph is not None:
+        view_url = (await telegraph.publish_posts_page(str(session.telegram_id), posts, lang=session.language or "en")) or ""
+    await show_post(callback.message, session, edit_in_place=False, view_url=view_url)
     await callback.answer()
 
 

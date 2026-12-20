@@ -486,6 +486,7 @@ def posts_keyboard(
     total: int,
     active_category: str,
     lang: str = "en",
+    view_url: str = "",
 ) -> InlineKeyboardMarkup:
     is_am = lang == "am"
     rows: list[list[InlineKeyboardButton]] = []
@@ -521,8 +522,13 @@ def posts_keyboard(
             ]
         )
 
+    view_btn = (
+        ibtn("ልጥፎችን እይ" if is_am else "View Posts", url=view_url, emoji="👀", style="primary")
+        if view_url
+        else ibtn("ልጥፎችን እይ" if is_am else "View Posts", "post:view", emoji="👀", style="primary")
+    )
     rows.append([
-        ibtn("ልጥፎችን እይ" if is_am else "View Posts", "post:view", emoji="👀", style="primary"),
+        view_btn,
         ibtn("አዲስ ልጥፍ ፍጠር" if is_am else "Create New Post", "post:create", emoji="➕", style="success"),
     ])
     rows.extend(filter_rows)

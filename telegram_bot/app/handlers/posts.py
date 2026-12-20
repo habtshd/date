@@ -42,6 +42,7 @@ async def show_post(
     session: UserSession,
     *,
     edit_in_place: bool = False,
+    view_url: str = "",
 ) -> None:
     items = _filtered_posts(session)
     if not items:
@@ -65,7 +66,7 @@ async def show_post(
         await rich_answer(
             target,
             text,
-            reply_markup=posts_keyboard("none", False, 0, 0, 1, session.posts_category, lang=lang),
+            reply_markup=posts_keyboard("none", False, 0, 0, 1, session.posts_category, lang=lang, view_url=view_url),
         )
         return
 
@@ -81,6 +82,7 @@ async def show_post(
         total=len(items),
         active_category=session.posts_category,
         lang=session.language or "en",
+        view_url=view_url,
     )
     await send_or_swipe_card(
         target,
