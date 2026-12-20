@@ -556,9 +556,17 @@ _EXPLORE_SERVICES: dict[str, Any] = {}
 
 
 def configure_explore_services(
-    *, api: BackendApiClient, store: SessionStore, telegraph: Optional[TelegraphService]
+    *,
+    api: BackendApiClient,
+    store: SessionStore,
+    telegraph: Optional[TelegraphService],
+    game_url: str = "",
 ) -> None:
-    _EXPLORE_SERVICES.update(api=api, store=store, telegraph=telegraph)
+    _EXPLORE_SERVICES.update(api=api, store=store, telegraph=telegraph, game_url=game_url.strip())
+
+
+def _configured_game_url() -> str:
+    return str(_EXPLORE_SERVICES.get("game_url") or "").strip()
 
 
 async def _refresh_explore_page(
@@ -666,7 +674,10 @@ async def _send_main_menu(
             lang=session.language,
         ),
         reply_markup=flow_main_menu_keyboard(
-            is_verified=session.is_verified, lang=session.language, explore_url=explore_url
+            is_verified=session.is_verified,
+            lang=session.language,
+            explore_url=explore_url,
+            game_url=_configured_game_url(),
         ),
     )
 
@@ -2884,7 +2895,10 @@ async def _open_explore_page(
         try:
             await menu_message.edit_reply_markup(
                 reply_markup=flow_main_menu_keyboard(
-                    is_verified=session.is_verified, lang=session.language, explore_url=url
+                    is_verified=session.is_verified,
+                    lang=session.language,
+                    explore_url=url,
+                    game_url=_configured_game_url(),
                 )
             )
         except Exception as exc:

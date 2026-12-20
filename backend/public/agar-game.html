@@ -547,13 +547,14 @@
   }
 
   const STEPS = [
-    { icon: '🫘', title: '1. ቡናውን እጠቡ', help: 'ውሃ ለማፍሰስና ቡናውን ለማጠብ 3 ጊዜ ይንኩ።', action: '💧 ውሃ አፍስ' },
-    { icon: '🔥', title: '2. ቡናውን ቁሉ', help: 'ተጭነው ይያዙ — ቡናው ሲቆላ ቀለሙ ይቀየራል። ቡናማ ሲሆን (አረንጓዴው ክልል) ይልቀቁ!', action: '🔥 ተጭነው ይቁሉ' },
+    { icon: '🫘', title: '1. ቡናውን እጠቡ', help: 'ውሃ ለማፍሰስና ቡናውን ለማጠብ 6 ጊዜ ይንኩ።', action: '💧 ውሃ አፍስ' },
+    { icon: '🔥', title: '2. ቡናውን ቁሉ', help: 'ተጭነው ይያዙ — ቡናው በፍጥነት ይቆላል! አረንጓዴው ክልል (68–78%) ላይ በትክክል ይልቀቁ።', action: '🔥 ተጭነው ይቁሉ' },
     { icon: '⚱️', title: '3. በሙቀጫ ውቀጡ', help: 'በዘነዘናው ለመውቀጥ በፍጥነት ይንኩ።', action: '⚱️ ውቀጥ!' },
-    { icon: '🫖', title: '4. በጀበና አፍሉ', help: 'ሙቀቱ አረንጓዴው ክልል ላይ ሲደርስ ይንኩ — ቡናው ይፈላል፤ ከቆዩ ይገነፍላል!', action: '✋ አሁን አውርድ!' },
-    { icon: '☕', title: '5. ቅዱ፡ አቦል፣ ቶና፣ በረካ', help: 'ተጭነው ይቅዱ፤ ስኒው አረንጓዴው መስመር ላይ ሲደርስ ይልቀቁ።', action: '☕ ተጭነው ይቅዱ' },
+    { icon: '🫖', title: '4. በጀበና አፍሉ', help: 'ሙቀቱ በፍጥነት ይወጣል! ጠቋሚው ጠባቡ አረንጓዴ ክልል ላይ ሲደርስ ይንኩ።', action: '✋ አሁን አውርድ!' },
+    { icon: '☕', title: '5. ቅዱ፡ አቦል፣ ቶና፣ በረካ', help: 'ተጭነው ይቅዱ — እያንዳንዱ ስኒ በፍጥነት ይሞላል! አረንጓዴው መስመር ላይ ይልቀቁ።', action: '☕ ተጭነው ይቅዱ' },
   ];
-  const GRIND_TAPS = 14;
+  const WASH_TAPS = 6;
+  const GRIND_TAPS = 28;
   const CUP_NAMES = ['አቦል', 'ቶና', 'በረካ'];
   let step = 0;
   let taps = 0;
@@ -600,15 +601,17 @@
   // 1. wash: water pours from the jug, the beans swirl
   function renderWash(btn) {
     showScene('sc-wash');
+    $('step-help').textContent = `${STEPS[0].help} 0/${WASH_TAPS}`;
     btn.onclick = () => {
       taps += 1; haptic('light');
       const stream = $('wash-stream');
       stream.setAttribute('opacity', '1');
-      setTimeout(() => stream.setAttribute('opacity', '0'), 650);
-      $('wash-water').setAttribute('opacity', String(Math.min(.75, taps * .28)));
+      setTimeout(() => stream.setAttribute('opacity', '0'), 550);
+      $('wash-water').setAttribute('opacity', String(Math.min(.75, taps * .14)));
       $('wash-beans').querySelectorAll('ellipse').forEach((b) => replay(b, 'jiggle'));
       for (let i = 0; i < 6; i += 1) setTimeout(() => puff(rnd(118, 202), rnd(146, 156), { r: rnd(1.5, 3), fill: '#cfeefe', o: .8, t: .9, dx: rnd(-4, 4) }), i * 90);
-      if (taps >= 3) {
+      $('step-help').textContent = `${STEPS[0].help} ${taps}/${WASH_TAPS}`;
+      if (taps >= WASH_TAPS) {
         btn.onclick = null;
         setTimeout(() => {
           $('wash-water').setAttribute('opacity', '0');
@@ -622,20 +625,20 @@
   // 2. roast: hold to roast; beans hop and change colour, smoke rises
   function renderRoast(btn) {
     showScene('sc-roast');
-    setZone(62, 82);
+    setZone(68, 78);
     const beanEls = $('roast-beans').querySelectorAll('ellipse');
     const paint = (p) => beanEls.forEach((b) => b.setAttribute('fill', roastColor(p)));
     paint(0);
-    holdMeter(btn, 3200, (p) => {
+    holdMeter(btn, 2100, (p) => {
       paint(p);
-      if (Math.random() < .35) puff(rnd(120, 200), 138, { r: rnd(4, 8), fill: p > 82 ? '#3b3330' : '#d8d0c6', o: .25 + p / 250, t: 1.8 });
+      if (Math.random() < .35) puff(rnd(120, 200), 138, { r: rnd(4, 8), fill: p > 78 ? '#3b3330' : '#d8d0c6', o: .25 + p / 250, t: 1.8 });
     }, (holding) => {
       $('roast-beans').classList.toggle('hop', holding);
       $('stick-wrap').classList.toggle('stirring', holding);
       $('roast-fire').classList.toggle('hot', holding);
     }, (p) => {
-      if (p < 62) { toast('ገና ጥሬ ነው! እንደገና ይቁሉ 🌱'); return false; }
-      if (p > 82) { toast('ተቃጠለ! 🔥 እንደገና'); setTimeout(() => paint(0), 600); return false; }
+      if (p < 68) { toast('ገና ጥሬ ነው! እንደገና ይቁሉ 🌱'); return false; }
+      if (p > 78) { toast('ተቃጠለ! 🔥 እንደገና'); setTimeout(() => paint(0), 600); return false; }
       return true;
     }, () => {
       for (let i = 0; i < 8; i += 1) setTimeout(() => puff(rnd(130, 190), 130, { r: rnd(5, 9), o: .35, t: 2 }), i * 120);
@@ -667,7 +670,7 @@
         powder.setAttribute('rx', String(20 + 14 * k));
         powder.setAttribute('ry', String(4 + 3 * k));
         pestle.classList.remove('down');
-      }, 80);
+      }, 55);
       $('step-help').textContent = `${STEPS[2].help} ${taps}/${GRIND_TAPS}`;
       if (taps >= GRIND_TAPS) setTimeout(() => nextStep('ተወቅጧል 💪'), 350);
     };
@@ -676,11 +679,11 @@
   // 4. boil: the heat needle swings; steam grows as it heats; tap in the green zone
   function renderBoil(btn) {
     showScene('sc-boil');
-    setZone(45, 62);
+    setZone(48, 57);
     $('boil-fire').classList.add('hot');
     let dir = 1;
     timer = setInterval(() => {
-      level += dir * 1.9;
+      level += dir * 3.1;
       if (level >= 100 || level <= 0) dir *= -1;
       $('needle').style.left = Math.max(0, Math.min(98, level)) + '%';
     }, 30);
@@ -689,11 +692,11 @@
       if (level > 50 && Math.random() < (level - 50) / 60) puff(160 + rnd(-6, 6), 84, { r: rnd(2, 4), fill: '#c8a27a', o: .7, t: .8, dx: rnd(-6, 6) });
     }, 120);
     btn.onclick = () => {
-      if (level >= 45 && level <= 62) {
+      if (level >= 48 && level <= 57) {
         stopLoops();
         for (let i = 0; i < 10; i += 1) setTimeout(() => puff(226, 92, { r: rnd(4, 7), o: .6, t: 1.8, dx: rnd(4, 18) }), i * 80);
         nextStep('ፈልቷል! ♨️');
-      } else if (level > 62) { toast('ገነፈለ! 😅 ትንሽ ቀድመው ያውርዱ'); haptic('heavy'); }
+      } else if (level > 57) { toast('ገነፈለ! 😅 ትንሽ ቀድመው ያውርዱ'); haptic('heavy'); }
       else { toast('ገና አልፈላም — ይጠብቁ'); haptic('heavy'); }
     };
   }
@@ -701,7 +704,7 @@
   // 5. pour: the jebena tilts over each cup; hold to pour abol, tona, bereka
   function renderPour(btn) {
     showScene('sc-pour');
-    setZone(70, 88);
+    setZone(76, 85);
     $('step-title').textContent = `5. ቅዱ፡ ${CUP_NAMES[cup]}`;
     CUP_X.forEach((x, i) => {
       const f = $('cupfill' + i);
@@ -715,17 +718,18 @@
       const y = CUP_Y - 26 * pct / 100;
       const l = $(id); l.setAttribute('x1', x - 16); l.setAttribute('x2', x + 16); l.setAttribute('y1', y); l.setAttribute('y2', y);
     };
-    lineAt(70, 'zone-lo'); lineAt(88, 'zone-hi');
+    lineAt(76, 'zone-lo'); lineAt(85, 'zone-hi');
     $('cup-zone').setAttribute('opacity', '1');
     const stream = $('pour-stream');
     stream.setAttribute('d', `M${spout[0]} ${spout[1] + 2} Q${x + 3} ${spout[1] + 30} ${x} ${CUP_Y - 6}`);
     const fill = $('cupfill' + cup);
     const paint = (p) => { const h = 26 * p / 100; fill.setAttribute('height', h); fill.setAttribute('y', CUP_Y - h); };
-    holdMeter(btn, 2300, (p) => { paint(p); }, (holding) => {
+    const pourMs = [1650, 1400, 1200][cup] || 1400;
+    holdMeter(btn, pourMs, (p) => { paint(p); }, (holding) => {
       stream.setAttribute('opacity', holding ? '1' : '0');
     }, (p) => {
-      if (p < 70) { toast('ስኒው አልሞላም — እንደገና'); setTimeout(() => paint(0), 500); return false; }
-      if (p > 88) { toast('ፈሰሰ! 😅 እንደገና'); setTimeout(() => paint(0), 500); return false; }
+      if (p < 76) { toast('ስኒው አልሞላም — እንደገና'); setTimeout(() => paint(0), 500); return false; }
+      if (p > 85) { toast('ፈሰሰ! 😅 እንደገና'); setTimeout(() => paint(0), 500); return false; }
       return true;
     }, () => {
       $('cup-zone').setAttribute('opacity', '0');

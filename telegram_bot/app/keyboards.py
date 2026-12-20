@@ -10,6 +10,7 @@ from aiogram.types import (
     InlineKeyboardMarkup,
     KeyboardButton,
     ReplyKeyboardMarkup,
+    WebAppInfo,
 )
 
 from .constants import (
@@ -58,6 +59,7 @@ def ibtn(
     style: str | None = None,
     copy_text: str | None = None,
     url: str | None = None,
+    web_app: WebAppInfo | None = None,
 ) -> InlineKeyboardButton:
     """Create a styled InlineKeyboardButton with optional custom emoji icon and CopyText."""
     icon_id = CUSTOM_EMOJI_IDS.get(emoji) if emoji else None
@@ -72,6 +74,8 @@ def ibtn(
         kwargs["copy_text"] = CopyTextButton(text=copy_text)
     if url:
         kwargs["url"] = url
+    if web_app is not None:
+        kwargs["web_app"] = web_app
     return InlineKeyboardButton(**kwargs)
 
 
@@ -1228,7 +1232,10 @@ def flow_bio_keyboard(has_bio: bool = False, lang: str = "en") -> Optional[Inlin
 
 
 def flow_main_menu_keyboard(
-    is_verified: bool = False, lang: str = "en", explore_url: str = ""
+    is_verified: bool = False,
+    lang: str = "en",
+    explore_url: str = "",
+    game_url: str = "",
 ) -> InlineKeyboardMarkup:
     """The one main menu every screen returns to."""
     verify_btn = (
@@ -1243,6 +1250,12 @@ def flow_main_menu_keyboard(
         if explore_url
         else ibtn(tr_label("Explore", lang), "flow:explore", emoji="🔍", style="primary")
     )
+    # Open the dating game Mini App directly on tap when configured (no second step).
+    games_btn = (
+        ibtn(tr_label("Dating Games", lang), emoji="🎮", web_app=WebAppInfo(url=game_url))
+        if game_url.startswith("https://")
+        else ibtn(tr_label("Dating Games", lang), "nav:games", emoji="🎮")
+    )
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -1255,7 +1268,7 @@ def flow_main_menu_keyboard(
             ],
             [
                 ibtn(tr_label("Posts & Ideas", lang), "nav:posts", emoji="💡"),
-                ibtn(tr_label("Dating Games", lang), "nav:games", emoji="🎮"),
+                games_btn,
             ],
             [
                 ibtn(tr_label("Edit Profile", lang), "flow:edit_profile", emoji="✏️"),

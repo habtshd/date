@@ -80,7 +80,11 @@ async def cmd_start(
 
     # Initial Bot Experience matching Project Spec Section 2
     welcome_text = format_spec_welcome_message()
-    welcome_kb = flow_main_menu_keyboard(is_verified=session.is_verified, lang=session.language)
+    welcome_kb = flow_main_menu_keyboard(
+        is_verified=session.is_verified,
+        lang=session.language,
+        game_url=settings.game_webapp_url.strip(),
+    )
 
     if show_admin:
         # Include quick Admin Command Portal button for authorized administrators
