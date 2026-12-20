@@ -335,6 +335,11 @@ async function ensureSchema() {
   await safeQuery(`CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages_data(conversation_id, created_at DESC)`);
   await safeQuery(`CREATE INDEX IF NOT EXISTS idx_conn_req_pair ON connection_requests_data(sender_id, receiver_id)`);
 
+  // Free connection credits, and connection details that have no column of their own
+  // (block / disconnect / credit state), kept as JSON.
+  await safeQuery(`ALTER TABLE user_data ADD COLUMN IF NOT EXISTS connection_credits INT DEFAULT 0`);
+  await safeQuery(`ALTER TABLE connection_requests_data ADD COLUMN IF NOT EXISTS extra JSONB DEFAULT '{}'::jsonb`);
+
   await query(`
     CREATE TABLE IF NOT EXISTS game_scores (
       player_id   TEXT PRIMARY KEY,
@@ -711,10 +716,11 @@ async function upsertConnectionRequest(reqObj) {
     `
     INSERT INTO connection_requests_data (
       id, reference, sender_id, receiver_id, sender_name, target_name, status,
-      amount_etb, payment_provider, payment_reference, created_at, responded_at, paid_at
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+      amount_etb, payment_provider, payment_reference, created_at, responded_at, paid_at, extra
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
     ON CONFLICT (id) DO UPDATE SET
       status            = EXCLUDED.status,
+      extra             = EXCLUDED.extra,
       payment_provider  = COALESCE(EXCLUDED.payment_provider, connection_requests_data.payment_provider),
       payment_reference = COALESCE(EXCLUDED.payment_reference, connection_requests_data.payment_reference),
       responded_at      = COALESCE(EXCLUDED.responded_at, connection_requests_data.responded_at),
@@ -734,8 +740,29 @@ async function upsertConnectionRequest(reqObj) {
       reqObj.createdAt || new Date().toISOString(),
       reqObj.respondedAt || null,
       reqObj.paidAt || null,
+      JSON.stringify(connectionExtra(reqObj)),
     ]
   );
+}
+
+const CONNECTION_EXTRA_KEYS = [
+  'paymentReceiptBank', 'disconnectedAt', 'disconnectedBy', 'blockedAt', 'blockedBy',
+  'creditPending', 'creditDueAt', 'creditOutcome', 'creditDecidedAt',
+];
+function connectionExtra(reqObj) {
+  const extra = {};
+  for (const key of CONNECTION_EXTRA_KEYS) {
+    if (reqObj[key] !== undefined) extra[key] = reqObj[key];
+  }
+  return extra;
+}
+
+async function setUserCredits(userId, credits) {
+  if (!userId) return;
+  await query('UPDATE user_data SET connection_credits = $2, updated_at = NOW() WHERE user_id = $1', [
+    userId,
+    Math.max(0, Number(credits) || 0),
+  ]);
 }
 
 async function upsertConversation(conv) {
@@ -925,6 +952,7 @@ async function hydrateStateFromNeon(state, postsArr) {
         portal: row.portal || '',
         hasProfile: Boolean(row.has_profile),
         role: row.role || 'USER',
+        connectionCredits: Number(row.connection_credits || 0),
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       });
@@ -1033,6 +1061,7 @@ async function hydrateStateFromNeon(state, postsArr) {
         createdAt: row.created_at,
         respondedAt: row.responded_at,
         paidAt: row.paid_at,
+        ...(row.extra && typeof row.extra === 'object' ? row.extra : {}),
       });
     }
 
@@ -1226,6 +1255,7 @@ async function deleteFeedPhotosOf(ownerId) {
 }
 
 module.exports = {
+  setUserCredits,
   saveFeedPhoto,
   getFeedPhoto,
   deleteFeedPhotosOf,

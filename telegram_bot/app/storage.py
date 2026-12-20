@@ -48,6 +48,7 @@ class UserSession:
     # request_id -> what a recent disconnect removed, so Undo can put it back.
     undo_connections: dict[str, dict[str, Any]] = field(default_factory=dict)
     explore_page_url: str = ""  # this user's Explore Instant View page (edited in place)
+    connection_credits: int = 0  # free connection credits (from the backend's /users/me)
 
     @property
     def is_authenticated(self) -> bool:

@@ -258,7 +258,7 @@ function addNotification(userId, { type = 'INFO', title = 'Notification', body =
 }
 
 let neonHydrated = false;
-const LOCAL_DB_PATH = path.resolve(__dirname, 'data', 'db.json');
+const LOCAL_DB_PATH = process.env.LOCAL_DB_PATH || path.resolve(__dirname, 'data', 'db.json');
 let localSaveTimer = null;
 
 function saveLocalDbNow() {
@@ -799,11 +799,13 @@ app.post('/api/v1/auth/verify-otp', async (req, res) => {
 app.get(['/api/v1/users/me', '/api/v1/auth/me'], async (req, res) => {
   const userId = getAuthUserId(req);
   if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
+  processConnectionCredits();
   const user = await ensureUserInMemoryAndNeon(userId);
   const lockedGender = getLockedFaydaGender(user.id);
   const responseUser = lockedGender
     ? { ...user, faydaGender: lockedGender, gender: lockedGender }
-    : user;
+    : { ...user };
+  responseUser.connectionCredits = Number(user.connectionCredits) || 0;
 
   res.json(responseUser);
 });
@@ -2190,6 +2192,91 @@ app.post('/api/v1/connections/:id/respond', async (req, res) => {
 });
 
 // Payment for Connection Request (Step 4 & 5: Only after recipient accepts)
+// ─── Connection credits ───────────────────────────────────────────────────────
+const CREDIT_GRACE_HOURS = Number(process.env.CREDIT_GRACE_HOURS || 24);
+const CREDIT_MODE = String(process.env.CREDIT_MODE || 'automatic').toLowerCase(); // automatic | admin_review
+const REPORT_CANCELS_CREDIT = String(process.env.REPORT_CANCELS_CREDIT || 'true').toLowerCase() !== 'false';
+const REPORT_WINDOW_MINUTES = Number(process.env.REPORT_WINDOW_MINUTES || 30);
+
+function eitherBlocked(a, b) {
+  return Boolean(state.blocks.get(a)?.has(b) || state.blocks.get(b)?.has(a));
+}
+
+async function pushTelegram(userId, text) {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN || '';
+  const chatId = resolveUserTelegramId(userId);
+  if (!botToken || !chatId) return;
+  try {
+    await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML' }),
+    });
+  } catch (_) {
+    // the in-app notification is still there
+  }
+}
+
+function grantConnectionCredit(connReq) {
+  if (connReq.creditOutcome === 'GRANTED') return false; // never twice
+  const payer = state.users.get(connReq.senderId);
+  connReq.creditPending = false;
+  connReq.creditDecidedAt = new Date().toISOString();
+  if (!payer) {
+    connReq.creditOutcome = 'PAYER_GONE';
+    return false;
+  }
+  payer.connectionCredits = (Number(payer.connectionCredits) || 0) + 1;
+  connReq.creditOutcome = 'GRANTED';
+  neonDb.setUserCredits(payer.id, payer.connectionCredits).catch(() => {});
+  addNotification(payer.id, {
+    type: 'CONNECTION_CREDIT',
+    title: 'Free Connection Credit',
+    body: 'A connection you paid for was ended by the other person, so you got a free connection credit. Use it on your next accepted interest.',
+    data: { requestId: connReq.id, credits: payer.connectionCredits },
+  });
+  pushTelegram(
+    payer.id,
+    '🎟 <b>You got a free connection credit</b>\n\nA connection you paid for was ended by the other person. ' +
+      'Next time an interest is accepted, tap <b>Use free credit</b> instead of paying.\n\n' +
+      '🎟 <b>ነፃ የግንኙነት ክሬዲት አግኝተዋል</b> — በሚቀጥለው ተቀባይነት ባገኘ ፍላጎት ላይ ይጠቀሙበት።'
+  );
+  return true;
+}
+
+// Decide credits whose report window has passed. Runs every minute and before credit use.
+function processConnectionCredits(now = Date.now()) {
+  for (const r of state.connectionRequests.values()) {
+    if (!r.creditPending || r.creditOutcome) continue;
+    if (Date.parse(r.creditDueAt || '') > now) continue;
+    const blockedAt = Date.parse(r.blockedAt || '') || 0;
+    const reported =
+      REPORT_CANCELS_CREDIT &&
+      state.reports.some(
+        (rep) => rep.reporterId === r.blockedBy && rep.reportedUserId === r.senderId && Date.parse(rep.createdAt) >= blockedAt
+      );
+    if (reported) {
+      r.creditPending = false;
+      r.creditOutcome = 'CANCELLED_BY_REPORT';
+      r.creditDecidedAt = new Date(now).toISOString();
+    } else if (CREDIT_MODE === 'admin_review') {
+      r.creditPending = false;
+      r.creditOutcome = 'NEEDS_REVIEW';
+    } else {
+      grantConnectionCredit(r);
+    }
+    scheduleLocalDbSave();
+    neonDb.upsertConnectionRequest(r).catch(() => {});
+  }
+}
+setInterval(() => {
+  try {
+    processConnectionCredits();
+  } catch (err) {
+    console.error('[CREDITS]', err.message);
+  }
+}, 60 * 1000).unref();
+
 app.post('/api/v1/connections/:id/pay', async (req, res) => {
   if (rejectUnlessBot(req, res)) return;
   const authHeader = req.headers.authorization || '';
@@ -2222,24 +2309,44 @@ app.post('/api/v1/connections/:id/pay', async (req, res) => {
     return res.status(409).json(ALREADY_CONNECTED);
   }
 
-  // A connection can only be unlocked with the transaction reference from a real receipt.
-  const receiptRef = req.body?.reference ? String(req.body.reference).trim() : '';
-  const receiptKey = normalizeReceiptRef(receiptRef);
-  if (!receiptKey) {
-    return res.status(400).json({
-      success: false,
-      error: 'RECEIPT_REQUIRED',
-      message: 'Please send your payment receipt or its transaction reference.',
-    });
+  if (eitherBlocked(connReq.senderId, connReq.receiverId)) {
+    return res.status(403).json({ success: false, error: 'BLOCKED', message: 'This connection is no longer available.' });
   }
-  if (findConnectionByReceiptRef(receiptKey) || findPaymentByReceiptRef(receiptKey)) {
-    console.warn(`[PAYMENT REJECTED] Receipt ${receiptRef} already used (connection ${connReq.id})`);
-    return res.status(409).json(RECEIPT_ALREADY_USED);
+
+  let receiptRef;
+  let provider;
+  if (req.body?.useCredit === true) {
+    // A free connection credit (from a connection the other person ended right after payment).
+    processConnectionCredits();
+    const payer = state.users.get(userId);
+    if (!payer || !(Number(payer.connectionCredits) > 0)) {
+      return res.status(400).json({ success: false, error: 'NO_CREDIT', message: 'You have no free connection credit.' });
+    }
+    payer.connectionCredits = Number(payer.connectionCredits) - 1; // taken before any await
+    neonDb.setUserCredits(userId, payer.connectionCredits).catch(() => {});
+    receiptRef = `credit-${connReq.id}`;
+    provider = 'CREDIT';
+  } else {
+    // A connection can only be unlocked with the transaction reference from a real receipt.
+    receiptRef = req.body?.reference ? String(req.body.reference).trim() : '';
+    const receiptKey = normalizeReceiptRef(receiptRef);
+    if (!receiptKey) {
+      return res.status(400).json({
+        success: false,
+        error: 'RECEIPT_REQUIRED',
+        message: 'Please send your payment receipt or its transaction reference.',
+      });
+    }
+    if (findConnectionByReceiptRef(receiptKey) || findPaymentByReceiptRef(receiptKey)) {
+      console.warn(`[PAYMENT REJECTED] Receipt ${receiptRef} already used (connection ${connReq.id})`);
+      return res.status(409).json(RECEIPT_ALREADY_USED);
+    }
+    provider = req.body?.provider || 'TELEBIRR';
   }
 
   // Complete verified payment (Step 5 & 6)
   connReq.status = 'PAID';
-  connReq.paymentProvider = req.body?.provider || 'TELEBIRR';
+  connReq.paymentProvider = provider;
   connReq.paymentReference = receiptRef;
   connReq.paymentReceiptBank = req.body?.receiptBank ? String(req.body.receiptBank) : null;
   connReq.paidAt = new Date().toISOString();
@@ -3044,15 +3151,43 @@ app.post('/api/v1/blocks/:userId', async (req, res) => {
     if (!state.blocks.has(blockerId)) state.blocks.set(blockerId, new Set());
     state.blocks.get(blockerId).add(targetId);
     await neonDb.upsertBlock(blockerId, targetId, prof?.firstName || targetId).catch(() => {});
+    // An interest that isn't paid yet ends too, so nobody is asked to pay for it.
+    const nowIso = new Date().toISOString();
+    for (const r of state.connectionRequests.values()) {
+      const pair =
+        (r.senderId === blockerId && r.receiverId === targetId) || (r.senderId === targetId && r.receiverId === blockerId);
+      if (pair && (r.status === 'PENDING' || r.status === 'ACCEPTED')) {
+        r.status = 'DECLINED';
+        r.respondedAt = nowIso;
+        await neonDb.upsertConnectionRequest(r).catch(() => {});
+      }
+    }
     // Safety comes first: blocking ends an active connection, whoever paid for it.
     const active = findActiveConnection(blockerId, targetId);
     if (active) {
       active.status = 'BLOCKED';
-      active.blockedAt = new Date().toISOString();
+      active.blockedAt = nowIso;
       active.blockedBy = blockerId;
+      const payerId = active.senderId;
+      // Fair to the payer: if the other person ends it soon after payment, the payer gets a
+      // free connection credit, unless it turns out to be a safety case (a report follows).
+      const paidAt = Date.parse(active.paidAt || '');
+      const creditPending =
+        blockerId !== payerId && Number.isFinite(paidAt) && Date.now() - paidAt <= CREDIT_GRACE_HOURS * 3600 * 1000;
+      if (creditPending) {
+        active.creditPending = true;
+        active.creditDueAt = new Date(Date.now() + REPORT_WINDOW_MINUTES * 60 * 1000).toISOString();
+      }
       scheduleLocalDbSave();
       await neonDb.upsertConnectionRequest(active).catch(() => {});
-      return res.json({ success: true, endedConnectionId: active.id, otherTelegramId: resolveUserTelegramId(targetId) });
+      return res.json({
+        success: true,
+        endedConnectionId: active.id,
+        otherTelegramId: resolveUserTelegramId(targetId),
+        payerId,
+        payerTelegramId: resolveUserTelegramId(payerId),
+        creditPending,
+      });
     }
   }
   res.json({ success: true });
@@ -3228,6 +3363,29 @@ app.patch('/api/v1/admin/reports/:id', async (req, res) => {
   res.json({ success: true, report: rep });
 });
 
+// Credits waiting for a decision (CREDIT_MODE=admin_review).
+app.get('/api/v1/admin/credits/pending', (req, res) => {
+  const pending = Array.from(state.connectionRequests.values()).filter((r) => r.creditOutcome === 'NEEDS_REVIEW');
+  res.json({ success: true, pending });
+});
+
+app.post('/api/v1/admin/credits/:connectionId/:action', async (req, res) => {
+  const r = state.connectionRequests.get(req.params.connectionId);
+  const action = String(req.params.action || '');
+  if (!r || r.creditOutcome !== 'NEEDS_REVIEW' || !['grant', 'deny'].includes(action)) {
+    return res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'No credit waiting for review.' });
+  }
+  if (action === 'grant') {
+    grantConnectionCredit(r);
+  } else {
+    r.creditOutcome = 'DENIED';
+    r.creditDecidedAt = new Date().toISOString();
+  }
+  scheduleLocalDbSave();
+  await neonDb.upsertConnectionRequest(r).catch(() => {});
+  res.json({ success: true, connection: r });
+});
+
 app.get('/api/v1/admin/payments', (req, res) => {
   res.json({ success: true, payments: Array.from(state.payments.values()) });
 });
@@ -3262,3 +3420,6 @@ function startServer() {
 }
 
 startServer();
+
+// For backend/test-standalone (no effect when run as the server).
+module.exports = { app, state, processConnectionCredits, signUserToken };

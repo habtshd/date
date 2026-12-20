@@ -388,3 +388,128 @@ async def test_block_and_report_ends_connection_for_both_and_starts_report():
     notice = cb.bot.send_message.call_args.kwargs["text"]
     assert "blocked" not in notice.lower() and "report" not in notice.lower()
     await store.close()
+
+
+async def _route(data: str, tg: int = 777):
+    """Send a callback through the real Dispatcher + routers; report which handler ran."""
+    from aiogram import Bot, Dispatcher
+    from aiogram.types import CallbackQuery, Update, User
+
+    from app.handlers import chat, matches, register_routers
+
+    from app import handlers as handlers_pkg
+
+    # Routers are module-level and can only have one parent: borrow them for this test.
+    all_routers = [v for v in vars(handlers_pkg).values() if v.__class__.__name__ == "Router"]
+    old_parents = {r: r._parent_router for r in all_routers}
+    for r in all_routers:
+        r._parent_router = None
+    dp = Dispatcher()
+    register_routers(dp)
+    hit = []
+
+    async def chat_guard(*a, **k):
+        hit.append("chat.cb_block_connection")
+        return None
+
+    async def matches_guard(*a, **k):
+        hit.append("matches.cb_conn_block")
+        return None
+
+    update = Update(
+        update_id=1,
+        callback_query=CallbackQuery(
+            id="1", from_user=User(id=tg, is_bot=False, first_name="T"), chat_instance="ci", data=data
+        ),
+    )
+    bot = Bot(token="42:TEST")
+    with patch.object(chat, "require_fayda_verified", chat_guard), patch.object(
+        matches, "ensure_user_ready", matches_guard
+    ):
+        try:
+            await dp.feed_update(bot, update, store=MagicMock(), api=MagicMock(), settings=MagicMock())
+        finally:
+            for r, parent in old_parents.items():
+                r._parent_router = parent
+    await bot.session.close()
+    return hit
+
+
+@pytest.mark.asyncio
+async def test_block_callbacks_reach_the_right_handler_through_routers():
+    assert await _route("conn:block:cr-123") == ["chat.cb_block_connection"]
+    assert await _route("conn:blockuser:u-55") == ["matches.cb_conn_block"]
+
+
+@pytest.mark.asyncio
+async def test_interest_card_block_button_uses_blockuser():
+    from app.keyboards import connection_request_recipient_keyboard
+
+    kb = connection_request_recipient_keyboard("cr-1", "u-55")
+    cbs = [b.callback_data for row in kb.inline_keyboard for b in row]
+    assert "conn:blockuser:u-55" in cbs and not any(c.startswith("conn:block:") for c in cbs)
+
+
+@pytest.mark.asyncio
+async def test_payer_is_told_about_credit_when_receiver_blocks():
+    from app.handlers import chat
+
+    store = await _store_with_user(tg_id=777, user_id="u2")
+    await remember_connection(store, 777, request_id="cr-1", user_id="u1", name="Abel",
+                              telegram_username="abel", phone="", telegram_id=501, i_paid=False)
+    api = MagicMock(spec=BackendApiClient)
+    api.block_user = AsyncMock(return_value={"success": True, "endedConnectionId": "cr-1",
+                                             "payerId": "u1", "creditPending": True})
+    cb = _cb("conn:block:cr-1", tg=777)
+    sess = await store.get(777)
+    with patch.object(chat, "require_fayda_verified", AsyncMock(return_value=sess)):
+        await chat.cb_block_connection(cb, _state(777), store, api)
+    sent = cb.bot.send_message.call_args.kwargs
+    assert sent["chat_id"] == 501
+    assert "ended by the other person" in sent["text"] and "free connection credit" in sent["text"]
+    assert "blocked" not in sent["text"].lower()
+    await store.close()
+
+
+def test_block_notice_without_credit_and_in_amharic():
+    from app.handlers.chat import block_notice_text
+
+    assert "no longer active" in block_notice_text(False)
+    assert "ነፃ የግንኙነት ክሬዲት" in block_notice_text(True, "am")
+
+
+def test_credit_button_only_when_credits():
+    from app.keyboards import connection_payment_keyboard
+
+    none = [b.callback_data for row in connection_payment_keyboard("cr-1").inline_keyboard for b in row]
+    assert "conn:paycredit:cr-1" not in none
+    kb = connection_payment_keyboard("cr-1", credits=2)
+    first = kb.inline_keyboard[0][0]
+    assert first.callback_data == "conn:paycredit:cr-1" and "2 left" in first.text
+
+
+@pytest.mark.asyncio
+async def test_pay_with_credit_unlocks_without_receipt():
+    from app.handlers import matches
+
+    store = await _store_with_user()
+    sess = await store.get(501)
+    sess.connection_credits = 1
+    await store.save(sess)
+    api = MagicMock(spec=BackendApiClient)
+    api.get_sent_connection_requests = AsyncMock(
+        return_value=[{"id": "cr-9", "status": "ACCEPTED", "receiverId": "u2"}]
+    )
+    api.pay_connection_request = AsyncMock(return_value={
+        "request": {"id": "cr-9", "senderId": "u1", "receiverId": "u2", "targetName": "Selam", "senderName": "Abel"},
+        "unlockedContact": {"receiverTelegramUsername": "selam"},
+    })
+    cb = _cb("conn:paycredit:cr-9")
+    cb.message.bot = cb.bot
+    with patch.object(matches, "ensure_user_ready", AsyncMock(return_value=sess)):
+        await matches.cb_conn_pay_with_credit(cb, _state(), store, api)
+    kwargs = api.pay_connection_request.call_args.kwargs
+    assert kwargs["use_credit"] is True
+    text = cb.message.answer.call_args.args[0]
+    assert "free connection credit" in text and "@selam" in text
+    await store.close()

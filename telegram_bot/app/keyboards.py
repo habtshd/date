@@ -605,20 +605,29 @@ def connection_request_recipient_keyboard(
             ],
             [
                 ibtn(tr_label("Decline", lang), f"conn:decline:{request_id}{suffix}", emoji="❌", style="danger"),
-                ibtn(tr_label("Block", lang), f"conn:block:{sender_id}", emoji="🚫", style="danger"),
+                ibtn(tr_label("Block", lang), f"conn:blockuser:{sender_id}", emoji="🚫", style="danger"),
             ],
         ]
     )
 
 
-def connection_payment_keyboard(request_id: str, *, lang: str = "en") -> InlineKeyboardMarkup:
-    """Payment buttons presented to requester once accepted (Section 7, Step 3 & 4)."""
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [ibtn(tr_label("Continue to Payment", lang), f"conn:pay:{request_id}", emoji="💳", style="success")],
-            [ibtn(tr_label("Cancel", lang), f"conn:cancel_pay:{request_id}", emoji="❌", style="danger")],
-        ]
+def credit_button(request_id: str, credits: int, lang: str = "en") -> InlineKeyboardButton:
+    label = (
+        f"ነፃ ክሬዲት ይጠቀሙ ({credits} ቀርቷል)" if lang == "am" else f"Use free credit ({credits} left)"
     )
+    return ibtn(label, f"conn:paycredit:{request_id}", emoji="🎟", style="success")
+
+
+def connection_payment_keyboard(request_id: str, *, lang: str = "en", credits: int = 0) -> InlineKeyboardMarkup:
+    """Payment buttons presented to requester once accepted (Section 7, Step 3 & 4)."""
+    rows = []
+    if credits > 0:
+        rows.append([credit_button(request_id, credits, lang)])
+    rows += [
+        [ibtn(tr_label("Continue to Payment", lang), f"conn:pay:{request_id}", emoji="💳", style="success")],
+        [ibtn(tr_label("Cancel", lang), f"conn:cancel_pay:{request_id}", emoji="❌", style="danger")],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def photo_permission_ask_keyboard(owner_id: str) -> InlineKeyboardMarkup:

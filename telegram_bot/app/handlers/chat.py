@@ -229,6 +229,23 @@ async def _mark_not_payer(store: SessionStore, tg_id: int, req_id: str) -> None:
     await store.save(fresh)
 
 
+def block_notice_text(credit_pending: bool, lang: str = "en") -> str:
+    """What the other person (the payer, when a receiver blocks) is told. Never says 'blocked'."""
+    if credit_pending:
+        if lang == "am":
+            return (
+                "✂️ <b>ይህ ግንኙነት በሌላው ሰው ተቋርጧል።</b>\n\n"
+                "<blockquote>የደህንነት ጉዳይ ካልሆነ በ30 ደቂቃ ውስጥ ነፃ የግንኙነት ክሬዲት ያገኛሉ።</blockquote>"
+            )
+        return (
+            "✂️ <b>This connection was ended by the other person.</b>\n\n"
+            "<blockquote>If it's not a safety case, you'll get a free connection credit within 30 minutes.</blockquote>"
+        )
+    if lang == "am":
+        return "✂️ <b>ግንኙነቱ ተቋርጧል።</b>\n\n<blockquote>ይህ ግንኙነት ከአሁን በኋላ ንቁ አይደለም።</blockquote>"
+    return "✂️ <b>A connection was ended.</b>\n\n<blockquote>This connection is no longer active.</blockquote>"
+
+
 @router.callback_query(F.data.startswith("conn:opts:"))
 async def cb_receiver_options(callback: CallbackQuery, store: SessionStore) -> None:
     req_id = callback.data.split(":", 2)[2]
@@ -269,7 +286,10 @@ async def cb_block_connection(
     conn = next((c for c in session.connections or [] if c.get("request_id") == req_id), {})
     other_id = str(conn.get("user_id") or "")
     if not other_id:
-        await callback.answer("Connection not found.", show_alert=True)
+        # Older interest cards sent conn:block:<user id>; block that person instead.
+        from .matches import cb_conn_block
+
+        await cb_conn_block(callback, store, api)
         return
     try:
         res = await api.block_user(session, other_id)
@@ -280,11 +300,12 @@ async def cb_block_connection(
     other_tg = conn.get("telegram_id") or res.get("otherTelegramId")
     if other_tg and str(other_tg).isdigit() and int(other_tg) != session.telegram_id:
         await forget_connection(store, int(other_tg), req_id)
+        other_lang = (await store.get(int(other_tg))).language or "en"
         try:
             await send_bot_message_safe(
                 callback.bot,
                 int(other_tg),
-                "✂️ <b>A connection was ended.</b>\n\n<blockquote>This connection is no longer active.</blockquote>",
+                block_notice_text(bool(res.get("creditPending")), other_lang),
             )
         except Exception:
             pass

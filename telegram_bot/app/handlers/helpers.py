@@ -1072,6 +1072,7 @@ async def notify_interest_accepted(
     req_obj: Optional[dict[str, Any]] = None,
     sender_tg_id: int = 0,
     accepter_display_name: str = "",
+    api: Any = None,
 ) -> bool:
     """Notify the original sender on Telegram when their interest is accepted."""
     if bot is None:
@@ -1114,7 +1115,13 @@ async def notify_interest_accepted(
             "<blockquote>Continue to payment below to unlock mutual contact details.</blockquote>"
         )
 
-    kb = connection_payment_keyboard(request_id, lang=sender_lang)
+    # Fresh credit count, so a free credit is offered when they have one.
+    if api is not None and sender_sess.access_token:
+        try:
+            await api.get_me(sender_sess)
+        except Exception as exc:
+            logger.debug("Credit refresh skipped: %s", exc)
+    kb = connection_payment_keyboard(request_id, lang=sender_lang, credits=sender_sess.connection_credits)
     try:
         await send_bot_message_safe(bot, resolved_tg_id, text, reply_markup=kb)
         return True

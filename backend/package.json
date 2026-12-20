@@ -13,7 +13,8 @@
     "prisma:studio": "prisma studio",
     "prisma:seed": "tsx prisma/seed.ts",
     "test": "tsx tests/index.ts",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test:standalone": "node test-standalone/credits.test.js"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

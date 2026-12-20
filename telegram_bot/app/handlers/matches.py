@@ -16,6 +16,7 @@ from ..connections import is_connected_with, remember_connection
 from ..constants import OFFICIAL_PAYMENT_ACCOUNTS, SUPPORT_CONTACTS, CONNECTION_FEE_ETB, tr_label
 from ..formatters import extract_photo_url, format_match_list, format_spec_discovery_card, pe
 from ..keyboards import (
+    credit_button,
     home_button_keyboard,
     back_to_menu_row,
     connection_payment_keyboard,
@@ -298,6 +299,7 @@ async def cb_conn_accept(
         reference=str(req_obj.get("reference") or ""),
         req_obj=req_obj,
         sender_tg_id=sender_tg_id,
+        api=api,
         accepter_display_name=str(accepter_display or ""),
     )
 
@@ -386,13 +388,13 @@ async def cb_conn_decline(
     await callback.answer("Declined")
 
 
-@router.callback_query(F.data.startswith("conn:block:"))
+@router.callback_query(F.data.startswith("conn:blockuser:"))
 async def cb_conn_block(
     callback: CallbackQuery,
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
-    """Block user and decline request."""
+    """Block the sender of an interest (interest card). Connections use conn:block:<request_id>."""
     session = await ensure_user_ready(callback, store, api)
     if not session or not callback.message:
         return
@@ -485,8 +487,16 @@ async def cb_conn_payment_screen(
         "ከከፈሉ በኋላ የደረሰኙን ፎቶ (QR ያለበትን) ይላኩ።\n\n"
         "<blockquote>This payment unlocks authorized mutual contact information exchange. Never charge for declined requests.</blockquote>"
     )
+    try:
+        await api.get_me(session)  # fresh free-credit count
+    except ApiError:
+        pass
+    credit_rows = (
+        [[credit_button(req_id, session.connection_credits, lang)]] if session.connection_credits > 0 else []
+    )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
+            *credit_rows,
             *[
                 [ibtn(f"Copy {acc['bank'].split(' (')[0]}: {acc['accountNumber']}", copy_text=acc["accountNumber"], emoji="🏦", style="primary")]
                 for acc in OFFICIAL_PAYMENT_ACCOUNTS
@@ -496,6 +506,45 @@ async def cb_conn_payment_screen(
     )
     await rich_answer(callback.message, payment_text, reply_markup=kb)
     await callback.answer()
+
+
+@router.callback_query(F.data.startswith("conn:paycredit:"))
+async def cb_conn_pay_with_credit(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    """Unlock an accepted interest with a free connection credit (no receipt)."""
+    session = await ensure_user_ready(callback, store, api)
+    if not session or not callback.message:
+        return
+    req_id = callback.data.split(":", 2)[2]
+    lang = session.language or "en"
+    try:
+        sent = await api.get_sent_connection_requests(session)
+    except ApiError as exc:
+        await handle_api_error(callback, exc, store)
+        return
+    req = next((r for r in sent if str(r.get("id")) == req_id), None)
+    if req is None or str(req.get("status") or "").upper() != "ACCEPTED":
+        await callback.answer(
+            "ይህ ፍላጎት ለክፍያ ዝግጁ አይደለም።" if lang == "am" else "This interest isn't ready to unlock.",
+            show_alert=True,
+        )
+        return
+    other_id = str(req.get("receiverId") or "")
+    if other_id and is_connected_with(session, other_id):
+        await callback.answer(
+            "እርስዎ ቀድሞውኑ ተገናኝተዋል — ግንኙነቶቼን ይመልከቱ።"
+            if lang == "am"
+            else "You're already connected with this person — see Connections.",
+            show_alert=True,
+        )
+        return
+    await callback.answer()
+    await state.update_data(conn_pay_request_id=req_id)
+    await _unlock_connection(callback.message, state, store, api, session, "", use_credit=True)
 
 
 @router.callback_query(F.data.startswith("conn:pay_confirm:"))
@@ -515,6 +564,7 @@ async def _unlock_connection(
     session,
     reference: str,
     receipt_bank: str | None = None,
+    use_credit: bool = False,
 ) -> None:
     """Step 5 & 6: Send the receipt reference to the backend and reveal contact information."""
     data = await state.get_data()
@@ -526,9 +576,21 @@ async def _unlock_connection(
         return
     try:
         res = await api.pay_connection_request(
-            session, req_id, provider="MANUAL", reference=reference, receipt_bank=receipt_bank
+            session,
+            req_id,
+            provider="CREDIT" if use_credit else "MANUAL",
+            reference=reference,
+            receipt_bank=receipt_bank,
+            use_credit=use_credit,
         )
     except ApiError as exc:
+        if exc.code == "NO_CREDIT":
+            await state.clear()
+            await message.answer(
+                "🎟 You have no free credit left. Please pay with a receipt instead."
+                if lang != "am" else "🎟 ነፃ ክሬዲት የለዎትም። እባክዎ በደረሰኝ ይክፈሉ።"
+            )
+            return
         if exc.code in ("RECEIPT_ALREADY_USED", "RECEIPT_REQUIRED"):
             # Stay on the receipt step so the user can send the right receipt.
             await rich_answer(
@@ -586,8 +648,12 @@ async def _unlock_connection(
             username=contact.get("receiverTelegramUsername"),
             phone=receiver_phone,
             telegram_id=receiver_tg_id,
-            footer=(f"• <b>Paid via:</b> {escape(receipt_bank)}\n" if receipt_bank else "")
-            + f"• <b>Receipt:</b> <code>{escape(reference)}</code>",
+            footer=(
+                "• <b>Paid with:</b> 🎟 free connection credit"
+                if use_credit
+                else (f"• <b>Paid via:</b> {escape(receipt_bank)}\n" if receipt_bank else "")
+                + f"• <b>Receipt:</b> <code>{escape(reference)}</code>"
+            ),
         ),
         reply_markup=contact_card_keyboard(contact.get("receiverTelegramUsername"), lang),
     )

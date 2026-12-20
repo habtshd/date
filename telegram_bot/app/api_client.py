@@ -403,6 +403,11 @@ class BackendApiClient:
             )
             if "hasProfile" in user:
                 session.has_profile = bool(user["hasProfile"])
+            if "connectionCredits" in user:
+                try:
+                    session.connection_credits = max(0, int(user.get("connectionCredits") or 0))
+                except (TypeError, ValueError):
+                    pass
             fayda_gender = str(
                 user.get("faydaGender")
                 or user.get("gender")
@@ -906,11 +911,17 @@ class BackendApiClient:
         provider: str = "TELEBIRR",
         reference: str = "",
         receipt_bank: Optional[str] = None,
+        use_credit: bool = False,
     ) -> dict[str, Any]:
-        """Verify payment and unlock contact exchange (Step 4 & 5)."""
+        """Verify payment and unlock contact exchange (Step 4 & 5).
+
+        ``use_credit``: pay with a free connection credit instead of a receipt.
+        """
         body: dict[str, Any] = {"provider": provider, "reference": reference}
         if receipt_bank:
             body["receiptBank"] = receipt_bank
+        if use_credit:
+            body["useCredit"] = True
         return await self._request(
             "POST",
             f"/connections/{request_id}/pay",
