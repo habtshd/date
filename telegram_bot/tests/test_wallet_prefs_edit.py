@@ -306,3 +306,13 @@ def test_wallet_text_shows_balance_cap_and_no_cashout():
     assert "42" in text and "4/10" in text and "can't be cashed out" in text
     am = wallet_mod.format_wallet({"balance": 5}, "am")
     assert "ቦርሳ" in am
+
+
+def test_game_url_defaults_to_backend_game_page(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.delenv("GAME_WEBAPP_URL", raising=False)
+    s = Settings(_env_file=None, api_base_url="https://api.example.test/api/v1", game_webapp_url="")
+    assert s.game_webapp_url == "https://api.example.test/game"
+    assert Settings(_env_file=None, api_base_url="http://localhost:3000/api/v1", game_webapp_url="").game_webapp_url == ""
+    assert Settings(_env_file=None, game_webapp_url="https://other.test/x").game_webapp_url == "https://other.test/x"
