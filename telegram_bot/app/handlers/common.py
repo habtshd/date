@@ -381,7 +381,7 @@ async def cb_nav_posts(
     session.posts_category = "All"
     await store.save(session)
     view_url = ""
-    if posts and telegraph is not None:
+    if telegraph is not None:
         view_url = (await telegraph.publish_posts_page(str(session.telegram_id), posts, lang=session.language or "en")) or ""
     await show_post(callback.message, session, edit_in_place=False, view_url=view_url)
     await callback.answer()
