@@ -3503,6 +3503,20 @@ app.delete('/api/v1/blocks/:userId', async (req, res) => {
     state.blocks.get(blockerId).delete(targetId);
     await neonDb.removeBlock(blockerId, targetId).catch(() => {});
   }
+  // If this blocker previously blocked a paid connection, restore it to PAID on unblock.
+  if (blockerId) {
+    for (const r of state.connectionRequests.values()) {
+      const pair =
+        (r.senderId === blockerId && r.receiverId === targetId) || (r.senderId === targetId && r.receiverId === blockerId);
+      if (pair && r.status === 'BLOCKED' && r.paidAt && (!r.blockedBy || r.blockedBy === blockerId)) {
+        r.status = 'PAID';
+        delete r.blockedAt;
+        delete r.blockedBy;
+        await neonDb.upsertConnectionRequest(r).catch(() => {});
+      }
+    }
+    saveLocalDbNow();
+  }
   res.json({ success: true });
 });
 
