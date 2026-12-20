@@ -102,11 +102,24 @@ FLOW_GOALS: tuple[str, ...] = (
     "Available for all",
 )
 
+# Partner age range (older "Above my age" / "Under my age" choices still match).
 PREF_AGE_OPTIONS: tuple[str, ...] = (
-    "Above my age",
-    "Under my age",
+    "18-24",
+    "25-30",
+    "31-35",
+    "36-45",
+    "46+",
     "Any",
 )
+
+# Your own education, and the partner education you prefer.
+EDUCATION_LEVELS: tuple[str, ...] = (
+    "High school",
+    "Diploma",
+    "Degree",
+    "Masters or higher",
+)
+PREF_EDUCATION_OPTIONS: tuple[str, ...] = EDUCATION_LEVELS
 
 PREF_PHYSICAL_OPTIONS: tuple[str, ...] = (
     "Taller than me",
@@ -128,7 +141,7 @@ PREF_WORK_MONEY_OPTIONS: tuple[str, ...] = (
 )
 
 PREF_LOCATION_OPTIONS: tuple[str, ...] = LOCATIONS
-PREF_GOAL_OPTIONS: tuple[str, ...] = FLOW_GOALS
+PREF_GOAL_OPTIONS: tuple[str, ...] = ("Marriage", "Dating", "Friendship")
 PREF_RELIGION_OPTIONS: tuple[str, ...] = RELIGIONS
 PREF_SENSITIVE_OPTIONS: tuple[str, ...] = (
     "Virgin",
@@ -240,6 +253,12 @@ OFFICIAL_PAYMENT_ACCOUNTS: tuple[dict[str, str], ...] = (
     {"id": "boa", "bank": "Bank of Abyssinia (BOA)", "accountNumber": "257237327"},
 )
 SUPPORT_CONTACTS: tuple[str, ...] = ("@habtemariamD", "@surafeldelelew")
+
+# Wallet: in-app coins only (no cash-out). Sending interest costs coins; the 150 ETB
+# connection unlock after acceptance is separate and unchanged.
+INTEREST_COST_COINS = 10
+GAME_DAILY_COIN_CAP = 10
+TOPUP_PACKAGES: tuple[tuple[int, int], ...] = ((50, 100), (100, 220))  # (ETB, coins)
 
 PAYMENT_PROVIDERS: dict[str, str] = {
     "CHAPA": "Chapa (Telebirr / Cards)",
@@ -406,6 +425,29 @@ AM_LABELS: dict[str, str] = {
     "Posts & Ideas": "ልጥፎችና ሀሳቦች",
     "Dating Games": "የፍቅር ጨዋታዎች",
     "Settings": "ቅንብሮች",
+    "Wallet": "ቦርሳ",
+    "Skip": "ዝለል",
+    "Skip ⏭": "ዝለል ⏭",
+    "Dating": "የፍቅር ጓደኝነት",
+    "Friendship": "ጓደኝነት",
+    "High school": "ሁለተኛ ደረጃ",
+    "Diploma": "ዲፕሎማ",
+    "Degree": "ዲግሪ",
+    "Masters or higher": "ማስተርስ እና ከዚያ በላይ",
+    "Photo": "ፎቶ",
+    "Bio": "መግለጫ",
+    "Age": "ዕድሜ",
+    "City": "ከተማ",
+    "Education": "ትምህርት",
+    "Preferences": "የአጋር ምርጫዎች",
+    "Age range": "የዕድሜ ክልል",
+    "Location": "አካባቢ",
+    "Religion": "ሃይማኖት",
+    "Relationship goal": "የግንኙነት ዓላማ",
+    "Physical": "አካላዊ ሁኔታ",
+    "Work & money": "ስራ እና ገቢ",
+    "Background": "የአጋር ሁኔታ",
+    "Back": "ተመለስ",
     "Privacy & Safety": "ግላዊነትና ደህንነት",
     "Yes, Delete My Account": "አዎ፣ አካውንቴን ሰርዝ",
     "Cancel": "ሰርዝ",

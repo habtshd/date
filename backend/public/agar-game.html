@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="am">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+<title>የአጋር ጨዋታ</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: #1b120d;
+    --card: #2a1c14;
+    --card2: #352419;
+    --text: #fbf3e8;
+    --muted: #c9b29b;
+    --coffee: #8b5a3c;
+    --gold: #f2b84b;
+    --green: #3fae6a;
+    --red: #e0533d;
+    --ring: rgba(242, 184, 75, 0.35);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font-family: "Noto Sans Ethiopic", "Abyssinica SIL", "Nyala", system-ui, sans-serif; }
+  body { min-height: 100vh; padding: env(safe-area-inset-top) 0 calc(76px + env(safe-area-inset-bottom)); }
+  header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; background: linear-gradient(180deg, #1b120d 70%, rgba(27,18,13,0)); }
+  .hello { font-size: 15px; color: var(--muted); }
+  .hello b { color: var(--text); font-size: 17px; }
+  .coins { display: flex; flex-direction: column; align-items: flex-end; }
+  .coin-pill { background: var(--card2); border: 1px solid var(--ring); border-radius: 999px; padding: 6px 12px; font-weight: 700; font-size: 16px; }
+  .cap { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  main { padding: 0 16px; max-width: 520px; margin: 0 auto; }
+  .screen { display: none; animation: fade .25s ease; }
+  .screen.on { display: block; }
+  @keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  h2 { font-size: 21px; margin: 6px 0 4px; }
+  .sub { color: var(--muted); font-size: 14px; margin: 0 0 14px; line-height: 1.5; }
+  .tile { background: var(--card); border-radius: 20px; padding: 16px; margin-bottom: 12px; border: 1px solid rgba(255,255,255,0.05); }
+  .menu-tile { display: flex; align-items: center; gap: 14px; cursor: pointer; transition: transform .12s; }
+  .menu-tile:active { transform: scale(.98); }
+  .menu-art { width: 64px; height: 64px; border-radius: 18px; display: grid; place-items: center; font-size: 34px; flex: none; }
+  .menu-tile h3 { margin: 0 0 4px; font-size: 17px; }
+  .menu-tile p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+  .art-a { background: linear-gradient(135deg, #6b3d22, #c07a3e); }
+  .art-b { background: linear-gradient(135deg, #2f6b4a, #78b26a); }
+  .art-c { background: linear-gradient(135deg, #7a2f3a, #e0705a); }
+  .progress { display: flex; gap: 6px; margin: 4px 0 14px; }
+  .progress i { flex: 1; height: 6px; border-radius: 3px; background: var(--card2); }
+  .progress i.done { background: var(--gold); }
+  .question { font-size: 22px; font-weight: 700; text-align: center; margin: 8px 0 16px; line-height: 1.4; }
+  .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .choice { border: 0; color: var(--text); border-radius: 22px; padding: 18px 8px 14px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 10px; font: inherit; font-size: 17px; font-weight: 700; min-height: 190px; justify-content: center; box-shadow: 0 8px 24px rgba(0,0,0,.25); transition: transform .12s, outline-color .12s; outline: 3px solid transparent; }
+  .choice:active { transform: scale(.96); }
+  .choice:focus:not(.picked) { outline-color: transparent; }
+  .choice.picked { outline-color: var(--gold); transform: scale(1.02); }
+  .choice .pic { font-size: 64px; line-height: 1; filter: drop-shadow(0 4px 8px rgba(0,0,0,.3)); }
+  .choice.a { background: linear-gradient(160deg, #7b4528, #b8733f); }
+  .choice.b { background: linear-gradient(160deg, #285c47, #5c9e6b); }
+  .vs { text-align: center; color: var(--muted); font-size: 13px; margin-top: 12px; }
+  .btn { display: block; width: 100%; border: 0; border-radius: 16px; padding: 15px; font: inherit; font-size: 17px; font-weight: 700; color: #241507; background: var(--gold); cursor: pointer; margin-top: 12px; }
+  .btn.ghost { background: var(--card2); color: var(--text); }
+  .btn:disabled { opacity: .5; }
+  .center { text-align: center; }
+  .big { font-size: 56px; margin: 8px 0; }
+  .note { font-size: 13px; color: var(--muted); line-height: 1.5; }
+  .toast { position: fixed; left: 50%; top: 70px; transform: translateX(-50%); background: var(--card2); border: 1px solid var(--ring); padding: 10px 16px; border-radius: 14px; font-size: 14px; z-index: 20; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; text-align: center; }
+  .toast.on { opacity: 1; }
+  /* coffee ceremony */
+  .stage { position: relative; height: 210px; border-radius: 22px; background: radial-gradient(circle at 50% 80%, #4a2c1b, #24170f 70%); display: grid; place-items: center; overflow: hidden; margin-bottom: 12px; }
+  .stage .prop { font-size: 88px; transition: transform .15s; }
+  .stage .prop.shake { animation: shake .25s; }
+  @keyframes shake { 0%,100% { transform: rotate(0); } 30% { transform: rotate(-10deg); } 70% { transform: rotate(10deg); } }
+  .steam { position: absolute; top: 24px; font-size: 26px; opacity: 0; }
+  .steam.on { animation: steam 1.6s infinite; }
+  @keyframes steam { 0% { opacity: 0; transform: translateY(20px); } 40% { opacity: .9; } 100% { opacity: 0; transform: translateY(-30px); } }
+  .step-title { font-size: 19px; font-weight: 700; margin: 0 0 4px; }
+  .meter { position: relative; height: 22px; border-radius: 11px; background: var(--card2); overflow: hidden; margin: 12px 0 4px; }
+  .meter .zone { position: absolute; top: 0; bottom: 0; background: rgba(63,174,106,.45); border-left: 2px solid var(--green); border-right: 2px solid var(--green); }
+  .meter .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: linear-gradient(90deg, #c8893f, #e0533d); }
+  .meter .needle { position: absolute; top: -2px; bottom: -2px; width: 4px; background: var(--text); border-radius: 2px; left: 0; }
+  .steps { display: flex; justify-content: space-between; margin-bottom: 12px; }
+  .steps span { font-size: 22px; opacity: .3; }
+  .steps span.done { opacity: 1; }
+  .steps span.now { opacity: 1; transform: scale(1.2); }
+  .cups { display: flex; justify-content: center; gap: 18px; margin-top: 6px; }
+  .cups div { text-align: center; font-size: 12px; color: var(--muted); }
+  .cups div b { display: block; font-size: 30px; opacity: .3; }
+  .cups div.done b { opacity: 1; }
+  /* matches */
+  .match { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 16px; background: var(--card); margin-bottom: 10px; }
+  .avatar { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; font-size: 22px; background: var(--card2); flex: none; }
+  .match .info { flex: 1; min-width: 0; }
+  .match .name { font-weight: 700; font-size: 16px; }
+  .match .meta { color: var(--muted); font-size: 12px; }
+  .bar { height: 8px; border-radius: 4px; background: var(--card2); margin-top: 6px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--gold), var(--red)); border-radius: 4px; }
+  .pct { font-size: 20px; font-weight: 800; color: var(--gold); }
+  nav { position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: #140d09; border-top: 1px solid rgba(255,255,255,.06); padding-bottom: env(safe-area-inset-bottom); z-index: 10; }
+  nav button { flex: 1; background: none; border: 0; color: var(--muted); font: inherit; font-size: 12px; padding: 10px 0 12px; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; }
+  nav button span { font-size: 22px; }
+  nav button.on { color: var(--gold); }
+</style>
+</head>
+<body>
+<header>
+  <div class="hello" id="hello">ሰላም! 👋</div>
+  <div class="coins">
+    <div class="coin-pill">🪙 <span id="balance">0</span></div>
+    <div class="cap" id="cap">ዛሬ 0/10</div>
+  </div>
+</header>
+
+<main>
+  <!-- Home -->
+  <section class="screen on" id="s-home">
+    <h2>የአጋር ጨዋታ ☕</h2>
+    <p class="sub" id="home-sub">ይጫወቱ፣ ሳንቲም ያግኙ፣ ከማን ጋር እንደሚመሳሰሉ ይወቁ።</p>
+    <div class="tile menu-tile" data-go="cards">
+      <div class="menu-art art-a">☕</div>
+      <div><h3>ቡና ወይስ ሻይ?</h3><p id="cards-desc">የስዕል ካርዶችን ይምረጡ — መልሶችዎ የመመሳሰል መጠንዎን ይወስናሉ።</p></div>
+    </div>
+    <div class="tile menu-tile" data-go="coffee">
+      <div class="menu-art art-b">🫖</div>
+      <div><h3>ቡና ማፍላት</h3><p>ከማጠብ እስከ በረካ — የቡና ሥነ ሥርዓቱን በትክክል ያጠናቅቁ።</p></div>
+    </div>
+    <div class="tile menu-tile" data-go="matches">
+      <div class="menu-art art-c">💞</div>
+      <div><h3>የመመሳሰል መጠን</h3><p id="matches-desc">ከእርስዎ ጋር ምን ያህል እንደሚመሳሰሉ ይዩ።</p></div>
+    </div>
+    <p class="note center">🪙 ሳንቲሞች በአጋር ውስጥ ፍላጎት ለመላክ ብቻ ያገለግላሉ — ወደ ገንዘብ አይቀየሩም። በቀን እስከ <span id="cap-n">10</span> ሳንቲም።</p>
+  </section>
+
+  <!-- This or that -->
+  <section class="screen" id="s-cards">
+    <div class="progress" id="progress"></div>
+    <div class="question" id="question"></div>
+    <div class="choices">
+      <button class="choice a" id="choice-a"><span class="pic"></span><span class="lbl"></span></button>
+      <button class="choice b" id="choice-b"><span class="pic"></span><span class="lbl"></span></button>
+    </div>
+    <div class="vs">ወይስ</div>
+  </section>
+
+  <!-- Coffee ceremony -->
+  <section class="screen" id="s-coffee">
+    <div class="steps" id="coffee-steps"><span>🫘</span><span>🔥</span><span>⚱️</span><span>🫖</span><span>☕</span></div>
+    <div class="stage"><div class="steam" id="steam">♨️</div><div class="prop" id="prop">🫘</div></div>
+    <p class="step-title" id="step-title"></p>
+    <p class="sub" id="step-help"></p>
+    <div class="meter" id="meter" hidden><div class="zone" id="zone"></div><div class="fill" id="fill"></div><div class="needle" id="needle" hidden></div></div>
+    <div class="cups" id="cups" hidden><div><b>☕</b>አቦል</div><div><b>☕</b>ቶና</div><div><b>☕</b>በረካ</div></div>
+    <button class="btn" id="action"></button>
+  </section>
+
+  <!-- Result -->
+  <section class="screen" id="s-result">
+    <div class="tile center">
+      <div class="big" id="result-icon">🎉</div>
+      <h2 id="result-title"></h2>
+      <p class="sub" id="result-text"></p>
+    </div>
+    <button class="btn" id="result-again"></button>
+    <button class="btn ghost" data-go="matches">💞 የመመሳሰል መጠን ይዩ</button>
+    <button class="btn ghost" data-go="home">🏠 ዋና ገጽ</button>
+  </section>
+
+  <!-- Matches -->
+  <section class="screen" id="s-matches">
+    <h2 id="matches-title">የመመሳሰል መጠን</h2>
+    <p class="sub" id="matches-sub"></p>
+    <div id="match-list"></div>
+    <button class="btn" id="to-bot">🔍 በአጋር ፈልግ ውስጥ ይፈልጉ</button>
+  </section>
+</main>
+
+<nav>
+  <button class="on" data-go="home"><span>🏠</span>ዋና</button>
+  <button data-go="cards"><span>☕</span>ካርዶች</button>
+  <button data-go="coffee"><span>🫖</span>ቡና</button>
+  <button data-go="matches"><span>💞</span>መመሳሰል</button>
+</nav>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('#1b120d'); tg.setBackgroundColor('#1b120d'); } catch (_) {} }
+  const initData = (tg && tg.initData) || '';
+  const API = location.origin + '/api/v1/games/agar';
+  const $ = (id) => document.getElementById(id);
+
+  let gender = null; // 'MALE' | 'FEMALE' | null
+  let answers = {};
+  let wallet = { balance: 0, gameCoinsToday: 0, dailyGameCap: 10 };
+  const online = Boolean(initData);
+
+  // Amharic second person differs for a man (m), a woman (f) or polite/unknown (n).
+  const g = (m, f, n) => (gender === 'MALE' ? m : gender === 'FEMALE' ? f : n);
+
+  async function post(path, body = {}) {
+    if (!online) return null;
+    try {
+      const r = await fetch(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initData, ...body }) });
+      return await r.json();
+    } catch (_) { return null; }
+  }
+
+  function toast(text) {
+    const t = $('toast'); t.textContent = text; t.classList.add('on');
+    clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2200);
+  }
+  function haptic(kind = 'light') { try { tg && tg.HapticFeedback.impactOccurred(kind); } catch (_) {} }
+
+  function showWallet(w) {
+    if (!w) return;
+    wallet = w;
+    $('balance').textContent = w.balance;
+    $('cap').textContent = `ዛሬ ${w.gameCoinsToday}/${w.dailyGameCap}`;
+    $('cap-n').textContent = w.dailyGameCap;
+  }
+
+  // ── Navigation ──────────────────────────────────────────────────────────
+  function go(name) {
+    document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('on', s.id === 's-' + name));
+    document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.go === name));
+    window.scrollTo(0, 0);
+    if (name === 'cards') startCards();
+    if (name === 'coffee') startCoffee();
+    if (name === 'matches') loadMatches();
+  }
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-go]');
+    if (el) go(el.dataset.go);
+  });
+
+  // ── This-or-that picture cards ──────────────────────────────────────────
+  const CARDS = [
+    { id: 'coffee_tea', q: ['ቡና ወይስ ሻይ?'], a: ['☕', 'ቡና'], b: ['🍵', 'ሻይ'] },
+    { id: 'city_rural', q: ['ከተማ ወይስ ገጠር?'], a: ['🏙️', 'ከተማ'], b: ['🌄', 'ገጠር'] },
+    { id: 'injera_pasta', q: ['እንጀራ በወጥ ወይስ ፓስታ?'], a: ['🫓', 'እንጀራ በወጥ'], b: ['🍝', 'ፓስታ'] },
+    { id: 'sat_night', q: ['ቅዳሜ ምሽት ቤት ትቀመጣለህ ወይስ ትወጣለህ?', 'ቅዳሜ ምሽት ቤት ትቀመጫለሽ ወይስ ትወጫለሽ?', 'ቅዳሜ ምሽት ቤት ወይስ ውጪ?'], a: ['🏠', 'ቤት'], b: ['🎉', 'ውጪ'] },
+    { id: 'music', q: ['ባህላዊ ሙዚቃ ወይስ ዘመናዊ?'], a: ['🥁', 'ባህላዊ'], b: ['🎧', 'ዘመናዊ'] },
+    { id: 'morning', q: ['አንተ ማለዳ ተነሺ ነህ ወይስ የምሽት ሰው?', 'አንቺ ማለዳ ተነሺ ነሽ ወይስ የምሽት ሰው?', 'ማለዳ ተነሺ ወይስ የምሽት ሰው?'], a: ['🌅', 'ማለዳ'], b: ['🌙', 'ምሽት'] },
+    { id: 'trip', q: ['ዕረፍት፡ ታሪካዊ ቦታ ወይስ ሐይቅ ዳር?'], a: ['🏰', 'ታሪካዊ ቦታ'], b: ['🏞️', 'ሐይቅ ዳር'] },
+    { id: 'kids', q: ['ብዙ ልጆች ወይስ ጥቂት?'], a: ['👨‍👩‍👧‍👦', 'ብዙ'], b: ['👶', 'ጥቂት'] },
+    { id: 'movie_book', q: ['ፊልም ወይስ መጽሐፍ?'], a: ['🎬', 'ፊልም'], b: ['📚', 'መጽሐፍ'] },
+    { id: 'sport', q: ['እግር ኳስ ወይስ ሩጫ?'], a: ['⚽', 'እግር ኳስ'], b: ['🏃', 'ሩጫ'] },
+    { id: 'first_date', q: ['የመጀመሪያ ቀጠሮ፡ ቡና ቤት ወይስ የእግር ጉዞ?'], a: ['☕', 'ቡና ቤት'], b: ['🚶', 'የእግር ጉዞ'] },
+    { id: 'money', q: ['ገንዘብ ስታገኝ ትቆጥባለህ ወይስ ትዝናናለህ?', 'ገንዘብ ስታገኚ ትቆጥቢያለሽ ወይስ ትዝናኛለሽ?', 'ገንዘብ፡ መቆጠብ ወይስ መዝናናት?'], a: ['💰', 'መቆጠብ'], b: ['🛍️', 'መዝናናት'] },
+    { id: 'pets', q: ['ድመት ወይስ ውሻ?'], a: ['🐱', 'ድመት'], b: ['🐶', 'ውሻ'] },
+    { id: 'call_text', q: ['መደወል ወይስ መልዕክት?'], a: ['📞', 'መደወል'], b: ['💬', 'መልዕክት'] },
+    { id: 'home_food', q: ['የቤት ምግብ ወይስ ምግብ ቤት?'], a: ['🍲', 'የቤት ምግብ'], b: ['🍽️', 'ምግብ ቤት'] },
+    { id: 'family_near', q: ['ከቤተሰብ አጠገብ መኖር ወይስ ራቅ ብሎ?'], a: ['🏡', 'አጠገብ'], b: ['✈️', 'ራቅ ብሎ'] },
+    { id: 'partner_trait', q: ['በሴት ውስጥ ይበልጥ የሚማርክህ ቀልድ ወይስ ብልህነት?', 'በወንድ ውስጥ ይበልጥ የሚማርክሽ ቀልድ ወይስ ብልህነት?', 'በአጋር ውስጥ ይበልጥ የሚማርክዎ ቀልድ ወይስ ብልህነት?'], a: ['😄', 'ቀልድ'], b: ['🧠', 'ብልህነት'] },
+    { id: 'partner_style', q: ['የምትፈልጋት ሴት ባህላዊ ልብስ ወይስ ዘመናዊ?', 'የምትፈልጊው ወንድ ባህላዊ ልብስ ወይስ ዘመናዊ?', 'አጋርዎ ባህላዊ ልብስ ወይስ ዘመናዊ?'], a: [g2('👗', '🧥', '🧵'), 'ባህላዊ'], b: [g2('👠', '👔', '👕'), 'ዘመናዊ'] },
+    { id: 'quiet_party', q: ['ጸጥ ያለ ምሽት ወይስ ጭፈራ?'], a: ['🕯️', 'ጸጥ ያለ'], b: ['💃', 'ጭፈራ'] },
+    { id: 'plan', q: ['ዕቅድ አውጥቶ ወይስ እንደመጣ?'], a: ['🗓️', 'በዕቅድ'], b: ['🎲', 'እንደመጣ'] },
+  ];
+  // Picture that depends on gender, resolved when shown.
+  function g2(m, f, n) { return { m, f, n }; }
+  const pic = (p) => (typeof p === 'string' ? p : g(p.m, p.f, p.n));
+  const qText = (c) => (c.q.length === 1 ? c.q[0] : g(c.q[0], c.q[1], c.q[2]));
+
+  const ROUND = 5;
+  let deck = [];
+  let idx = 0;
+  let roundToken = null;
+  let roundStarted = 0;
+  let busy = false;
+
+  async function startRound(kind) {
+    roundStarted = Date.now();
+    roundToken = null;
+    const r = await post('/start', { kind });
+    if (r && r.round) roundToken = r.round;
+  }
+
+  function startCards() {
+    const fresh = CARDS.filter((c) => !answers[c.id]);
+    const pool = (fresh.length >= ROUND ? fresh : CARDS).slice().sort(() => Math.random() - 0.5);
+    deck = pool.slice(0, ROUND);
+    idx = 0;
+    startRound('cards');
+    renderCard();
+  }
+
+  function renderCard() {
+    const c = deck[idx];
+    $('progress').innerHTML = deck.map((_, i) => `<i class="${i < idx ? 'done' : ''}"></i>`).join('');
+    $('question').textContent = qText(c);
+    for (const side of ['a', 'b']) {
+      const el = $('choice-' + side);
+      el.classList.remove('picked');
+      el.querySelector('.pic').textContent = pic(c[side][0]);
+      el.querySelector('.lbl').textContent = c[side][1];
+      el.onclick = () => pickCard(side, el);
+    }
+  }
+
+  function pickCard(side, el) {
+    if (busy) return;
+    busy = true;
+    haptic('medium');
+    el.classList.add('picked');
+    answers[deck[idx].id] = side;
+    setTimeout(() => {
+      busy = false;
+      idx += 1;
+      if (idx < deck.length) renderCard();
+      else finishCards();
+    }, 380);
+  }
+
+  async function finishCards() {
+    const picked = Object.fromEntries(deck.map((c) => [c.id, answers[c.id]]));
+    post('/answers', { answers: picked });
+    await finishRound('cards', {
+      icon: '🃏',
+      title: g('ጎበዝ! ካርዶቹን ጨረስክ', 'ጎበዝ! ካርዶቹን ጨረስሽ', 'ጎበዝ! ካርዶቹን ጨርሰዋል'),
+      again: '🔁 ሌላ ዙር',
+      againGo: 'cards',
+    });
+  }
+
+  // Coins: the server only pays a round it started, after a minimum time, within the daily cap.
+  const MIN_SECONDS = { cards: 15, coffee: 20 };
+  async function finishRound(kind, view) {
+    let text = '';
+    if (online && roundToken) {
+      const wait = MIN_SECONDS[kind] * 1000 - (Date.now() - roundStarted) + 400;
+      if (wait > 0) {
+        showResult({ ...view, text: '⏳ ሳንቲምዎን በማስላት ላይ…' });
+        await new Promise((r) => setTimeout(r, wait));
+      }
+      const r = await post('/earn', { round: roundToken });
+      roundToken = null;
+      if (r && r.success) {
+        showWallet(r.wallet);
+        text = r.earned > 0
+          ? `🪙 +${r.earned} ሳንቲም አግኝተዋል!` + (r.capReached ? ' የዛሬው ገደብ ደርሷል — ነገ ይቀጥሉ።' : '')
+          : 'የዛሬው የሳንቲም ገደብ ደርሷል — ነገ እንደገና ይጫወቱ። መጫወት ግን መቀጠል ይችላሉ!';
+      } else {
+        text = 'ሳንቲም መመዝገብ አልተቻለም፤ እባክዎ እንደገና ይሞክሩ።';
+      }
+    } else if (!online) {
+      text = 'ሳንቲም ለማግኘት ጨዋታውን ከአጋር ቦት ይክፈቱ።';
+    }
+    showResult({ ...view, text });
+  }
+
+  function showResult({ icon, title, text, again, againGo }) {
+    $('result-icon').textContent = icon;
+    $('result-title').textContent = title;
+    $('result-text').textContent = text || '';
+    $('result-again').textContent = again;
+    $('result-again').onclick = () => go(againGo);
+    document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('on', s.id === 's-result'));
+  }
+
+  // ── Coffee ceremony (ቡና ማፍላት) ─────────────────────────────────────────
+  const STEPS = [
+    { icon: '🫘', title: '1. ቡናውን እጠቡ', help: 'ጥሬውን ቡና በውሃ ለማጠብ 3 ጊዜ ይንኩ።', action: '💧 እጠብ' },
+    { icon: '🔥', title: '2. ቡናውን ቁሉ', help: 'ቁልፉን ተጭነው ይያዙ፤ ቀለሙ አረንጓዴው ክልል ውስጥ ሲሆን ይልቀቁ። ቶሎ ከለቀቁ ጥሬ ነው፣ ከቆዩ ይቃጠላል!', action: '🔥 ተጭነው ይያዙ' },
+    { icon: '⚱️', title: '3. በሙቀጫ ውቀጡ', help: 'ቡናውን ለመውቀጥ በፍጥነት 12 ጊዜ ይንኩ።', action: '⚱️ ውቀጥ' },
+    { icon: '🫖', title: '4. በጀበና አፍሉ', help: 'መርፌው አረንጓዴው ክልል ውስጥ ሲሆን ይንኩ — ቡናው ፈልቷል!', action: '✋ አሁን!' },
+    { icon: '☕', title: '5. ቅዱ፡ አቦል፣ ቶና፣ በረካ', help: 'ተጭነው በመያዝ ስኒውን ይሙሉ፤ ልክ አረንጓዴው መስመር ላይ ሲደርስ ይልቀቁ።', action: '☕ ተጭነው ይቅዱ' },
+  ];
+  let step = 0;
+  let taps = 0;
+  let level = 0;
+  let timer = null;
+  let cup = 0;
+  let holdStart = 0;
+
+  function startCoffee() {
+    step = 0; cup = 0;
+    startRound('coffee');
+    renderStep();
+  }
+
+  function setZone(from, to) {
+    const z = $('zone'); z.style.left = from + '%'; z.style.width = (to - from) + '%';
+  }
+
+  function renderStep() {
+    clearInterval(timer);
+    const s = STEPS[step];
+    taps = 0; level = 0;
+    document.querySelectorAll('#coffee-steps span').forEach((el, i) => {
+      el.className = i < step ? 'done' : i === step ? 'now' : '';
+    });
+    $('prop').textContent = s.icon;
+    $('step-title').textContent = s.title;
+    $('step-help').textContent = s.help;
+    $('steam').classList.toggle('on', step >= 3);
+    $('meter').hidden = !(step === 1 || step === 3 || step === 4);
+    $('needle').hidden = step !== 3;
+    $('fill').style.width = '0%';
+    $('cups').hidden = step !== 4;
+    if (step === 4) document.querySelectorAll('#cups div').forEach((d, i) => d.classList.toggle('done', i < cup));
+    const btn = $('action');
+    btn.textContent = s.action;
+    btn.onclick = null; btn.onpointerdown = null; btn.onpointerup = null; btn.onpointerleave = null;
+    if (step === 0) {
+      btn.onclick = () => { taps += 1; shake(); if (taps >= 3) nextStep('ታጥቧል ✨'); };
+    } else if (step === 1) {
+      setZone(62, 82);
+      holdMeter(btn, 2600, (pct) => {
+        if (pct < 62) { toast('ገና ጥሬ ነው! እንደገና ይሞክሩ 🌱'); return false; }
+        if (pct > 82) { toast('ተቃጠለ! 🔥 እንደገና ይሞክሩ'); return false; }
+        return true;
+      }, 'መዓዛው ደስ ይላል! ☕');
+    } else if (step === 2) {
+      btn.onclick = () => { taps += 1; shake(); $('step-help').textContent = `${taps}/12`; if (taps >= 12) nextStep('ተወቅጧል 💪'); };
+    } else if (step === 3) {
+      setZone(45, 62);
+      let dir = 1;
+      timer = setInterval(() => {
+        level += dir * 2.2;
+        if (level >= 100 || level <= 0) dir *= -1;
+        $('needle').style.left = Math.max(0, Math.min(98, level)) + '%';
+      }, 30);
+      btn.onclick = () => {
+        if (level >= 45 && level <= 62) { clearInterval(timer); nextStep('ፈልቷል! ♨️'); }
+        else { toast('ገና ነው — አረንጓዴው ላይ ሲደርስ ይንኩ'); haptic('heavy'); }
+      };
+    } else if (step === 4) {
+      setZone(70, 88);
+      $('prop').textContent = '🫖';
+      const names = ['አቦል', 'ቶና', 'በረካ'];
+      $('step-title').textContent = `5. ቅዱ፡ ${names[cup]}`;
+      holdMeter(btn, 2200, (pct) => {
+        if (pct < 70) { toast('ስኒው አልሞላም — እንደገና'); return false; }
+        if (pct > 88) { toast('ፈሰሰ! 😅 እንደገና'); return false; }
+        return true;
+      }, null, () => {
+        cup += 1;
+        if (cup >= 3) nextStep('በረካ! ☕☕☕');
+        else { toast(`${names[cup - 1]} ተቀድቷል ✨`); renderStep(); }
+      });
+    }
+  }
+
+  function holdMeter(btn, fullMs, check, okText, onOk) {
+    const start = (e) => {
+      e.preventDefault();
+      holdStart = performance.now();
+      clearInterval(timer);
+      timer = setInterval(() => {
+        const pct = Math.min(100, ((performance.now() - holdStart) / fullMs) * 100);
+        $('fill').style.width = pct + '%';
+        if (pct >= 100) stop();
+      }, 30);
+    };
+    const stop = () => {
+      if (!holdStart) return;
+      clearInterval(timer);
+      const pct = Math.min(100, ((performance.now() - holdStart) / fullMs) * 100);
+      holdStart = 0;
+      if (check(pct)) { haptic('medium'); if (onOk) onOk(); else nextStep(okText); }
+      else { haptic('heavy'); setTimeout(() => { $('fill').style.width = '0%'; }, 500); }
+    };
+    btn.onpointerdown = start;
+    btn.onpointerup = stop;
+    btn.onpointerleave = stop;
+  }
+
+  function shake() {
+    haptic('light');
+    const p = $('prop'); p.classList.remove('shake'); void p.offsetWidth; p.classList.add('shake');
+  }
+
+  function nextStep(msg) {
+    if (msg) toast(msg);
+    step += 1;
+    if (step < STEPS.length) { setTimeout(renderStep, 450); return; }
+    clearInterval(timer);
+    finishRound('coffee', {
+      icon: '☕',
+      title: g('ቡናህ ደርሷል! ጎበዝ', 'ቡናሽ ደርሷል! ጎበዝ', 'ቡናዎ ደርሷል! ጎበዝ'),
+      again: '🔁 እንደገና አፍላ',
+      againGo: 'coffee',
+    });
+  }
+
+  // ── Match % ─────────────────────────────────────────────────────────────
+  async function loadMatches() {
+    const list = $('match-list');
+    const seekingWord = g('ሴቶች', 'ወንዶች', 'አባላት');
+    $('matches-title').textContent = `ከእርስዎ ጋር የሚመሳሰሉ ${seekingWord}`;
+    $('matches-sub').textContent = 'በካርዶቹ ላይ በሰጡት መልስ እና በአጋር ምርጫዎ መሠረት።';
+    if (!online) { list.innerHTML = '<p class="note center">ውጤቱን ለማየት ጨዋታውን ከአጋር ቦት ይክፈቱ።</p>'; return; }
+    if (Object.keys(answers).length < 3) {
+      list.innerHTML = '<div class="tile center"><div class="big">🃏</div><p class="sub">መጀመሪያ ቢያንስ አንድ ዙር ካርዶችን ይጫወቱ።</p><button class="btn" data-go="cards">☕ ቡና ወይስ ሻይ? ጀምር</button></div>';
+      return;
+    }
+    list.innerHTML = '<p class="note center">⏳ በመፈለግ ላይ…</p>';
+    const r = await post('/matches');
+    if (!r || !r.success) { list.innerHTML = '<p class="note center">አሁን መጫን አልተቻለም። ቆይተው ይሞክሩ።</p>'; return; }
+    if (r.needsGender) {
+      list.innerHTML = '<div class="tile center"><div class="big">🪪</div><p class="sub">ውጤቱ በተረጋገጠ ጾታዎ መሠረት ይታያል። እባክዎ በቦቱ ውስጥ በፋይዳ ያረጋግጡ።</p></div>';
+      return;
+    }
+    if (!r.matches.length) {
+      list.innerHTML = `<div class="tile center"><div class="big">🌱</div><p class="sub">ገና ብዙ ${seekingWord} አልተጫወቱም። ነገ ተመልሰው ይመልከቱ!</p></div>`;
+      return;
+    }
+    const icon = g('👩🏾', '👨🏾', '🙂');
+    list.innerHTML = r.matches.map((m) => `
+      <div class="match">
+        <div class="avatar">${icon}</div>
+        <div class="info">
+          <div class="name">${esc(m.name)}${m.verified ? ' ✅' : ''}</div>
+          <div class="meta">${m.age ? esc(String(m.age)) + ' ዓመት' : ''}${m.city ? ' · ' + esc(m.city) : ''} · ${m.common} ጥያቄ</div>
+          <div class="bar"><i style="width:${Math.max(4, m.percent)}%"></i></div>
+        </div>
+        <div class="pct">${m.percent}%</div>
+      </div>`).join('');
+  }
+  function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+  $('to-bot').onclick = () => { if (tg) tg.close(); };
+
+  // ── Start ───────────────────────────────────────────────────────────────
+  (async () => {
+    if (!online) {
+      $('hello').innerHTML = 'ሰላም! 👋';
+      $('home-sub').textContent = 'ሳንቲም ለማግኘትና ውጤት ለማየት ጨዋታውን ከአጋር ቦት ይክፈቱ። እስከዚያው መሞከር ይችላሉ።';
+      return;
+    }
+    const r = await post('/session');
+    if (!r || !r.success) {
+      $('home-sub').textContent = 'መጀመሪያ በአጋር ቦት ይመዝገቡ፣ ከዚያ ጨዋታውን እንደገና ይክፈቱ።';
+      return;
+    }
+    gender = r.player.gender;
+    answers = r.answers || {};
+    showWallet(r.wallet);
+    const name = r.player.name ? esc(r.player.name) : '';
+    $('hello').innerHTML = `${g('ሰላም', 'ሰላም', 'ሰላም')} <b>${name}</b> 👋`;
+    $('home-sub').textContent = g(
+      'ተጫወት፣ ሳንቲም አግኝ፣ ከየትኞቹ ሴቶች ጋር እንደምትመሳሰል እወቅ።',
+      'ተጫወቺ፣ ሳንቲም አግኚ፣ ከየትኞቹ ወንዶች ጋር እንደምትመሳሰዪ እወቂ።',
+      'ይጫወቱ፣ ሳንቲም ያግኙ፣ ከማን ጋር እንደሚመሳሰሉ ይወቁ።'
+    );
+    $('matches-desc').textContent = g('ከሴቶች ጋር ያለህን የመመሳሰል መጠን (%) ተመልከት።', 'ከወንዶች ጋር ያለሽን የመመሳሰል መጠን (%) ተመልከቺ።', 'የመመሳሰል መጠንዎን (%) ይመልከቱ።');
+  })();
+})();
+</script>
+</body>
+</html>

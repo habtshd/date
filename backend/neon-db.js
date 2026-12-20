@@ -340,6 +340,22 @@ async function ensureSchema() {
   await safeQuery(`ALTER TABLE user_data ADD COLUMN IF NOT EXISTS connection_credits INT DEFAULT 0`);
   await safeQuery(`ALTER TABLE connection_requests_data ADD COLUMN IF NOT EXISTS extra JSONB DEFAULT '{}'::jsonb`);
 
+  // Wallet: in-app coins (no cash-out) with a transaction log, and Agar game answers.
+  await safeQuery(`ALTER TABLE user_data ADD COLUMN IF NOT EXISTS coins INT DEFAULT 0`);
+  await safeQuery(`ALTER TABLE user_data ADD COLUMN IF NOT EXISTS game_answers JSONB DEFAULT '{}'::jsonb`);
+  await query(`
+    CREATE TABLE IF NOT EXISTS wallet_transactions (
+      id          TEXT PRIMARY KEY,
+      user_id     TEXT NOT NULL,
+      delta       INT NOT NULL,
+      balance     INT NOT NULL,
+      type        TEXT NOT NULL,
+      meta        JSONB DEFAULT '{}'::jsonb,
+      created_at  TIMESTAMPTZ DEFAULT NOW()
+    )
+  `);
+  await safeQuery(`CREATE INDEX IF NOT EXISTS idx_wallet_tx_user ON wallet_transactions(user_id, created_at)`);
+
   await query(`
     CREATE TABLE IF NOT EXISTS game_scores (
       player_id   TEXT PRIMARY KEY,
@@ -765,6 +781,24 @@ async function setUserCredits(userId, credits) {
   ]);
 }
 
+async function recordWalletTx(tx) {
+  if (!pool || !tx || !tx.userId) return;
+  await query(
+    `INSERT INTO wallet_transactions (id, user_id, delta, balance, type, meta, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING`,
+    [tx.id, tx.userId, tx.delta, tx.balance, tx.type, JSON.stringify(tx.meta || {}), tx.createdAt]
+  );
+  await query('UPDATE user_data SET coins = $2, updated_at = NOW() WHERE user_id = $1', [tx.userId, tx.balance]);
+}
+
+async function setGameAnswers(userId, answers) {
+  if (!pool || !userId) return;
+  await query('UPDATE user_data SET game_answers = $2, updated_at = NOW() WHERE user_id = $1', [
+    userId,
+    JSON.stringify(answers || {}),
+  ]);
+}
+
 async function upsertConversation(conv) {
   if (!pool) return;
   await query(
@@ -953,9 +987,13 @@ async function hydrateStateFromNeon(state, postsArr) {
         hasProfile: Boolean(row.has_profile),
         role: row.role || 'USER',
         connectionCredits: Number(row.connection_credits || 0),
+        coins: Math.max(0, Number(row.coins || 0)),
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       });
+      if (state.gameAnswers && row.game_answers && typeof row.game_answers === 'object' && Object.keys(row.game_answers).length) {
+        state.gameAnswers.set(uid, row.game_answers);
+      }
       if (row.photo_visibility) {
         state.photoPrivacy.set(uid, row.photo_visibility);
       }
@@ -1148,6 +1186,25 @@ async function hydrateStateFromNeon(state, postsArr) {
       });
     }
 
+    if (state.walletTx) {
+      const txRes = await query(
+        `SELECT * FROM wallet_transactions WHERE created_at > NOW() - INTERVAL '30 days' ORDER BY created_at`
+      ).catch(() => ({ rows: [] }));
+      for (const row of txRes.rows) {
+        const list = state.walletTx.get(row.user_id) || [];
+        list.push({
+          id: row.id,
+          userId: row.user_id,
+          delta: Number(row.delta),
+          balance: Number(row.balance),
+          type: row.type,
+          meta: row.meta || {},
+          createdAt: new Date(row.created_at).toISOString(),
+        });
+        state.walletTx.set(row.user_id, list);
+      }
+    }
+
     const postRes = await query('SELECT * FROM posts_data ORDER BY created_at DESC');
     for (const row of postRes.rows) {
       let imgUrl = row.image_url || null;
@@ -1256,6 +1313,8 @@ async function deleteFeedPhotosOf(ownerId) {
 
 module.exports = {
   setUserCredits,
+  recordWalletTx,
+  setGameAnswers,
   saveFeedPhoto,
   getFeedPhoto,
   deleteFeedPhotosOf,

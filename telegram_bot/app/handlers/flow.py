@@ -41,6 +41,8 @@ from ..constants import (
     MIN_AGE,
     MIN_HEIGHT_M,
     PREF_GOAL_OPTIONS,
+    PREF_EDUCATION_OPTIONS,
+    EDUCATION_LEVELS,
     PREF_LOCATION_OPTIONS,
     PREF_PHYSICAL_OPTIONS,
     PREF_RELIGION_OPTIONS,
@@ -96,6 +98,10 @@ from ..keyboards import (
     flow_photo_permission_respond_keyboard,
     flow_photo_privacy_keyboard,
     flow_pref_age_keyboard,
+    flow_pref_education_keyboard,
+    flow_education_keyboard,
+    edit_profile_menu_keyboard,
+    edit_prefs_menu_keyboard,
     flow_pref_goal_keyboard,
     flow_pref_location_keyboard,
     flow_pref_physical_keyboard,
@@ -187,6 +193,7 @@ def _build_profile_payload(session: UserSession) -> dict[str, Any]:
         "body": draft.get("body") or "",
         "goal": draft.get("goal") or "",
         "relationshipGoal": draft.get("goal") or "Long term",
+        "education": draft.get("education") or "",
         "bio": draft.get("bio") or "",
         "photoFileId": session.photo_file_id or "",
         "photoUrl": session.photo_url or "",
@@ -213,6 +220,7 @@ def _build_preferences_payload(session: UserSession) -> dict[str, Any]:
         "locations": list(prefs.get("locations") or []),
         "goals": list(prefs.get("goals") or []),
         "religions": list(prefs.get("religions") or []),
+        "educations": list(prefs.get("educations") or []),
         "sensitiveEnabled": sens_enabled,
         "sensitive_enabled": sens_enabled,
         "sensitive": sens_list,
@@ -264,13 +272,24 @@ _STEP_BUTTON_STATES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("flow:prof:height", ("waiting_for_height", "waiting_for_height_custom")),
     ("flow:prof:body:", ("waiting_for_body",)),
     ("flow:prof:goal:", ("waiting_for_goal",)),
+    ("flow:prof:edu:", ("waiting_for_education",)),
+    ("flow:pref:skip:age", ("waiting_for_pref_age",)),
+    ("flow:pref:skip:location", ("waiting_for_pref_location",)),
+    ("flow:pref:skip:religion", ("waiting_for_pref_religion",)),
+    ("flow:pref:skip:goal", ("waiting_for_pref_goal",)),
+    ("flow:pref:skip:education", ("waiting_for_pref_education",)),
+    ("flow:pref:skip:physical", ("waiting_for_pref_physical",)),
+    ("flow:pref:skip:work", ("waiting_for_pref_work_money",)),
+    ("flow:pref:skip:sensitive", ("waiting_for_pref_sensitive",)),
     ("flow:pref:age:", ("waiting_for_pref_age",)),
     ("flow:pref:phys", ("waiting_for_pref_physical",)),
     ("flow:pref:work", ("waiting_for_pref_work_money",)),
     ("flow:pref:loc", ("waiting_for_pref_location",)),
     ("flow:pref:rel", ("waiting_for_pref_religion",)),
-    ("flow:pref:sens:", ("waiting_for_pref_sensitive",)),
-    ("flow:pref:done", ("waiting_for_pref_sensitive",)),
+    ("flow:pref:goal", ("waiting_for_pref_goal",)),
+    ("flow:pref:edu", ("waiting_for_pref_education",)),
+    ("flow:pref:sens", ("waiting_for_pref_sensitive",)),
+    ("flow:pref:done", ("waiting_for_pref_education",)),
     ("flow:terms:agree", ("waiting_for_terms",)),
 )
 
@@ -1114,14 +1133,14 @@ async def _prompt_pref_age(target: Message, state: FSMContext, session: UserSess
     lang = session.language
     sel = str((session.preferences_draft or {}).get("age_pref") or "")
     text = (
-        f"{pe('👤')} <b>የአጋር ምርጫ (1/6) — ዕድሜ</b> <i>(አንዱን ይምረጡ)</i>\n\n• <b>ህግ:—</b> ሁልጊዜ <b>18+</b>"
+        f"{pe('👤')} <b>የአጋር ምርጫ (1/5) — የዕድሜ ክልል</b> <i>(አንዱን ይምረጡ ወይም ይዝለሉ)</i>\n\n• <b>ህግ:—</b> ሁልጊዜ <b>18+</b>"
         if lang == "am"
-        else f"{pe('👤')} <b>Match Preferences (1/6) — Age</b> <i>(pick one)</i>\n\n• <b>Rule:—</b> Always <b>18+</b>"
+        else f"{pe('👤')} <b>Match Preferences (1/5) — Age range</b> <i>(pick one, or Skip)</i>\n\n• <b>Rule:—</b> Always <b>18+</b>"
     )
     await rich_answer(
         target,
         text,
-        reply_markup=with_back(flow_pref_age_keyboard(sel, lang=lang), None),
+        reply_markup=flow_pref_age_keyboard(sel, lang=lang),
     )
 
 
@@ -1136,10 +1155,10 @@ async def _prompt_pref_physical(
     lang = session.language
     sel = set((session.preferences_draft or {}).get("physical") or [])
     text = (
-        "📏 <b>የአጋር ምርጫ (2/6) — አካላዊ ሁኔታ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
+        "📏 <b>የአጋር ምርጫ — አካላዊ ሁኔታ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
         "የሚፈልጉትን አማራጮች ይምረጡ:"
         if lang == "am"
-        else "📏 <b>Match Preferences (2/6) — Physical</b> <i>(pick many)</i>\n\n"
+        else "📏 <b>Match Preferences — Physical</b> <i>(pick many)</i>\n\n"
         "Select any options that match (OR within this type):"
     )
     if lang == "am":
@@ -1164,10 +1183,10 @@ async def _prompt_pref_work_money(
     lang = session.language
     sel = set((session.preferences_draft or {}).get("work_money") or [])
     text = (
-        "💼 <b>የአጋር ምርጫ (3/6) — ስራ እና ገቢ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
+        "💼 <b>የአጋር ምርጫ — ስራ እና ገቢ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
         "የሚፈልጉትን የስራ ወይም የደመወዝ አማራጭ ይምረጡ:"
         if lang == "am"
-        else "💼 <b>Match Preferences (3/6) — Work &amp; Money</b> <i>(pick many)</i>\n\n"
+        else "💼 <b>Match Preferences — Work &amp; Money</b> <i>(pick many)</i>\n\n"
         "Select preferred work or salary options:"
     )
     if lang == "am":
@@ -1192,10 +1211,10 @@ async def _prompt_pref_location(
     lang = session.language
     sel = set((session.preferences_draft or {}).get("locations") or [])
     text = (
-        f"{pe('📍')} <b>የአጋር ምርጫ (4/6) — አካባቢ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
+        f"{pe('📍')} <b>የአጋር ምርጫ (2/5) — ከተማ / አካባቢ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
         "የሚፈልጉትን ከተሞች ወይም ክልሎች ይምረጡ:"
         if lang == "am"
-        else f"{pe('📍')} <b>Match Preferences (4/6) — Location</b> <i>(pick many)</i>\n\n"
+        else f"{pe('📍')} <b>Match Preferences (2/5) — City / Area</b> <i>(pick many)</i>\n\n"
         "Select preferred cities or regions:"
     )
     if lang == "am":
@@ -1218,10 +1237,10 @@ async def _prompt_pref_religion(
     lang = session.language
     sel = set((session.preferences_draft or {}).get("religions") or [])
     text = (
-        "⛪ <b>የአጋር ምርጫ (5/6) — ሃይማኖት</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
+        "⛪ <b>የአጋር ምርጫ (3/5) — ሃይማኖት</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
         "የሚፈልጉትን ሃይማኖት ይምረጡ:"
         if lang == "am"
-        else "⛪ <b>Match Preferences (5/6) — Religion</b> <i>(pick many)</i>\n\n"
+        else "⛪ <b>Match Preferences (3/5) — Religion</b> <i>(pick many)</i>\n\n"
         "Select preferred religions:"
     )
     if lang == "am":
@@ -1244,10 +1263,10 @@ async def _prompt_pref_sensitive(
     lang = session.language
     sel = set((session.preferences_draft or {}).get("sensitive") or [])
     text = (
-        f"{pe('✨')} <b>የአጋር ምርጫ (6/6) — የአጋር ሁኔታ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
+        f"{pe('✨')} <b>የአጋር ምርጫ — የአጋር ሁኔታ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
         "የሚፈልጉትን ሁኔታ ይምረጡ (በመገለጫ ላይ አይታይም)፣ ከዚያ <b>ተጠናቋል</b> ይጫኑ:"
         if lang == "am"
-        else f"{pe('✨')} <b>Match Preferences (6/6) — Partner Background</b> <i>(pick many)</i>\n\n"
+        else f"{pe('✨')} <b>Match Preferences — Partner Background</b> <i>(pick many)</i>\n\n"
         "Select preferred background options (kept private), then tap <b>Done</b>:"
     )
     if lang == "am":
@@ -1259,6 +1278,89 @@ async def _prompt_pref_sensitive(
         await target.edit_text(text, reply_markup=kb)
     else:
         await rich_answer(target, text, reply_markup=kb)
+
+
+async def _prompt_pref_goal(
+    target: Message,
+    state: FSMContext,
+    session: UserSession,
+    *,
+    edit_in_place: bool = False,
+) -> None:
+    await state.set_state(OnboardingStates.waiting_for_pref_goal)
+    lang = session.language
+    sel = set((session.preferences_draft or {}).get("goals") or [])
+    text = (
+        f"{pe('🎯')} <b>የአጋር ምርጫ (4/5) — የግንኙነት ዓላማ</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
+        "ምን ዓይነት ግንኙነት ይፈልጋሉ?"
+        if lang == "am"
+        else f"{pe('🎯')} <b>Match Preferences (4/5) — Relationship goal</b> <i>(pick many)</i>\n\n"
+        "What kind of relationship are you looking for?"
+    )
+    kb = flow_pref_goal_keyboard(sel, lang=lang)
+    if edit_in_place:
+        await target.edit_text(text, reply_markup=kb)
+    else:
+        await rich_answer(target, text, reply_markup=kb)
+
+
+async def _prompt_pref_education(
+    target: Message,
+    state: FSMContext,
+    session: UserSession,
+    *,
+    edit_in_place: bool = False,
+) -> None:
+    await state.set_state(OnboardingStates.waiting_for_pref_education)
+    lang = session.language
+    sel = set((session.preferences_draft or {}).get("educations") or [])
+    text = (
+        f"{pe('🎓')} <b>የአጋር ምርጫ (5/5) — ትምህርት</b> <i>(ብዙ መምረጥ ይቻላል)</i>\n\n"
+        "የሚፈልጉትን የትምህርት ደረጃ ይምረጡ፣ ከዚያ <b>ተጠናቋል</b> ይጫኑ:"
+        if lang == "am"
+        else f"{pe('🎓')} <b>Match Preferences (5/5) — Education</b> <i>(pick many)</i>\n\n"
+        "Select preferred education levels, then tap <b>Done</b>:"
+    )
+    if lang == "am":
+        text = _partner_am(text, session)
+    kb = flow_pref_education_keyboard(sel, lang=lang)
+    if edit_in_place:
+        await target.edit_text(text, reply_markup=kb)
+    else:
+        await rich_answer(target, text, reply_markup=kb)
+
+
+async def _prompt_education(target: Message, state: FSMContext, lang: str = "en") -> None:
+    await state.set_state(OnboardingStates.waiting_for_education)
+    text = (
+        f"{pe('🎓')} <b>መገለጫ — ትምህርት</b>\n\nየትምህርት ደረጃዎ ምንድን ነው? <i>(መዝለል ይቻላል)</i>"
+        if lang == "am"
+        else f"{pe('🎓')} <b>Profile — Education</b>\n\nWhat's your education level? <i>(optional)</i>"
+    )
+    await rich_answer(target, text, reply_markup=flow_education_keyboard(lang=lang))
+
+
+# Partner preferences asked one per screen after registration; each has a Skip button.
+_PREF_STEPS: tuple[str, ...] = ("age", "location", "religion", "goal", "education")
+
+
+async def _prompt_pref_step(
+    step: str,
+    target: Message,
+    state: FSMContext,
+    session: UserSession,
+) -> None:
+    prompts = {
+        "age": _prompt_pref_age,
+        "location": _prompt_pref_location,
+        "religion": _prompt_pref_religion,
+        "goal": _prompt_pref_goal,
+        "education": _prompt_pref_education,
+        "physical": _prompt_pref_physical,
+        "work": _prompt_pref_work_money,
+        "sensitive": _prompt_pref_sensitive,
+    }
+    await prompts.get(step, _prompt_pref_age)(target, state, session)
 
 
 async def _prompt_terms(target: Message, state: FSMContext, session: UserSession) -> None:
@@ -1888,6 +1990,8 @@ async def cb_photo_visibility(
     onboarding_mode = bool(data.get("photo_onboarding", not session.is_profile_complete))
     editing_profile = bool(data.get("editing_profile", False))
     tg_first_name = str(data.get("photo_tg_first_name") or callback.from_user.first_name or "")
+    if callback.message and await _edit_return(callback.message, state, store, api, session, "photo"):
+        return
     if callback.message:
         if onboarding_mode or editing_profile or not session.is_profile_complete:
             await _start_profile_questions_after_photo(
@@ -1980,7 +2084,12 @@ async def msg_prof_name(message: Message, state: FSMContext, store: SessionStore
 
 
 @router.callback_query(F.data.startswith("flow:prof:age:"))
-async def cb_prof_age(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
+async def cb_prof_age(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: Optional[BackendApiClient] = None,
+) -> None:
     session = await store.get(callback.from_user.id)
     if _fayda_locked(session):
         if callback.message is not None:
@@ -1995,12 +2104,18 @@ async def cb_prof_age(callback: CallbackQuery, state: FSMContext, store: Session
     session.profile_draft["age"] = age
     await store.save(session)
     if callback.message:
-        await _prompt_gender(callback.message, state, lang=lang)
+        if not await _edit_return(callback.message, state, store, api, session, "age"):
+            await _prompt_gender(callback.message, state, lang=lang)
     await callback.answer()
 
 
 @router.message(OnboardingStates.waiting_for_age)
-async def msg_prof_age(message: Message, state: FSMContext, store: SessionStore) -> None:
+async def msg_prof_age(
+    message: Message,
+    state: FSMContext,
+    store: SessionStore,
+    api: Optional[BackendApiClient] = None,
+) -> None:
     session = await store.get(message.from_user.id)
     if _fayda_locked(session):
         if message is not None:
@@ -2038,7 +2153,8 @@ async def msg_prof_age(message: Message, state: FSMContext, store: SessionStore)
         return
     session.profile_draft["age"] = age
     await store.save(session)
-    await _prompt_gender(message, state, lang=lang)
+    if not await _edit_return(message, state, store, api, session, "age"):
+        await _prompt_gender(message, state, lang=lang)
 
 
 @router.callback_query(F.data.startswith("flow:prof:gender:"))
@@ -2198,13 +2314,19 @@ async def msg_prof_salary_custom(message: Message, state: FSMContext, store: Ses
 
 
 @router.callback_query(F.data.startswith("flow:prof:loc:"))
-async def cb_prof_loc(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
+async def cb_prof_loc(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: Optional[BackendApiClient] = None,
+) -> None:
     loc = callback.data.split(":", 3)[-1]
     session = await store.get(callback.from_user.id)
     session.profile_draft["location"] = loc
     await store.save(session)
     if callback.message:
-        await _prompt_skin(callback.message, state, lang=session.language)
+        if not await _edit_return(callback.message, state, store, api, session, "city"):
+            await _prompt_skin(callback.message, state, lang=session.language)
     await callback.answer()
 
 
@@ -2287,28 +2409,53 @@ async def cb_prof_goal(callback: CallbackQuery, state: FSMContext, store: Sessio
     session.profile_draft["goal"] = goal
     await store.save(session)
     if callback.message:
-        # Part 1 (your info) is finished: congratulate, then start Part 2 (partner preferences).
-        lang = session.language
-        done_text = (
-            f"{pe('🎉')} <b>እንኳን ደስ አለዎት! የግል መረጃዎ ተጠናቋል።</b>\n\nአሁን የአጋር ምርጫዎን መምረጥ እንጀምር።"
-            if lang == "am"
-            else f"{pe('🎉')} <b>Congratulations! You've finished your info.</b>\n\nLet's start picking your partner preferences."
-        )
-        start_label = "▶️ የአጋር ምርጫ ጀምር" if lang == "am" else "▶️ Start partner preferences"
-        await rich_answer(
-            callback.message,
-            format_flow_profile_preview(session.profile_draft or {}, lang),
-            reply_markup=_preview_edit_keyboard("profile", lang),
-        )
-        await rich_answer(
-            callback.message,
-            done_text,
-            message_effect_id=EFFECT_CONFETTI,
-            reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[[ibtn(start_label, "flow:pref:start", style="success")]]
-            ),
-        )
+        await _prompt_education(callback.message, state, lang=session.language)
     await callback.answer()
+
+
+@router.callback_query(F.data.startswith("flow:prof:edu:"))
+async def cb_prof_education(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: Optional[BackendApiClient] = None,
+) -> None:
+    """Your own education level (optional: Skip leaves it empty)."""
+    choice = callback.data.split(":")[-1]
+    session = await store.get(callback.from_user.id)
+    if choice.isdigit() and int(choice) < len(EDUCATION_LEVELS):
+        session.profile_draft["education"] = EDUCATION_LEVELS[int(choice)]
+    elif choice == "skip":
+        session.profile_draft.pop("education", None)
+    await store.save(session)
+    if callback.message:
+        if not await _edit_return(callback.message, state, store, api, session, "education"):
+            await _profile_part_done(callback.message, session)
+    await callback.answer()
+
+
+async def _profile_part_done(target: Message, session: UserSession) -> None:
+    """Part 1 (your info) is finished: congratulate, then start Part 2 (partner preferences)."""
+    lang = session.language
+    done_text = (
+        f"{pe('🎉')} <b>እንኳን ደስ አለዎት! የግል መረጃዎ ተጠናቋል።</b>\n\nአሁን የአጋር ምርጫዎን መምረጥ እንጀምር።"
+        if lang == "am"
+        else f"{pe('🎉')} <b>Congratulations! You've finished your info.</b>\n\nLet's start picking your partner preferences."
+    )
+    start_label = "▶️ የአጋር ምርጫ ጀምር" if lang == "am" else "▶️ Start partner preferences"
+    await rich_answer(
+        target,
+        format_flow_profile_preview(session.profile_draft or {}, lang),
+        reply_markup=_preview_edit_keyboard("profile", lang),
+    )
+    await rich_answer(
+        target,
+        done_text,
+        message_effect_id=EFFECT_CONFETTI,
+        reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[[ibtn(start_label, "flow:pref:start", style="success")]]
+        ),
+    )
 
 
 def _preview_edit_keyboard(form: str, lang: str = "en") -> InlineKeyboardMarkup:
@@ -2333,6 +2480,11 @@ async def cb_back(callback: CallbackQuery, state: FSMContext, store: SessionStor
     lang = session.language
     target = callback.message
     if target is None:
+        await callback.answer()
+        return
+    edit_field = (await state.get_data()).get("edit_field")
+    if edit_field:
+        await _edit_return(target, state, store, None, session, str(edit_field))
         await callback.answer()
         return
     if key in ("name", "age", "gender") and _fayda_locked(session):
@@ -2371,6 +2523,8 @@ async def cb_back(callback: CallbackQuery, state: FSMContext, store: SessionStor
         await _prompt_pref_location(target, state, session)
     elif key == "pref_religion":
         await _prompt_pref_religion(target, state, session)
+    elif key == "pref_goal":
+        await _prompt_pref_goal(target, state, session)
     await callback.answer()
 
 
@@ -2406,14 +2560,16 @@ async def cb_pref_start(callback: CallbackQuery, state: FSMContext, store: Sessi
 # ---------------------------------------------------------------------------
 
 @router.callback_query(F.data.startswith("flow:pref:age:"))
-async def cb_pref_age(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
+async def cb_pref_age(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: Optional[BackendApiClient] = None,
+) -> None:
     choice = callback.data.split(":", 3)[-1]
     session = await store.get(callback.from_user.id)
     session.preferences_draft["age_pref"] = choice
-    await store.save(session)
-    if callback.message:
-        await _prompt_pref_physical(callback.message, state, session)
-    await callback.answer()
+    await _pref_step_done(callback, state, store, api, session, "age")
 
 
 def _toggle_pref_item(
@@ -2432,123 +2588,152 @@ def _toggle_pref_item(
     session.preferences_draft[key] = current
 
 
-@router.callback_query(F.data.startswith("flow:pref:phys:"))
-async def cb_pref_phys_toggle(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
+# step -> (preferences key, options, prompt) for the pick-many screens
+_PREF_MULTI: dict[str, tuple[str, tuple[str, ...]]] = {
+    "phys": ("physical", PREF_PHYSICAL_OPTIONS),
+    "work": ("work_money", PREF_WORK_MONEY_OPTIONS),
+    "loc": ("locations", PREF_LOCATION_OPTIONS),
+    "rel": ("religions", PREF_RELIGION_OPTIONS),
+    "goal": ("goals", PREF_GOAL_OPTIONS),
+    "edu": ("educations", PREF_EDUCATION_OPTIONS),
+    "sens": ("sensitive", PREF_SENSITIVE_OPTIONS),
+}
+_PREF_MULTI_STEP: dict[str, str] = {
+    "phys": "physical",
+    "work": "work",
+    "loc": "location",
+    "rel": "religion",
+    "goal": "goal",
+    "edu": "education",
+    "sens": "sensitive",
+}
+_PREF_PROMPTS = {
+    "physical": lambda *a, **k: _prompt_pref_physical(*a, **k),
+    "work": lambda *a, **k: _prompt_pref_work_money(*a, **k),
+    "location": lambda *a, **k: _prompt_pref_location(*a, **k),
+    "religion": lambda *a, **k: _prompt_pref_religion(*a, **k),
+    "goal": lambda *a, **k: _prompt_pref_goal(*a, **k),
+    "education": lambda *a, **k: _prompt_pref_education(*a, **k),
+    "sensitive": lambda *a, **k: _prompt_pref_sensitive(*a, **k),
+}
+# What Skip clears for each step (no filter for that type).
+_PREF_SKIP_CLEARS: dict[str, dict[str, Any]] = {
+    "age": {"age_pref": "Any"},
+    "location": {"locations": []},
+    "religion": {"religions": []},
+    "goal": {"goals": []},
+    "education": {"educations": []},
+    "physical": {"physical": []},
+    "work": {"work_money": []},
+    "sensitive": {"sensitive": [], "sensitive_enabled": False},
+}
+
+
+@router.callback_query(
+    F.data.regexp(r"^flow:pref:(phys|work|loc|rel|goal|edu|sens):\d+$")
+)
+async def cb_pref_toggle(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
+    """Tick / untick one option on a pick-many preference screen."""
+    _, _, short, idx = callback.data.split(":")
+    key, options = _PREF_MULTI[short]
     session = await store.get(callback.from_user.id)
-    _toggle_pref_item(session, "physical", PREF_PHYSICAL_OPTIONS, callback.data.split(":")[-1])
+    if not idx.isdigit() or int(idx) >= len(options):
+        await callback.answer()
+        return
+    _toggle_pref_item(session, key, options, idx)
+    if short == "sens":
+        session.preferences_draft["sensitive_enabled"] = bool(session.preferences_draft.get("sensitive"))
     await store.save(session)
     if callback.message:
-        await _prompt_pref_physical(callback.message, state, session, edit_in_place=True)
+        await _PREF_PROMPTS[_PREF_MULTI_STEP[short]](callback.message, state, session, edit_in_place=True)
     await callback.answer()
 
 
-@router.callback_query(F.data == "flow:pref:phys_next")
-async def cb_pref_phys_next(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
+@router.callback_query(
+    F.data.in_(
+        {
+            "flow:pref:phys_next",
+            "flow:pref:work_next",
+            "flow:pref:loc_next",
+            "flow:pref:rel_next",
+            "flow:pref:goal_next",
+            "flow:pref:sens_next",
+        }
+    )
+)
+async def cb_pref_next(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: Optional[BackendApiClient] = None,
+) -> None:
+    """Next on a pick-many screen. Nothing ticked means "any" for that type."""
+    short = callback.data.split(":")[-1].removesuffix("_next")
     session = await store.get(callback.from_user.id)
-    if not (session.preferences_draft or {}).get("physical"):
-        await callback.answer(
-            "እባክዎ ቢያንስ አንድ የሰውነት ምርጫ ይምረጡ።"
-            if session.language == "am"
-            else "Please select at least one physical preference.",
-            show_alert=True,
-        )
+    await _pref_step_done(callback, state, store, api, session, _PREF_MULTI_STEP[short])
+
+
+@router.callback_query(F.data.startswith("flow:pref:skip:"))
+async def cb_pref_skip(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: Optional[BackendApiClient] = None,
+) -> None:
+    step = callback.data.split(":")[-1]
+    if step not in _PREF_SKIP_CLEARS:
+        await callback.answer()
+        return
+    session = await store.get(callback.from_user.id)
+    session.preferences_draft.update(_PREF_SKIP_CLEARS[step])
+    await _pref_step_done(callback, state, store, api, session, step)
+
+
+async def _pref_step_done(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: Optional[BackendApiClient],
+    session: UserSession,
+    step: str,
+) -> None:
+    """Save one preference step, then go to the next one (or back to the edit menu)."""
+    await store.save(session)
+    target = callback.message
+    if target is None:
+        await callback.answer()
+        return
+    if await _edit_return(target, state, store, api, session, f"pref:{step}"):
+        await callback.answer("✅")
         return
     await callback.answer()
-    if callback.message:
-        await _prompt_pref_work_money(callback.message, state, session)
-
-
-@router.callback_query(F.data.startswith("flow:pref:work:"))
-async def cb_pref_work_toggle(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
-    session = await store.get(callback.from_user.id)
-    _toggle_pref_item(session, "work_money", PREF_WORK_MONEY_OPTIONS, callback.data.split(":")[-1])
-    await store.save(session)
-    if callback.message:
-        await _prompt_pref_work_money(callback.message, state, session, edit_in_place=True)
-    await callback.answer()
-
-
-@router.callback_query(F.data == "flow:pref:work_next")
-async def cb_pref_work_next(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
-    session = await store.get(callback.from_user.id)
-    if not (session.preferences_draft or {}).get("work_money"):
-        await callback.answer(
-            "እባክዎ ቢያንስ አንድ የስራ/ገቢ ምርጫ ይምረጡ።"
-            if session.language == "am"
-            else "Please select at least one work/money option.",
-            show_alert=True,
-        )
+    if step in _PREF_STEPS and _PREF_STEPS.index(step) + 1 < len(_PREF_STEPS):
+        await _prompt_pref_step(_PREF_STEPS[_PREF_STEPS.index(step) + 1], target, state, session)
         return
-    await callback.answer()
-    if callback.message:
-        await _prompt_pref_location(callback.message, state, session)
+    await _finish_prefs(target, state, store, api, session)
 
 
-@router.callback_query(F.data.startswith("flow:pref:loc:"))
-async def cb_pref_loc_toggle(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
-    session = await store.get(callback.from_user.id)
-    _toggle_pref_item(session, "locations", PREF_LOCATION_OPTIONS, callback.data.split(":")[-1])
+async def _finish_prefs(
+    target: Message,
+    state: FSMContext,
+    store: SessionStore,
+    api: Optional[BackendApiClient],
+    session: UserSession,
+) -> None:
+    """All preference screens answered or skipped -> preview, Terms, Bio, Congrats, Main menu."""
+    lang = session.language
+    prefs = session.preferences_draft
+    prefs["sensitive_enabled"] = bool(prefs.get("sensitive"))
     await store.save(session)
-    if callback.message:
-        await _prompt_pref_location(callback.message, state, session, edit_in_place=True)
-    await callback.answer()
-
-
-@router.callback_query(F.data == "flow:pref:loc_next")
-async def cb_pref_loc_next(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
-    session = await store.get(callback.from_user.id)
-    if not (session.preferences_draft or {}).get("locations"):
-        await callback.answer(
-            "እባክዎ ቢያንስ አንድ አካባቢ ይምረጡ።"
-            if session.language == "am"
-            else "Please select at least one location.",
-            show_alert=True,
-        )
-        return
-    # Partner goal follows the user's own relationship goal, so that step is skipped.
-    own_goal = (session.profile_draft or {}).get("goal")
-    session.preferences_draft["goals"] = [own_goal] if own_goal else []
-    await store.save(session)
-    await callback.answer()
-    if callback.message:
-        await _prompt_pref_religion(callback.message, state, session)
-
-
-@router.callback_query(F.data.startswith("flow:pref:rel:"))
-async def cb_pref_rel_toggle(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
-    session = await store.get(callback.from_user.id)
-    _toggle_pref_item(session, "religions", PREF_RELIGION_OPTIONS, callback.data.split(":")[-1])
-    await store.save(session)
-    if callback.message:
-        await _prompt_pref_religion(callback.message, state, session, edit_in_place=True)
-    await callback.answer()
-
-
-@router.callback_query(F.data == "flow:pref:rel_next")
-async def cb_pref_rel_next(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
-    session = await store.get(callback.from_user.id)
-    if not (session.preferences_draft or {}).get("religions"):
-        await callback.answer(
-            "እባክዎ መጀመሪያ ቢያንስ አንድ ሃይማኖት ይምረጡ።"
-            if session.language == "am"
-            else "Please select at least one religion first.",
-            show_alert=True,
-        )
-        return
-    await callback.answer()
-    if callback.message:
-        await _prompt_pref_sensitive(callback.message, state, session)
-
-
-@router.callback_query(F.data.startswith("flow:pref:sens:"))
-async def cb_pref_sens_item(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
-    session = await store.get(callback.from_user.id)
-    _toggle_pref_item(session, "sensitive", PREF_SENSITIVE_OPTIONS, callback.data.split(":")[-1])
-    session.preferences_draft["sensitive_enabled"] = bool(session.preferences_draft.get("sensitive"))
-    await store.save(session)
-    if callback.message:
-        await _prompt_pref_sensitive(callback.message, state, session, edit_in_place=True)
-    await callback.answer()
+    await rich_answer(
+        target,
+        format_flow_prefs_preview(session.preferences_draft or {}, lang),
+        reply_markup=_preview_edit_keyboard("pref", lang),
+    )
+    if api is not None:
+        await asyncio.gather(_prompt_terms(target, state, session), _sync_profile_and_prefs(session, api))
+    else:
+        await _prompt_terms(target, state, session)
 
 
 @router.callback_query(F.data == "flow:pref:done")
@@ -2558,41 +2743,9 @@ async def cb_pref_done(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
-    """Image 1 flow: Match preferences done -> Terms, Bio, Congrats -> Main menu."""
+    """Done on the last preference screen (education)."""
     session = await _ensure_backend_session(callback, store, api)
-    lang = session.language
-    prefs = session.preferences_draft or {}
-    if not prefs.get("religions"):
-        await callback.answer(
-            "እባክዎ ቢያንስ አንድ የሃይማኖት ምርጫ ይምረጡ።"
-            if lang == "am"
-            else "Please select at least one religion option.",
-            show_alert=True,
-        )
-        return
-    if not prefs.get("sensitive"):
-        await callback.answer(
-            "እባክዎ ቢያንስ አንድ የአጋር ሁኔታ ምርጫ ይምረጡ።"
-            if lang == "am"
-            else "Please select at least one background option.",
-            show_alert=True,
-        )
-        return
-    session.preferences_draft["sensitive_enabled"] = True
-    await store.save(session)
-    await callback.answer("ምርጫዎች ተቀምጠዋል" if lang == "am" else "Preferences saved")
-    if callback.message:
-        await rich_answer(
-            callback.message,
-            format_flow_prefs_preview(session.preferences_draft or {}, lang),
-            reply_markup=_preview_edit_keyboard("pref", lang),
-        )
-        await asyncio.gather(
-            _prompt_terms(callback.message, state, session),
-            _sync_profile_and_prefs(session, api),
-        )
-    else:
-        await _sync_profile_and_prefs(session, api)
+    await _pref_step_done(callback, state, store, api, session, "education")
 
 
 # ---------------------------------------------------------------------------
@@ -2646,6 +2799,8 @@ async def msg_bio(
         return
     session.profile_draft["bio"] = bio
     await store.save(session)
+    if await _edit_return(message, state, store, api, session, "bio"):
+        return
     await _finish_onboarding_congrats_and_home(message, state, store, api, session)
 
 
@@ -2667,6 +2822,8 @@ async def cb_bio_finish(
         return
     await callback.answer()
     if callback.message:
+        if await _edit_return(callback.message, state, store, api, session, "bio"):
+            return
         await _finish_onboarding_congrats_and_home(callback.message, state, store, api, session)
 
 
@@ -2903,11 +3060,24 @@ async def send_interest(
     try:
         res = await api.create_connection_request(session, target_id)
     except ApiError as exc:
+        if exc.code == "INSUFFICIENT_COINS":
+            from .wallet import prompt_low_balance
+
+            setattr(callback, "_failed", True)
+            await prompt_low_balance(callback, session, exc.payload)
+            await store.save(session)
+            return
         if exc.is_verification_required and session.is_verified:
             await _ensure_synced_to_backend(session, api)
             try:
                 res = await api.create_connection_request(session, target_id)
             except ApiError as retry_exc:
+                if retry_exc.code == "INSUFFICIENT_COINS":
+                    from .wallet import prompt_low_balance
+
+                    setattr(callback, "_failed", True)
+                    await prompt_low_balance(callback, session, retry_exc.payload)
+                    return
                 if retry_exc.code == "BACKEND_UNAVAILABLE":
                     offline_fallback = True
                 else:
@@ -3290,6 +3460,78 @@ async def cb_flow_photo_perm_decline(
     await callback.answer("ተከልክሏል" if lang == "am" else "Declined")
 
 
+# ---------------------------------------------------------------------------
+# Edit Profile: a menu of fields; each button edits only that field, saves,
+# and comes back here. The registration form is never restarted.
+# ---------------------------------------------------------------------------
+
+def _edit_menu_text(session: UserSession, *, saved: bool = False) -> str:
+    lang = session.language
+    d = session.profile_draft or {}
+    has_photo = bool(session.photo_file_id or session.photo_url)
+    bio = str(d.get("bio") or "")
+    bio_short = escape(bio[:60] + ("…" if len(bio) > 60 else "")) if bio else "—"
+    edu = d.get("education")
+    rows_am = [
+        f"• <b>ፎቶ:</b> {'✅' if has_photo else '—'}",
+        f"• <b>መግለጫ:</b> {bio_short}",
+        f"• <b>ዕድሜ:</b> {escape(str(d.get('age') or '—'))}",
+        f"• <b>ከተማ:</b> {escape(tr_label(str(d.get('location') or '—'), 'am'))}",
+        f"• <b>ትምህርት:</b> {escape(tr_label(str(edu), 'am')) if edu else '—'}",
+    ]
+    rows_en = [
+        f"• <b>Photo:</b> {'✅' if has_photo else '—'}",
+        f"• <b>Bio:</b> {bio_short}",
+        f"• <b>Age:</b> {escape(str(d.get('age') or '—'))}",
+        f"• <b>City:</b> {escape(str(d.get('location') or '—'))}",
+        f"• <b>Education:</b> {escape(str(edu)) if edu else '—'}",
+    ]
+    if lang == "am":
+        head = ("✅ <b>ተቀምጧል!</b>\n\n" if saved else "") + "✏️ <b>መገለጫ ያስተካክሉ</b>\n\nመቀየር የሚፈልጉትን ይምረጡ:\n\n"
+        return head + "\n".join(rows_am)
+    head = ("✅ <b>Saved!</b>\n\n" if saved else "") + "✏️ <b>Edit Profile</b>\n\nChoose what to change:\n\n"
+    return head + "\n".join(rows_en)
+
+
+async def _send_edit_menu(target: Message, session: UserSession, *, saved: bool = False) -> None:
+    await rich_answer(
+        target,
+        _edit_menu_text(session, saved=saved),
+        reply_markup=edit_profile_menu_keyboard(session.language, age_locked=_fayda_locked(session)),
+    )
+
+
+async def _send_edit_prefs_menu(target: Message, session: UserSession, *, saved: bool = False) -> None:
+    lang = session.language
+    text = format_flow_prefs_preview(session.preferences_draft or {}, lang)
+    head = ("✅ <b>ተቀምጧል!</b>\n\n" if lang == "am" else "✅ <b>Saved!</b>\n\n") if saved else ""
+    hint = "\n\nመቀየር የሚፈልጉትን ምርጫ ይምረጡ:" if lang == "am" else "\n\nChoose a preference to change:"
+    await rich_answer(target, head + text + hint, reply_markup=edit_prefs_menu_keyboard(lang))
+
+
+async def _edit_return(
+    target: Message,
+    state: FSMContext,
+    store: SessionStore,
+    api: Optional[BackendApiClient],
+    session: UserSession,
+    field: str,
+) -> bool:
+    """If this answer came from the Edit Profile menu, save it and go back to that menu."""
+    data = await state.get_data()
+    if data.get("edit_field") != field:
+        return False
+    await state.clear()
+    await store.save(session)
+    if api is not None:
+        await _sync_profile_and_prefs(session, api)
+    if field.startswith("pref:"):
+        await _send_edit_prefs_menu(target, session, saved=True)
+    else:
+        await _send_edit_menu(target, session, saved=True)
+    return True
+
+
 @router.callback_query(F.data == "flow:edit_profile")
 async def cb_edit_profile(
     callback: CallbackQuery,
@@ -3298,9 +3540,66 @@ async def cb_edit_profile(
 ) -> None:
     await callback.answer()
     session = await store.get(callback.from_user.id)
-    await state.update_data(editing_profile=True)
+    await state.clear()
     if callback.message:
-        await _prompt_profile_photo(callback.message, state, session, onboarding_mode=True)
+        await _send_edit_menu(callback.message, session)
+
+
+@router.callback_query(F.data == "flow:ed:prefs")
+async def cb_edit_prefs_menu(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
+    await callback.answer()
+    session = await store.get(callback.from_user.id)
+    await state.clear()
+    if callback.message:
+        await _send_edit_prefs_menu(callback.message, session)
+
+
+@router.callback_query(F.data.startswith("flow:ed:pref:"))
+async def cb_edit_one_pref(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
+    step = callback.data.split(":")[-1]
+    session = await store.get(callback.from_user.id)
+    if step not in _PREF_SKIP_CLEARS or callback.message is None:
+        await callback.answer()
+        return
+    await callback.answer()
+    await state.clear()
+    await state.update_data(edit_field=f"pref:{step}")
+    await _prompt_pref_step(step, callback.message, state, session)
+
+
+@router.callback_query(F.data.in_({"flow:ed:photo", "flow:ed:bio", "flow:ed:age", "flow:ed:city", "flow:ed:edu"}))
+async def cb_edit_one_field(callback: CallbackQuery, state: FSMContext, store: SessionStore) -> None:
+    field = callback.data.split(":")[-1]
+    session = await store.get(callback.from_user.id)
+    lang = session.language
+    if field == "age" and _fayda_locked(session):
+        await callback.answer(
+            "ዕድሜዎ ከተረጋገጠው የፋይዳ መታወቂያዎ የመጣ ስለሆነ መቀየር አይቻልም።"
+            if lang == "am"
+            else "Your age comes from your verified Fayda ID, so it can't be changed.",
+            show_alert=True,
+        )
+        return
+    await callback.answer()
+    target = callback.message
+    if target is None:
+        return
+    await state.clear()
+    if field == "photo":
+        await state.update_data(edit_field="photo")
+        await _prompt_profile_photo(target, state, session, onboarding_mode=False)
+    elif field == "bio":
+        await state.update_data(edit_field="bio")
+        await _prompt_bio(target, state, session)
+    elif field == "age":
+        await state.update_data(edit_field="age")
+        await _prompt_age(target, state, lang=lang)
+    elif field == "city":
+        await state.update_data(edit_field="city")
+        await _prompt_location(target, state, lang=lang)
+    else:
+        await state.update_data(edit_field="education")
+        await _prompt_education(target, state, lang=lang)
 
 
 @router.callback_query(F.data == "flow:settings")

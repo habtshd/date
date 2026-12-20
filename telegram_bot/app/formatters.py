@@ -965,6 +965,7 @@ def format_flow_profile_preview(draft: dict[str, Any], lang: str = "en") -> str:
         ("height", "ቁመት", "Height"),
         ("body", "የሰውነት ይዘት", "Body"),
         ("goal", "የግንኙነት ዓላማ", "Goal"),
+        ("education", "ትምህርት", "Education"),
     ]
     am = lang == "am"
     title = "<b>📋 የመገለጫዎ ማጠቃለያ</b>" if am else "<b>📋 Your profile summary</b>"
@@ -978,11 +979,13 @@ def format_flow_profile_preview(draft: dict[str, Any], lang: str = "en") -> str:
 def format_flow_prefs_preview(prefs: dict[str, Any], lang: str = "en") -> str:
     """Preview of the partner-preference form, shown before the terms step."""
     rows = [
-        ("age_pref", "ዕድሜ", "Age"),
+        ("age_pref", "የዕድሜ ክልል", "Age range"),
+        ("locations", "ከተማ/አካባቢ", "City / area"),
+        ("religions", "ሃይማኖት", "Religion"),
+        ("goals", "የግንኙነት ዓላማ", "Relationship goal"),
+        ("educations", "ትምህርት", "Education"),
         ("physical", "አካላዊ ሁኔታ", "Physical"),
         ("work_money", "ስራ/ገቢ", "Work/money"),
-        ("locations", "አካባቢ", "Locations"),
-        ("religions", "ሃይማኖት", "Religion"),
         ("sensitive", "የአጋር ሁኔታ", "Background"),
     ]
     am = lang == "am"

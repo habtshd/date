@@ -331,6 +331,11 @@ async def cb_conn_request(
         )
         await callback.answer("Interest sent! ❤️", show_alert=False)
     except ApiError as exc:
+        if exc.code == "INSUFFICIENT_COINS":
+            from .wallet import prompt_low_balance
+
+            await prompt_low_balance(callback, session, exc.payload)
+            return
         await handle_api_error(callback, exc, store)
 
 

@@ -221,8 +221,18 @@ def receipt_too_old(paid_on: str, now: Optional[datetime] = None) -> bool:
     return not any(now - MAX_RECEIPT_AGE <= when <= now + timedelta(days=1) for when in dates)
 
 
-def check_details(details: ReceiptDetails, now: Optional[datetime] = None) -> VerificationResult:
-    """Check receiver account and amount against our accounts and the fee."""
+def check_details(
+    details: ReceiptDetails,
+    now: Optional[datetime] = None,
+    *,
+    expected_amount: Optional[float] = None,
+) -> VerificationResult:
+    """Check receiver account and amount against our accounts and the fee.
+
+    ``expected_amount``: the exact amount this payment must be (default: the connection fee;
+    coin top-ups pass their package price).
+    """
+    fee = CONNECTION_FEE_ETB if expected_amount is None else float(expected_amount)
     if receipt_too_old(details.paid_on, now):
         return VerificationResult(
             False,
@@ -257,10 +267,10 @@ def check_details(details: ReceiptDetails, now: Optional[datetime] = None) -> Ve
         )
     if details.amount is None:
         return VerificationResult(False, "The amount on this receipt couldn't be read.", details, account)
-    if abs(details.amount - CONNECTION_FEE_ETB) > 0.005:
+    if abs(details.amount - fee) > 0.005:
         return VerificationResult(
             False,
-            f"The amount paid is {details.amount:.2f} ETB, but the fee is exactly {CONNECTION_FEE_ETB:.0f} ETB.",
+            f"The amount paid is {details.amount:.2f} ETB, but the fee is exactly {fee:.0f} ETB.",
             details,
             account,
         )
@@ -500,6 +510,7 @@ async def verify_receipt(
     typed_reference: Optional[str] = None,
     *,
     client: Optional[httpx.AsyncClient] = None,
+    expected_amount: Optional[float] = None,
 ) -> VerificationResult:
     """Open the official receipt and check the receiver account and amount."""
     own_client = client is None
@@ -522,7 +533,7 @@ async def verify_receipt(
             except (httpx.HTTPError, ValueError) as exc:
                 logger.warning("Receipt lookup via %s failed: %s", name, exc)
                 continue
-            return check_details(details)
+            return check_details(details, expected_amount=expected_amount)
         if reached_bank:
             return VerificationResult(False, "The bank couldn't find a payment with this reference.")
         return VerificationResult(False, "We couldn't reach the bank to check this receipt right now.")

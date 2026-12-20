@@ -28,6 +28,8 @@ from .constants import (
     POST_CATEGORY_ICONS,
     PREF_AGE_OPTIONS,
     PREF_GOAL_OPTIONS,
+    PREF_EDUCATION_OPTIONS,
+    EDUCATION_LEVELS,
     PREF_LOCATION_OPTIONS,
     PREF_PHYSICAL_OPTIONS,
     PREF_RELIGION_OPTIONS,
@@ -955,26 +957,31 @@ def flow_goal_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def pref_skip_button(step: str, lang: str = "en") -> InlineKeyboardButton:
+    """Skip a partner-preference question (no filter for that type)."""
+    return ibtn(tr_label("Skip ⏭", lang), f"flow:pref:skip:{step}")
+
+
 def flow_pref_age_keyboard(selected: str = "", lang: str = "en") -> InlineKeyboardMarkup:
-    rows = [
-        [
-            ibtn(
-                f"{'✅ ' if selected == opt else ''}{tr_label(opt, lang)}",
-                f"flow:pref:age:{opt}",
-                style="success" if selected == opt else None,
-            )
-        ]
+    """Partner age range: pick one, or Skip."""
+    buttons = [
+        ibtn(
+            f"{'✅ ' if selected == opt else ''}{tr_label(opt, lang)}",
+            f"flow:pref:age:{opt}",
+            style="success" if selected == opt else None,
+        )
         for opt in PREF_AGE_OPTIONS
     ]
+    rows = [buttons[i : i + 3] for i in range(0, len(buttons), 3)]
+    rows.append([pref_skip_button("age", lang)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 _PREF_PREV: dict[str, str] = {
-    "flow:pref:phys": "pref_age",
-    "flow:pref:work": "pref_physical",
-    "flow:pref:loc": "pref_work",
+    "flow:pref:loc": "pref_age",
     "flow:pref:rel": "pref_location",
-    "flow:pref:sens": "pref_religion",
+    "flow:pref:goal": "pref_religion",
+    "flow:pref:edu": "pref_goal",
 }
 
 
@@ -989,6 +996,7 @@ def _build_multi_pref_keyboard(
     extra_rows: list[list[InlineKeyboardButton]] | None = None,
     lang: str = "en",
     am_overrides: dict[str, str] | None = None,
+    skip_step: str | None = None,
 ) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for i in range(0, len(options), cols):
@@ -1008,7 +1016,10 @@ def _build_multi_pref_keyboard(
     prev = _PREF_PREV.get(prefix)
     if prev:
         rows.append([back_button(prev)])
-    rows.append([ibtn(tr_label(next_label, lang), next_cb, style="primary")])
+    last = [ibtn(tr_label(next_label, lang), next_cb, style="primary")]
+    if skip_step:
+        last.insert(0, pref_skip_button(skip_step, lang))
+    rows.append(last)
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -1056,6 +1067,7 @@ def flow_pref_physical_keyboard(
         "flow:pref:phys_next",
         cols=2,
         lang=lang,
+        skip_step="physical",
         am_overrides=_partner_overrides(user_gender),
     )
 
@@ -1070,6 +1082,7 @@ def flow_pref_work_money_keyboard(
         "flow:pref:work_next",
         cols=2,
         lang=lang,
+        skip_step="work",
         am_overrides=_partner_overrides(user_gender),
     )
 
@@ -1082,6 +1095,7 @@ def flow_pref_location_keyboard(selected: set[str], lang: str = "en") -> InlineK
         "flow:pref:loc_next",
         cols=3,
         lang=lang,
+        skip_step="location",
     )
 
 
@@ -1093,6 +1107,7 @@ def flow_pref_goal_keyboard(selected: set[str], lang: str = "en") -> InlineKeybo
         "flow:pref:goal_next",
         cols=2,
         lang=lang,
+        skip_step="goal",
     )
 
 
@@ -1104,6 +1119,7 @@ def flow_pref_religion_keyboard(selected: set[str], lang: str = "en") -> InlineK
         "flow:pref:rel_next",
         cols=2,
         lang=lang,
+        skip_step="religion",
     )
 
 
@@ -1114,12 +1130,78 @@ def flow_pref_sensitive_keyboard(
         PREF_SENSITIVE_OPTIONS,
         selected,
         "flow:pref:sens",
+        "flow:pref:sens_next",
+        cols=2,
+        next_label="Done ✅",
+        lang=lang,
+        skip_step="sensitive",
+        am_overrides=_partner_overrides(user_gender),
+    )
+
+
+def flow_pref_education_keyboard(selected: set[str], lang: str = "en") -> InlineKeyboardMarkup:
+    return _build_multi_pref_keyboard(
+        PREF_EDUCATION_OPTIONS,
+        selected,
+        "flow:pref:edu",
         "flow:pref:done",
         cols=2,
         next_label="Done ✅",
         lang=lang,
-        am_overrides=_partner_overrides(user_gender),
+        skip_step="education",
     )
+
+
+def flow_education_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
+    """Your own education level (optional)."""
+    rows = [
+        [ibtn(tr_label(e, lang), f"flow:prof:edu:{i}", emoji="🎓") for i, e in enumerate(EDUCATION_LEVELS[j : j + 2], start=j)]
+        for j in range(0, len(EDUCATION_LEVELS), 2)
+    ]
+    rows.append([ibtn(tr_label("Skip ⏭", lang), "flow:prof:edu:skip")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def edit_profile_menu_keyboard(lang: str = "en", *, age_locked: bool = False) -> InlineKeyboardMarkup:
+    """Edit Profile: one button per field; each edits only that field."""
+    age_label = tr_label("Age", lang) + (" 🔒" if age_locked else "")
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                ibtn(tr_label("Photo", lang), "flow:ed:photo", emoji="📸"),
+                ibtn(tr_label("Bio", lang), "flow:ed:bio", emoji="📝"),
+            ],
+            [
+                ibtn(age_label, "flow:ed:age", emoji="🎂"),
+                ibtn(tr_label("City", lang), "flow:ed:city", emoji="📍"),
+            ],
+            [
+                ibtn(tr_label("Education", lang), "flow:ed:edu", emoji="🎓"),
+                ibtn(tr_label("Preferences", lang), "flow:ed:prefs", emoji="💞", style="primary"),
+            ],
+            [ibtn(tr_label("Home", lang), "flow:home", emoji="🏠")],
+        ]
+    )
+
+
+EDIT_PREF_FIELDS: tuple[tuple[str, str, str], ...] = (
+    ("age", "Age range", "🎂"),
+    ("location", "Location", "📍"),
+    ("religion", "Religion", "⛪"),
+    ("goal", "Relationship goal", "🎯"),
+    ("education", "Education", "🎓"),
+    ("physical", "Physical", "📏"),
+    ("work", "Work & money", "💼"),
+    ("sensitive", "Background", "✨"),
+)
+
+
+def edit_prefs_menu_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
+    """Preferences sub-menu: one button per preference."""
+    buttons = [ibtn(tr_label(label, lang), f"flow:ed:pref:{step}", emoji=emoji) for step, label, emoji in EDIT_PREF_FIELDS]
+    rows = [buttons[i : i + 2] for i in range(0, len(buttons), 2)]
+    rows.append([ibtn(tr_label("Back", lang), "flow:edit_profile", emoji="⬅️")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def flow_terms_keyboard(show_agree: bool = True, lang: str = "en") -> InlineKeyboardMarkup:
@@ -1179,7 +1261,7 @@ def flow_main_menu_keyboard(
                 ibtn(tr_label("Edit Profile", lang), "flow:edit_profile", emoji="✏️"),
                 ibtn(tr_label("Settings", lang), "flow:settings", emoji="⚙️"),
             ],
-            [verify_btn],
+            [verify_btn, ibtn(tr_label("Wallet", lang), "wallet:open", emoji="🪙")],
         ]
     )
 

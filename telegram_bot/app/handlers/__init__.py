@@ -17,6 +17,7 @@ from .posts import router as posts_router
 from .safety import router as safety_router
 from .settings import router as settings_router
 from .verification import router as verification_router
+from .wallet import router as wallet_router
 from .helpers import (
     AutoDeleteMenuMiddleware,
     PRESERVE_CALLBACK_KEYWORDS,
@@ -38,6 +39,7 @@ def register_routers(dp: Dispatcher) -> None:
     dp.include_router(games_router)
     dp.include_router(matches_router)
     dp.include_router(payments_router)
+    dp.include_router(wallet_router)
     dp.include_router(posts_router)
     dp.include_router(safety_router)
     dp.include_router(notifications_router)

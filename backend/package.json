@@ -14,7 +14,7 @@
     "prisma:seed": "tsx prisma/seed.ts",
     "test": "tsx tests/index.ts",
     "lint": "tsc --noEmit",
-    "test:standalone": "node test-standalone/credits.test.js"
+    "test:standalone": "node test-standalone/credits.test.js && node test-standalone/wallet.test.js"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

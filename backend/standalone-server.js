@@ -93,6 +93,8 @@ const state = {
   feedPhotoKeys: new Map(), // photo key -> id
   photoPrivacy: new Map(),
   notifications: new Map(),
+  walletTx: new Map(), // userId -> [{ id, userId, delta, balance, type, meta, createdAt }]
+  gameAnswers: new Map(), // userId -> { questionId: 'a' | 'b' }
 };
 
 function calculateAgeFromDob(dobStr) {
@@ -279,6 +281,8 @@ function saveLocalDbNow() {
       blocks: Array.from(state.blocks.entries()).map(([k, s]) => [k, Array.from(s)]),
       reports: state.reports,
       likes: Array.from(state.likes),
+      walletTx: Array.from(state.walletTx.entries()),
+      gameAnswers: Array.from(state.gameAnswers.entries()),
       posts,
     };
     const tmp = `${LOCAL_DB_PATH}.tmp`;
@@ -321,6 +325,8 @@ function loadLocalDb() {
     loadMap(data.connectionRequests, state.connectionRequests);
     loadMap(data.payments, state.payments);
     loadMap(data.notifications, state.notifications);
+    loadMap(data.walletTx, state.walletTx);
+    loadMap(data.gameAnswers, state.gameAnswers);
     if (Array.isArray(data.blocks)) {
       for (const [k, list] of data.blocks) {
         if (k !== undefined) state.blocks.set(k, new Set(Array.isArray(list) ? list : []));
@@ -385,6 +391,9 @@ app.get('/health', async (req, res) => {
 
 // Telegram Instant View / Mini App HTML5 Game
 app.get(['/game', '/games'], (req, res) => {
+  res.sendFile(path.resolve(__dirname, 'public', 'agar-game.html'));
+});
+app.get('/game/arcade', (req, res) => {
   res.sendFile(path.resolve(__dirname, 'public', 'game.html'));
 });
 
@@ -806,6 +815,7 @@ app.get(['/api/v1/users/me', '/api/v1/auth/me'], async (req, res) => {
     ? { ...user, faydaGender: lockedGender, gender: lockedGender }
     : { ...user };
   responseUser.connectionCredits = Number(user.connectionCredits) || 0;
+  responseUser.coins = walletBalance(user.id);
 
   res.json(responseUser);
 });
@@ -1644,6 +1654,10 @@ function evaluateCandidateMatch(viewerProfile, viewerPrefs, candidate) {
 
   // Type 1: Age (pick one: Above my age, Under my age, Any)
   const agePref = norm(viewerPrefs?.agePref || viewerPrefs?.age_pref);
+  const ageRange = agePref.match(/^(\d{2})\s*-\s*(\d{2,3})$/);
+  const agePlus = agePref.match(/^(\d{2})\s*\+$/);
+  if (ageRange && (candAge < Number(ageRange[1]) || candAge > Number(ageRange[2]))) return { matched: false, score: 0 };
+  if (agePlus && candAge < Number(agePlus[1])) return { matched: false, score: 0 };
   if (agePref && agePref !== 'any') {
     const myAge = Number(viewerProfile?.age);
     if (Number.isFinite(myAge)) {
@@ -1708,9 +1722,14 @@ function evaluateCandidateMatch(viewerProfile, viewerPrefs, candidate) {
   const goalList = Array.isArray(viewerPrefs?.goals) ? viewerPrefs.goals.map(norm).filter(Boolean) : [];
   if (goalList.length > 0) {
     const candGoal = norm(candidate?.goal || candidate?.relationshipGoal);
+    const goalAliases = {
+      marriage: ['marriage', 'long term'],
+      dating: ['dating', 'partner', 'long term'],
+      friendship: ['friendship', 'friends'],
+    };
     const ok = goalList.some((opt) => {
       if (opt === 'available for all' || candGoal === 'available for all') return Boolean(candGoal);
-      return candGoal === opt;
+      return candGoal === opt || (goalAliases[opt] || []).includes(candGoal);
     });
     if (!ok) return { matched: false, score: 0 };
   }
@@ -1720,6 +1739,13 @@ function evaluateCandidateMatch(viewerProfile, viewerPrefs, candidate) {
   if (relList.length > 0) {
     const candRel = norm(candidate?.religion);
     if (!relList.includes(candRel)) return { matched: false, score: 0 };
+  }
+
+  // Education (pick many). Members who haven't set theirs yet aren't filtered out.
+  const eduList = Array.isArray(viewerPrefs?.educations) ? viewerPrefs.educations.map(norm).filter(Boolean) : [];
+  if (eduList.length > 0) {
+    const candEdu = norm(candidate?.education);
+    if (candEdu && !eduList.includes(candEdu)) return { matched: false, score: 0 };
   }
 
   // Type 7: Sensitive (optional, off by default, private)
@@ -1978,6 +2004,269 @@ app.post('/api/v1/passes/:userId', (req, res) => {
 // ============================================================================
 
 // Send Connection / Talk Request (Step 1)
+// ─── Wallet: in-app coins (no cash-out) ─────────────────────────────────────
+// Coins are earned in the Agar game (daily cap) or bought with a verified receipt,
+// and spent on sending interest. Every change is written to the transaction log.
+const INTEREST_COST_COINS = Math.max(0, Number(process.env.INTEREST_COST_COINS || 10));
+const GAME_DAILY_COIN_CAP = Math.max(0, Number(process.env.GAME_DAILY_COIN_CAP || 10));
+const TOPUP_PACKAGES = { 50: 100, 100: 220 }; // ETB -> coins
+const WALLET_TX_KEEP = 300;
+
+function topupPackageList() {
+  return Object.entries(TOPUP_PACKAGES).map(([etb, coins]) => ({ amountEtb: Number(etb), coins }));
+}
+
+function walletBalance(userId) {
+  const user = userId ? state.users.get(userId) : null;
+  return Math.max(0, Math.floor(Number(user?.coins) || 0));
+}
+
+// Days follow Ethiopian time (UTC+3), so the daily cap resets at local midnight.
+function ethiopiaDay(ts = Date.now()) {
+  return new Date(ts + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function recordWalletTx(userId, delta, type, meta = {}) {
+  const user = userId ? state.users.get(userId) : null;
+  if (!user) return null;
+  const amount = Math.trunc(Number(delta) || 0);
+  const balance = walletBalance(userId) + amount;
+  if (balance < 0) return null;
+  user.coins = balance;
+  const tx = {
+    id: `wt-${Date.now()}-${require('crypto').randomBytes(4).toString('hex')}`,
+    userId,
+    delta: amount,
+    balance,
+    type,
+    meta,
+    createdAt: new Date().toISOString(),
+  };
+  const list = state.walletTx.get(userId) || [];
+  list.push(tx);
+  if (list.length > WALLET_TX_KEEP) list.splice(0, list.length - WALLET_TX_KEEP);
+  state.walletTx.set(userId, list);
+  scheduleLocalDbSave();
+  Promise.resolve(neonDb.recordWalletTx?.(tx)).catch((err) => console.error('[WALLET] save failed:', err?.message || err));
+  return tx;
+}
+
+function gameCoinsToday(userId, now = Date.now()) {
+  const day = ethiopiaDay(now);
+  return (state.walletTx.get(userId) || [])
+    .filter((t) => t.type === 'GAME_EARN' && ethiopiaDay(Date.parse(t.createdAt)) === day)
+    .reduce((sum, t) => sum + Math.max(0, t.delta), 0);
+}
+
+function findTopupByReceiptRef(receiptKey) {
+  if (!receiptKey) return null;
+  for (const list of state.walletTx.values()) {
+    for (const tx of list) {
+      if (tx.type === 'TOPUP' && tx.meta?.receiptKey === receiptKey) return tx;
+    }
+  }
+  return null;
+}
+
+function walletSummary(userId) {
+  return {
+    balance: walletBalance(userId),
+    gameCoinsToday: gameCoinsToday(userId),
+    dailyGameCap: GAME_DAILY_COIN_CAP,
+    interestCost: INTEREST_COST_COINS,
+    packages: topupPackageList(),
+    transactions: (state.walletTx.get(userId) || [])
+      .slice(-20)
+      .reverse()
+      .map(({ id, delta, balance, type, createdAt }) => ({ id, delta, balance, type, createdAt })),
+  };
+}
+
+app.get('/api/v1/wallet', (req, res) => {
+  const userId = getAuthUserId(req);
+  if (!userId || !state.users.has(userId)) return res.status(401).json({ success: false, message: 'Unauthorized' });
+  res.json({ success: true, wallet: walletSummary(userId) });
+});
+
+// Coin top-up. Only the bot calls this, after it has read the receipt and checked it was
+// paid to an official account for exactly one package amount.
+app.post('/api/v1/wallet/topup', async (req, res) => {
+  if (rejectUnlessBot(req, res)) return;
+  const userId = getAuthUserId(req);
+  if (!userId || !state.users.has(userId)) return res.status(401).json({ success: false, message: 'Unauthorized' });
+  const amountEtb = Number(req.body?.amountEtb);
+  const coins = TOPUP_PACKAGES[amountEtb];
+  if (!coins) {
+    return res.status(400).json({
+      success: false,
+      error: 'INVALID_PACKAGE',
+      message: 'Top-up must be exactly one of the listed packages.',
+      packages: topupPackageList(),
+    });
+  }
+  const receiptRef = String(req.body?.reference || '').trim();
+  const receiptKey = normalizeReceiptRef(receiptRef);
+  if (!receiptKey) {
+    return res.status(400).json({ success: false, error: 'RECEIPT_REQUIRED', message: 'Please send your payment receipt.' });
+  }
+  if (findTopupByReceiptRef(receiptKey) || findConnectionByReceiptRef(receiptKey) || findPaymentByReceiptRef(receiptKey)) {
+    return res.status(409).json(RECEIPT_ALREADY_USED);
+  }
+  const tx = recordWalletTx(userId, coins, 'TOPUP', {
+    amountEtb,
+    receiptKey,
+    receiptBank: String(req.body?.receiptBank || '').slice(0, 20) || null,
+  });
+  addNotification(userId, {
+    type: 'WALLET_TOPUP',
+    title: 'Coins added',
+    body: `${coins} coins were added to your wallet (${amountEtb} ETB).`,
+    data: { coins, amountEtb },
+  });
+  res.json({ success: true, added: coins, wallet: walletSummary(userId), transaction: tx });
+});
+
+// ─── Agar game (Amharic Mini App) ───────────────────────────────────────────
+app.get('/agar-game', (req, res) => {
+  res.sendFile(path.resolve(__dirname, 'public', 'agar-game.html'));
+});
+
+function findUserByTelegramId(tgId) {
+  const id = String(tgId || '');
+  if (!id) return null;
+  for (const u of state.users.values()) {
+    if (String(u.telegramId || u.telegramUserId || '') === id) return u;
+  }
+  return null;
+}
+
+// The Mini App proves who is playing with Telegram's signed launch data.
+function gamePlayer(req) {
+  const tgUser = verifyTelegramInitData(req.body?.initData);
+  if (!tgUser) return null;
+  return findUserByTelegramId(tgUser.id);
+}
+
+const GAME_ROUND_MIN_SECONDS = { cards: 15, coffee: 20 };
+const GAME_ROUND_COINS = { cards: 2, coffee: 3 };
+const usedGameRounds = new Map(); // nonce -> expiry
+
+function signGameRound(userId, kind, startedAt, nonce) {
+  return require('crypto')
+    .createHmac('sha256', AUTH_TOKEN_SECRET)
+    .update(`game|${userId}|${kind}|${startedAt}|${nonce}`)
+    .digest('base64url');
+}
+
+function playerGender(userId) {
+  const locked = getLockedFaydaGender(userId);
+  if (locked) return locked;
+  const g = String(state.profiles.get(userId)?.gender || '').toUpperCase();
+  return g === 'MALE' || g === 'FEMALE' ? g : null;
+}
+
+app.post('/api/v1/games/agar/session', (req, res) => {
+  const user = gamePlayer(req);
+  if (!user) return res.status(401).json({ success: false, error: 'OPEN_FROM_BOT', message: 'Open the game from the bot.' });
+  const gender = playerGender(user.id);
+  res.json({
+    success: true,
+    player: {
+      name: state.profiles.get(user.id)?.firstName || user.telegramFirstName || '',
+      gender,
+      seeking: oppositeGender(gender),
+      verified: Boolean(user.isVerified),
+    },
+    answers: state.gameAnswers.get(user.id) || {},
+    wallet: walletSummary(user.id),
+  });
+});
+
+app.post('/api/v1/games/agar/answers', (req, res) => {
+  const user = gamePlayer(req);
+  if (!user) return res.status(401).json({ success: false, error: 'OPEN_FROM_BOT' });
+  const incoming = req.body?.answers && typeof req.body.answers === 'object' ? req.body.answers : {};
+  const merged = { ...(state.gameAnswers.get(user.id) || {}) };
+  for (const [qid, ans] of Object.entries(incoming)) {
+    if (/^[a-z0-9_]{1,24}$/.test(qid) && (ans === 'a' || ans === 'b')) merged[qid] = ans;
+  }
+  const keys = Object.keys(merged);
+  if (keys.length > 80) for (const k of keys.slice(0, keys.length - 80)) delete merged[k];
+  state.gameAnswers.set(user.id, merged);
+  scheduleLocalDbSave();
+  Promise.resolve(neonDb.setGameAnswers?.(user.id, merged)).catch(() => {});
+  res.json({ success: true, saved: Object.keys(merged).length });
+});
+
+// Match % with members of the opposite (verified) gender who also fit the player's preferences.
+app.post('/api/v1/games/agar/matches', (req, res) => {
+  const user = gamePlayer(req);
+  if (!user) return res.status(401).json({ success: false, error: 'OPEN_FROM_BOT' });
+  const mine = state.gameAnswers.get(user.id) || {};
+  const seeking = oppositeGender(playerGender(user.id));
+  if (!seeking) return res.json({ success: true, needsGender: true, matches: [] });
+  const viewerProfile = state.profiles.get(user.id) || {};
+  const viewerPrefs = state.preferences.get(user.id) || {};
+  const candidates = filterProfilesByGender(Array.from(state.profiles.values()), seeking, user.id);
+  const matches = [];
+  for (const cand of candidates) {
+    if (!evaluateCandidateMatch(viewerProfile, viewerPrefs, cand).matched) continue;
+    const theirs = state.gameAnswers.get(cand.userId) || {};
+    const common = Object.keys(mine).filter((q) => theirs[q]);
+    if (common.length < 3) continue;
+    const same = common.filter((q) => theirs[q] === mine[q]).length;
+    matches.push({
+      name: cand.firstName || 'አባል',
+      age: Number(cand.age) || null,
+      city: cand.city || cand.location || '',
+      verified: Boolean(state.users.get(cand.userId)?.isVerified),
+      percent: Math.round((100 * same) / common.length),
+      common: common.length,
+    });
+  }
+  matches.sort((a, b) => b.percent - a.percent || b.common - a.common);
+  res.json({ success: true, matches: matches.slice(0, 10) });
+});
+
+// A round must be started on the server and last a minimum time before it can pay out.
+app.post('/api/v1/games/agar/start', (req, res) => {
+  const user = gamePlayer(req);
+  if (!user) return res.status(401).json({ success: false, error: 'OPEN_FROM_BOT' });
+  const kind = String(req.body?.kind || '');
+  if (!GAME_ROUND_COINS[kind]) return res.status(400).json({ success: false, error: 'BAD_KIND' });
+  const startedAt = Date.now();
+  const nonce = require('crypto').randomBytes(8).toString('hex');
+  const sig = signGameRound(user.id, kind, startedAt, nonce);
+  res.json({ success: true, round: `${kind}.${startedAt}.${nonce}.${sig}` });
+});
+
+app.post('/api/v1/games/agar/earn', (req, res) => {
+  const user = gamePlayer(req);
+  if (!user) return res.status(401).json({ success: false, error: 'OPEN_FROM_BOT' });
+  if (tooManyGameScores(`earn|${user.id}|${clientAddress(req)}`)) {
+    return res.status(429).json({ success: false, error: 'TOO_FAST' });
+  }
+  const [kind, startedAtRaw, nonce, sig] = String(req.body?.round || '').split('.');
+  const startedAt = Number(startedAtRaw);
+  const expected = GAME_ROUND_COINS[kind] && nonce ? signGameRound(user.id, kind, startedAt, nonce) : '';
+  const a = Buffer.from(String(sig || ''));
+  const b = Buffer.from(expected);
+  if (!expected || a.length !== b.length || !require('crypto').timingSafeEqual(a, b)) {
+    return res.status(400).json({ success: false, error: 'BAD_ROUND' });
+  }
+  const now = Date.now();
+  for (const [n, exp] of usedGameRounds) if (exp < now) usedGameRounds.delete(n);
+  if (usedGameRounds.has(nonce)) return res.status(409).json({ success: false, error: 'ROUND_USED' });
+  if (now - startedAt < GAME_ROUND_MIN_SECONDS[kind] * 1000 || now - startedAt > 2 * 60 * 60 * 1000) {
+    return res.status(400).json({ success: false, error: 'ROUND_TIME' });
+  }
+  usedGameRounds.set(nonce, startedAt + 3 * 60 * 60 * 1000);
+  const left = Math.max(0, GAME_DAILY_COIN_CAP - gameCoinsToday(user.id, now));
+  const coins = Math.min(GAME_ROUND_COINS[kind], left);
+  if (coins > 0) recordWalletTx(user.id, coins, 'GAME_EARN', { kind });
+  res.json({ success: true, earned: coins, capReached: left - coins <= 0, wallet: walletSummary(user.id) });
+});
+
 app.post('/api/v1/connections/request/:targetUserId', async (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
@@ -2030,8 +2319,22 @@ app.post('/api/v1/connections/request/:targetUserId', async (req, res) => {
     }
   }
 
+  const balance = walletBalance(senderId);
+  if (balance < INTEREST_COST_COINS) {
+    return res.status(402).json({
+      success: false,
+      error: 'INSUFFICIENT_COINS',
+      message: `Sending interest costs ${INTEREST_COST_COINS} coins. Your balance is ${balance}.`,
+      balance,
+      needed: INTEREST_COST_COINS,
+      packages: topupPackageList(),
+    });
+  }
+
   const reqId = `cr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const reference = `CR-${Date.now().toString().slice(-6)}`;
+  // Taken before any await, so two quick taps can't both spend the same coins.
+  recordWalletTx(senderId, -INTEREST_COST_COINS, 'INTEREST', { requestId: reqId, targetUserId });
   const senderProfile = state.profiles.get(senderId) || { firstName: 'Member', age: 24, city: 'Addis Ababa' };
   const targetProfile = state.profiles.get(targetUserId) || { firstName: 'Member', age: 24, city: 'Addis Ababa' };
 
@@ -2337,7 +2640,7 @@ app.post('/api/v1/connections/:id/pay', async (req, res) => {
         message: 'Please send your payment receipt or its transaction reference.',
       });
     }
-    if (findConnectionByReceiptRef(receiptKey) || findPaymentByReceiptRef(receiptKey)) {
+    if (findConnectionByReceiptRef(receiptKey) || findPaymentByReceiptRef(receiptKey) || findTopupByReceiptRef(receiptKey)) {
       console.warn(`[PAYMENT REJECTED] Receipt ${receiptRef} already used (connection ${connReq.id})`);
       return res.status(409).json(RECEIPT_ALREADY_USED);
     }
@@ -3422,4 +3725,4 @@ function startServer() {
 startServer();
 
 // For backend/test-standalone (no effect when run as the server).
-module.exports = { app, state, processConnectionCredits, signUserToken };
+module.exports = { app, state, processConnectionCredits, signUserToken, recordWalletTx, walletBalance };

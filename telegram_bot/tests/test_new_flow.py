@@ -115,7 +115,7 @@ def test_five_commands_only_and_constants() -> None:
     assert cmds == ["start", "explore", "verify", "terms", "help"]
     assert MIN_AGE == 18
     assert TOP_LIMIT == 5
-    assert PREF_AGE_OPTIONS == ("Above my age", "Under my age", "Any")
+    assert PREF_AGE_OPTIONS == ("18-24", "25-30", "31-35", "36-45", "46+", "Any")
     assert set(PREF_PHYSICAL_OPTIONS) == {
         "Taller than me", "Shorter than me", "Dark", "Light",
         "Intermediate", "White", "Fat", "Skinny",
@@ -126,7 +126,7 @@ def test_five_commands_only_and_constants() -> None:
     assert "All Ethiopia" in PREF_LOCATION_OPTIONS
     assert "Not Ethiopia" in PREF_LOCATION_OPTIONS
     assert len(PREF_LOCATION_OPTIONS) == 11
-    assert set(PREF_GOAL_OPTIONS) == {"Long term", "Friends", "Marriage", "Partner", "Available for all"}
+    assert PREF_GOAL_OPTIONS == ("Marriage", "Dating", "Friendship")
     assert set(PREF_RELIGION_OPTIONS) == {"Orthodox", "Protestant", "Muslim", "Catholic", "None", "Other"}
     assert PREF_SENSITIVE_OPTIONS == ("Virgin", "Not virgin", "Divorced", "Have baby")
 
@@ -256,7 +256,16 @@ def test_template_styling_and_keyboards_preserved() -> None:
     assert "flow:pref:rel_next" in flat_cbs
     assert "flow:pref:open_sens" not in flat_cbs
 
-    # No Skip buttons on any profile/photo/preference/bio data keyboard
+    # Every partner-preference screen has a Skip button
+    for kb, step in (
+        (flow_pref_age_keyboard(), "age"),
+        (rel_kb, "religion"),
+        (flow_pref_sensitive_keyboard(set()), "sensitive"),
+    ):
+        cbs = [b.callback_data for row in kb.inline_keyboard for b in row]
+        assert f"flow:pref:skip:{step}" in cbs
+
+    # No Skip buttons on the profile/photo/bio data keyboards
     for kb in (
         flow_profile_photo_keyboard(onboarding_mode=True, has_photo=False),
         flow_name_keyboard("Abebe"),
@@ -270,9 +279,6 @@ def test_template_styling_and_keyboards_preserved() -> None:
         flow_height_keyboard(),
         flow_body_keyboard(),
         flow_goal_keyboard(),
-        flow_pref_age_keyboard(),
-        rel_kb,
-        flow_pref_sensitive_keyboard(set()),
         flow_bio_keyboard(has_bio=False),
     ):
         if kb is not None:
@@ -456,16 +462,7 @@ async def test_onboarding_flow_handlers_end_to_end() -> None:
     await cb_pref_start(start_cb, state, store)
     assert await state.get_state() == OnboardingStates.waiting_for_pref_age.state
 
-    # 5. Match preferences done requires selection -> then Terms (shows Verified status) -> Disagree goes Home
-    cb_done_empty = MagicMock()
-    cb_done_empty.from_user = msg.from_user
-    cb_done_empty.data = "flow:pref:done"
-    cb_done_empty.message = make_msg()
-    cb_done_empty.answer = AsyncMock()
-    await cb_pref_done(cb_done_empty, state, store, api)
-    cb_done_empty.answer.assert_awaited_once()
-    assert cb_done_empty.message.answer.call_count == 0
-
+    # 5. Match preferences can all be skipped -> Done shows Terms (Verified status) -> Disagree goes Home
     sess = await store.get(100)
     sess.preferences_draft["religions"] = ["Orthodox"]
     sess.preferences_draft["sensitive"] = ["Virgin"]

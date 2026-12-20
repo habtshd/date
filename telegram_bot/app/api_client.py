@@ -403,6 +403,11 @@ class BackendApiClient:
             )
             if "hasProfile" in user:
                 session.has_profile = bool(user["hasProfile"])
+            if "coins" in user:
+                try:
+                    session.coins = max(0, int(user.get("coins") or 0))
+                except (TypeError, ValueError):
+                    pass
             if "connectionCredits" in user:
                 try:
                     session.connection_credits = max(0, int(user.get("connectionCredits") or 0))
@@ -928,6 +933,34 @@ class BackendApiClient:
             session=session,
             json_body=body,
         )
+
+    async def get_wallet(self, session: UserSession) -> dict[str, Any]:
+        """Coin balance, today's game coins, top-up packages and recent transactions."""
+        data = await self._request("GET", "/wallet", session=session)
+        wallet = data.get("wallet") if isinstance(data.get("wallet"), dict) else {}
+        try:
+            session.coins = max(0, int(wallet.get("balance") or 0))
+        except (TypeError, ValueError):
+            pass
+        return wallet
+
+    async def topup_wallet(
+        self,
+        session: UserSession,
+        *,
+        amount_etb: int,
+        reference: str,
+        receipt_bank: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Add coins after the bot has verified a top-up receipt."""
+        body: dict[str, Any] = {"amountEtb": amount_etb, "reference": reference}
+        if receipt_bank:
+            body["receiptBank"] = receipt_bank
+        data = await self._request("POST", "/wallet/topup", session=session, json_body=body)
+        wallet = data.get("wallet") if isinstance(data.get("wallet"), dict) else {}
+        if "balance" in wallet:
+            session.coins = max(0, int(wallet.get("balance") or 0))
+        return data
 
     async def disconnect_connection(self, session: UserSession, request_id: str) -> dict[str, Any]:
         """End a paid connection; both people show up in each other's Explore again."""

@@ -26,6 +26,8 @@ class OnboardingStates(StatesGroup):
     waiting_for_pref_gender = State()
     waiting_for_pref_city = State()
     waiting_for_pref_goal = State()
+    waiting_for_pref_education = State()
+    waiting_for_education = State()
     selecting_interests = State()
     waiting_for_photo = State()
     waiting_for_photo_privacy = State()
@@ -62,6 +64,7 @@ class PaymentStates(StatesGroup):
     waiting_for_phone = State()
     waiting_for_manual_ref = State()
     waiting_for_conn_receipt = State()
+    waiting_for_topup_receipt = State()
 
 
 class PostStates(StatesGroup):

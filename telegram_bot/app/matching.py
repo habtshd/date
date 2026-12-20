@@ -11,6 +11,7 @@ Rules enforced:
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .constants import FLOW_CITIES, MIN_AGE, TOP_LIMIT
@@ -137,6 +138,16 @@ def _match_age(pref_age: str, viewer: dict[str, Any], candidate: dict[str, Any])
     if not choice or choice == "any":
         return True, 0
 
+    # Age range: "25-30" or "46+"
+    rng = re.fullmatch(r"(\d{2})\s*-\s*(\d{2,3})", choice)
+    if rng:
+        ok = int(rng.group(1)) <= cand_age <= int(rng.group(2))
+        return ok, (1 if ok else 0)
+    plus = re.fullmatch(r"(\d{2})\s*\+", choice)
+    if plus:
+        ok = cand_age >= int(plus.group(1))
+        return ok, (1 if ok else 0)
+
     my_age = _as_int(viewer.get("age"))
     if my_age is None:
         return True, 0
@@ -244,8 +255,28 @@ def _match_goal(selected: list[str], candidate: dict[str, Any]) -> tuple[bool, i
     if "available for all" in opts or cand_goal == "available for all":
         return True, 1
 
-    hits = sum(1 for opt in opts if cand_goal == opt)
+    # Preference goals are Marriage / Dating / Friendship; profiles use the older goal names.
+    hits = sum(1 for opt in opts if cand_goal == opt or cand_goal in _GOAL_ALIASES.get(opt, ()))
     return (hits > 0), hits
+
+
+_GOAL_ALIASES: dict[str, tuple[str, ...]] = {
+    "marriage": ("marriage", "long term"),
+    "dating": ("dating", "partner", "long term"),
+    "friendship": ("friendship", "friends"),
+}
+
+
+def _match_education(selected: list[str], candidate: dict[str, Any]) -> tuple[bool, int]:
+    """Education (pick many). Members who haven't set theirs yet aren't filtered out."""
+    opts = [_norm(x) for x in selected if _norm(x)]
+    if not opts:
+        return True, 0
+    cand_edu = _norm(candidate.get("education"))
+    if not cand_edu:
+        return True, 0
+    matched = cand_edu in opts
+    return matched, (1 if matched else 0)
 
 
 def _match_religion(selected: list[str], candidate: dict[str, Any]) -> tuple[bool, int]:
@@ -315,6 +346,7 @@ def find_top_matches(
     location_pref = list(viewer_prefs.get("locations") or [])
     goal_pref = list(viewer_prefs.get("goals") or [])
     religion_pref = list(viewer_prefs.get("religions") or [])
+    education_pref = list(viewer_prefs.get("educations") or [])
     sensitive_pref = list(viewer_prefs.get("sensitive") or [])
     if "sensitive_enabled" in viewer_prefs:
         sensitive_enabled = bool(viewer_prefs.get("sensitive_enabled"))
@@ -345,6 +377,7 @@ def find_top_matches(
             _match_location(location_pref, cand),
             _match_goal(goal_pref, cand),
             _match_religion(religion_pref, cand),
+            _match_education(education_pref, cand),
             _match_sensitive(enabled=sensitive_enabled, selected=sensitive_pref, candidate=cand),
         ]
         if not all(ok for ok, _ in checks):

@@ -49,6 +49,7 @@ class UserSession:
     undo_connections: dict[str, dict[str, Any]] = field(default_factory=dict)
     explore_page_url: str = ""  # this user's Explore Instant View page (edited in place)
     connection_credits: int = 0  # free connection credits (from the backend's /users/me)
+    coins: int = 0  # wallet coin balance (cached from the backend)
 
     @property
     def is_authenticated(self) -> bool:
