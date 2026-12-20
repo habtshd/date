@@ -183,15 +183,18 @@ def _receiver_options_text(name: str, lang: str) -> str:
     if lang == "am":
         return (
             f"🛡 <b>ከ{who} ጋር ያለው ግንኙነት</b>\n\n"
-            "ይህ ግንኙነት የተጀመረውና የተከፈለው በሌላው ሰው ስለሆነ ማቋረጥ ወይም ማገድ የሚችሉት እነሱ ብቻ ናቸው።\n\n"
+            "ይህ ግንኙነት የተጀመረው በሌላው ሰው ስለሆነ ማቋረጥ የሚችሉት እነሱ ብቻ ናቸው።\n\n"
             "<blockquote>• <b>ደብቅ</b> — ከዝርዝርዎ ያስወግዳል።\n"
-            "• <b>ድጋፍ</b> — ችግር ካለ ቡድናችንን ያነጋግሩ።</blockquote>"
+            "• <b>ድጋፍ</b> — ቡድናችንን ያነጋግሩ።\n"
+            "• <b>አግድና ሪፖርት አድርግ</b> — ደህንነት ካልተሰማዎት። ግንኙነቱን ወዲያው ያቋርጣል።</blockquote>"
         )
     return (
         f"🛡 <b>Your connection with {who}</b>\n\n"
-        "This connection was started and paid for by the other person, so you cannot end or block it here.\n\n"
+        "This connection was started by the other person, so only they can end it.\n\n"
         "<blockquote>• <b>Hide</b> — remove it from your list.\n"
-        "• <b>Contact Support</b> — talk to our team if there is an issue.</blockquote>"
+        "• <b>Contact Support</b> — talk to our team.\n"
+        "• <b>Block &amp; Report</b> — if you feel unsafe or are being harassed. "
+        "This ends the connection right away and stops all contact through the bot.</blockquote>"
     )
 
 
@@ -201,6 +204,7 @@ def _receiver_options_keyboard(req_id: str, lang: str) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [ibtn("ደብቅ" if am else "Hide", f"conn:hide:{req_id}", emoji="🙈", style="primary")],
             [ibtn("ድጋፍ" if am else "Contact Support", url=f"https://t.me/{SUPPORT_CONTACTS[0].lstrip('@')}", emoji="💬", style="primary")],
+            [ibtn("አግድና ሪፖርት አድርግ" if am else "Block & Report", f"conn:block:{req_id}", emoji="🚫", style="danger")],
             [ibtn("ተመለስ" if am else "Back", "chat:list", emoji="⬅️")],
         ]
     )
@@ -286,16 +290,6 @@ async def cb_block_connection(
         from .matches import cb_conn_block
 
         await cb_conn_block(callback, store, api)
-        return
-    if not can_disconnect(conn):
-        am = session.language == "am"
-        await callback.answer(
-            "ሌላው ሰው ስለከፈለ ማገድ አይችሉም። ድጋፍን ያነጋግሩ።"
-            if am else
-            "You cannot block this person because they paid for the connection. Contact Support if needed.",
-            show_alert=True,
-        )
-        await _show_receiver_options(callback, session, conn, req_id)
         return
     try:
         res = await api.block_user(session, other_id)
