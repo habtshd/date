@@ -15,7 +15,14 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..api_client import ApiError, BackendApiClient
-from ..connections import connections_from_backend, forget_connection, remember_connection
+from ..connections import (
+    can_disconnect,
+    connections_from_backend,
+    forget_connection,
+    hide_connection,
+    remember_connection,
+)
+from ..constants import SUPPORT_CONTACTS
 from ..formatters import pe
 from ..keyboards import back_to_menu_row, ibtn, main_menu_inline_keyboard
 from ..states import ChatStates
@@ -46,10 +53,10 @@ def _connections_text(connections: list[dict], lang: str = "en") -> str:
         lines.append("")
     if lang == "am":
         lines.append("<blockquote>ውይይት ለመጀመር በቴሌግራም መልዕክት ይላኩ ወይም ይደውሉ።\n"
-                     "የተገናኙ ሰዎች በፍለጋ አይታዩም። ግንኙነቱን ለማቋረጥ <b>ግንኙነት አቋርጥ</b> ይጫኑ።</blockquote>")
+                     "የተገናኙ ሰዎች በፍለጋ አይታዩም። ግንኙነቱን ማቋረጥ የሚችለው የጀመረው ሰው ብቻ ነው።</blockquote>")
     else:
         lines.append("<blockquote>Message them directly on Telegram or call them to start your conversation.\n"
-                     "Connected people don't appear in Explore. Tap <b>Disconnect</b> to separate and find each other again.</blockquote>")
+                     "Connected people don't appear in Explore. Only the person who started a connection can end it.</blockquote>")
     return "\n".join(lines)
 
 
@@ -60,8 +67,12 @@ def _connections_keyboard(connections: list[dict], lang: str = "en") -> InlineKe
         name = str(conn.get("name") or username or "Member")
         if username:
             rows.append([ibtn(f"መልዕክት ላክ {name}" if lang == "am" else f"Message {name}", url=f"https://t.me/{username}", emoji="💬", style="success")])
-        if conn.get("request_id"):
+        if not conn.get("request_id"):
+            continue
+        if can_disconnect(conn):
             rows.append([ibtn(f"ግንኙነት አቋርጥ {name}" if lang == "am" else f"Disconnect {name}", f"conn:disconnect:{conn['request_id']}", emoji="✂️", style="danger")])
+        else:
+            rows.append([ibtn(f"አማራጮች {name}" if lang == "am" else f"Options for {name}", f"conn:opts:{conn['request_id']}", emoji="🛡", style="primary")])
     rows.append(back_to_menu_row())
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -80,14 +91,28 @@ async def show_chats_list(
             raise
         connections = list(session.connections)
     else:
-        known_tg = {c.get("user_id"): c.get("telegram_id") for c in session.connections or []}
+        known = {c.get("user_id"): c for c in session.connections or []}
         connections = connections_from_backend(rows)
         for c in connections:
-            c["telegram_id"] = known_tg.get(c["user_id"])
+            old = known.get(c["user_id"]) or {}
+            c["telegram_id"] = old.get("telegram_id")
+            c["hidden"] = bool(old.get("hidden"))
+            if c.get("i_paid") is None:
+                c["i_paid"] = old.get("i_paid")
         fresh = await store.get(session.telegram_id)
         fresh.connections = connections
         await store.save(fresh)
         session.connections = connections
+    shown = [c for c in connections if not c.get("hidden")]
+    if connections and not shown:
+        await rich_answer(
+            target,
+            f"{pe('🤝')} <b>ሁሉም ግንኙነቶችዎ ተደብቀዋል</b>" if session.language == "am"
+            else f"{pe('🤝')} <b>All your connections are hidden.</b>",
+            reply_markup=main_menu_inline_keyboard(session.is_verified),
+        )
+        return
+    connections = shown
     if not connections:
         empty_text = (
             f"{pe('🤝')} <b>ገና ግንኙነት የለዎትም</b>\n\n"
@@ -153,11 +178,146 @@ async def leave_old_chat_mode(
     await _show_connections(message, state, store, api)
 
 
+def _receiver_options_text(name: str, lang: str) -> str:
+    who = escape(name)
+    if lang == "am":
+        return (
+            f"🛡 <b>ከ{who} ጋር ያለው ግንኙነት</b>\n\n"
+            "ይህ ግንኙነት የተጀመረው በሌላው ሰው ስለሆነ ማቋረጥ የሚችሉት እነሱ ብቻ ናቸው።\n\n"
+            "<blockquote>• <b>ደብቅ</b> — ከዝርዝርዎ ያስወግዳል።\n"
+            "• <b>ድጋፍ</b> — ቡድናችንን ያነጋግሩ።\n"
+            "• <b>አግድና ሪፖርት አድርግ</b> — ደህንነት ካልተሰማዎት። ግንኙነቱን ወዲያው ያቋርጣል።</blockquote>"
+        )
+    return (
+        f"🛡 <b>Your connection with {who}</b>\n\n"
+        "This connection was started by the other person, so only they can end it.\n\n"
+        "<blockquote>• <b>Hide</b> — remove it from your list.\n"
+        "• <b>Contact Support</b> — talk to our team.\n"
+        "• <b>Block &amp; Report</b> — if you feel unsafe or are being harassed. "
+        "This ends the connection right away and stops all contact through the bot.</blockquote>"
+    )
+
+
+def _receiver_options_keyboard(req_id: str, lang: str) -> InlineKeyboardMarkup:
+    am = lang == "am"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [ibtn("ደብቅ" if am else "Hide", f"conn:hide:{req_id}", emoji="🙈", style="primary")],
+            [ibtn("ድጋፍ" if am else "Contact Support", url=f"https://t.me/{SUPPORT_CONTACTS[0].lstrip('@')}", emoji="💬", style="primary")],
+            [ibtn("አግድና ሪፖርት አድርግ" if am else "Block & Report", f"conn:block:{req_id}", emoji="🚫", style="danger")],
+            [ibtn("ተመለስ" if am else "Back", "chat:list", emoji="⬅️")],
+        ]
+    )
+
+
+async def _show_receiver_options(callback: CallbackQuery, session: UserSession, conn: dict, req_id: str) -> None:
+    lang = session.language or "en"
+    if callback.message:
+        await rich_answer(
+            callback.message,
+            _receiver_options_text(str(conn.get("name") or "this person"), lang),
+            reply_markup=_receiver_options_keyboard(req_id, lang),
+        )
+    await callback.answer()
+
+
+async def _mark_not_payer(store: SessionStore, tg_id: int, req_id: str) -> None:
+    fresh = await store.get(tg_id)
+    for c in fresh.connections or []:
+        if c.get("request_id") == req_id:
+            c["i_paid"] = False
+    await store.save(fresh)
+
+
+@router.callback_query(F.data.startswith("conn:opts:"))
+async def cb_receiver_options(callback: CallbackQuery, store: SessionStore) -> None:
+    req_id = callback.data.split(":", 2)[2]
+    session = await store.get(callback.from_user.id)
+    conn = next((c for c in session.connections or [] if c.get("request_id") == req_id), {})
+    await _show_receiver_options(callback, session, conn, req_id)
+
+
+@router.callback_query(F.data.startswith("conn:hide:"))
+async def cb_hide_connection(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    req_id = callback.data.split(":", 2)[2]
+    session = await store.get(callback.from_user.id)
+    await hide_connection(store, session.telegram_id, req_id)
+    await callback.answer("ተደብቋል" if session.language == "am" else "Hidden from your list")
+    await _show_connections(callback, state, store, api)
+
+
+@router.callback_query(F.data.startswith("conn:block:"))
+async def cb_block_connection(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: SessionStore,
+    api: BackendApiClient,
+) -> None:
+    """Safety first: block ends the connection whoever paid, then start a report."""
+    from ..keyboards import report_reasons_keyboard
+    from ..states import SafetyStates
+
+    req_id = callback.data.split(":", 2)[2]
+    session = await require_fayda_verified(callback, store, api, action_label="block this person")
+    if not session:
+        return
+    conn = next((c for c in session.connections or [] if c.get("request_id") == req_id), {})
+    other_id = str(conn.get("user_id") or "")
+    if not other_id:
+        await callback.answer("Connection not found.", show_alert=True)
+        return
+    try:
+        res = await api.block_user(session, other_id)
+    except ApiError as exc:
+        await handle_api_error(callback, exc, store, state)
+        return
+    await forget_connection(store, session.telegram_id, req_id)
+    other_tg = conn.get("telegram_id") or res.get("otherTelegramId")
+    if other_tg and str(other_tg).isdigit() and int(other_tg) != session.telegram_id:
+        await forget_connection(store, int(other_tg), req_id)
+        try:
+            await send_bot_message_safe(
+                callback.bot,
+                int(other_tg),
+                "✂️ <b>A connection was ended.</b>\n\n<blockquote>This connection is no longer active.</blockquote>",
+            )
+        except Exception:
+            pass
+
+    await state.update_data(report_user_id=other_id, report_conversation_id=None)
+    await state.set_state(SafetyStates.choosing_reason)
+    am = session.language == "am"
+    if callback.message:
+        await rich_answer(
+            callback.message,
+            (
+                "🚫 <b>ታግደዋል — ግንኙነቱ ተቋርጧል።</b>\n\n"
+                "<blockquote>በቦቱ በኩል ሊያገኙዎት አይችሉም። በቴሌግራምም ያግዷቸው፣ "
+                "ስልክዎም ካላቸው ቁጥራቸውን ያግዱ።</blockquote>\n\nለቡድናችን ምክንያቱን ይምረጡ፦"
+                if am else
+                "🚫 <b>Blocked — the connection is ended.</b>\n\n"
+                "<blockquote>They can no longer reach you through the bot. Also block them in Telegram "
+                "(and their number on your phone) since they had your contact.</blockquote>\n\n"
+                "Choose a reason so our team can review it:"
+            ),
+            reply_markup=report_reasons_keyboard(other_id, ""),
+        )
+    await callback.answer("Blocked")
+
+
 @router.callback_query(F.data.startswith("conn:disconnect:"))
 async def cb_disconnect_ask(callback: CallbackQuery, store: SessionStore) -> None:
     req_id = callback.data.split(":", 2)[2]
     session = await store.get(callback.from_user.id)
     conn = next((c for c in session.connections or [] if c.get("request_id") == req_id), {})
+    if not can_disconnect(conn):
+        await _show_receiver_options(callback, session, conn, req_id)
+        return
     name = escape(str(conn.get("name") or "this person"))
     if callback.message:
         prompt = (
@@ -196,6 +356,10 @@ async def cb_disconnect_confirm(
     try:
         res = await api.disconnect_connection(session, req_id)
     except ApiError as exc:
+        if exc.code == "PAYER_ONLY":
+            await _mark_not_payer(store, session.telegram_id, req_id)
+            await _show_receiver_options(callback, session, conn, req_id)
+            return
         if exc.code != "NOT_CONNECTED":
             await handle_api_error(callback, exc, store, state)
             return

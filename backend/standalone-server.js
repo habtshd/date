@@ -2309,6 +2309,15 @@ app.post('/api/v1/connections/:id/disconnect', async (req, res) => {
   if (connReq.status !== 'PAID') {
     return res.status(400).json({ success: false, error: 'NOT_CONNECTED', message: 'You are not connected with this person.' });
   }
+  // The person who paid (the interest sender) owns the connection; only they can end it.
+  // Decided by the signed-in account, never by anything in the request.
+  if (connReq.senderId !== userId) {
+    return res.status(403).json({
+      success: false,
+      error: 'PAYER_ONLY',
+      message: 'This connection was started by the other person, so only they can end it.',
+    });
+  }
   connReq.status = 'DISCONNECTED';
   connReq.disconnectedAt = new Date().toISOString();
   connReq.disconnectedBy = userId;
@@ -2390,6 +2399,7 @@ app.get('/api/v1/connections/unlocked', (req, res) => {
         ...r,
         otherUserId: otherId,
         otherUserName: otherProf.firstName || 'Member',
+        iPaid: r.senderId === userId,
         otherContact: {
           telegramUsername: otherUser.username || otherUser.telegramUsername || null,
           phoneNumber: otherUser.phoneNumber || null,
@@ -3034,6 +3044,16 @@ app.post('/api/v1/blocks/:userId', async (req, res) => {
     if (!state.blocks.has(blockerId)) state.blocks.set(blockerId, new Set());
     state.blocks.get(blockerId).add(targetId);
     await neonDb.upsertBlock(blockerId, targetId, prof?.firstName || targetId).catch(() => {});
+    // Safety comes first: blocking ends an active connection, whoever paid for it.
+    const active = findActiveConnection(blockerId, targetId);
+    if (active) {
+      active.status = 'BLOCKED';
+      active.blockedAt = new Date().toISOString();
+      active.blockedBy = blockerId;
+      scheduleLocalDbSave();
+      await neonDb.upsertConnectionRequest(active).catch(() => {});
+      return res.json({ success: true, endedConnectionId: active.id, otherTelegramId: resolveUserTelegramId(targetId) });
+    }
   }
   res.json({ success: true });
 });

@@ -563,6 +563,7 @@ async def _unlock_connection(
         telegram_username=contact.get("receiverTelegramUsername"),
         phone=receiver_phone,
         telegram_id=receiver_tg_id,
+        i_paid=True,
     )
     if receiver_tg_id and receiver_tg_id != session.telegram_id:
         await remember_connection(
@@ -574,6 +575,7 @@ async def _unlock_connection(
             telegram_username=contact.get("senderTelegramUsername"),
             phone=contact.get("senderPhone") or session.phone_number,
             telegram_id=session.telegram_id,
+            i_paid=False,
         )
     receiver_name = str(req_obj.get("targetName") or "Your match")
     sender_name = str(req_obj.get("senderName") or (session.profile_draft or {}).get("name") or "A member")

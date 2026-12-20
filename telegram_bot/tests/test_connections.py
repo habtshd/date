@@ -285,3 +285,106 @@ def test_connections_amharic_labels():
     buttons = [b.text for row in _connections_keyboard(entries, "am").inline_keyboard for b in row]
     assert any("ግንኙነት አቋርጥ" in b for b in buttons)
     assert "My Connections" in _connections_text(entries, "en")
+
+
+def _cb(data, tg=501):
+    cb = MagicMock()
+    cb.data = data
+    cb.from_user = SimpleNamespace(id=tg, username="u", first_name="U")
+    cb.message = MagicMock()
+    cb.message.answer = AsyncMock(return_value=cb.message)
+    cb.answer = AsyncMock()
+    cb.bot = MagicMock()
+    cb.bot.send_message = AsyncMock()
+    return cb
+
+
+def _buttons(markup):
+    return [(b.text, b.callback_data) for row in markup.inline_keyboard for b in row]
+
+
+def _state(tg=501):
+    return FSMContext(storage=MemoryStorage(), key=StorageKey(bot_id=1, chat_id=tg, user_id=tg))
+
+
+@pytest.mark.asyncio
+async def test_only_payer_sees_disconnect():
+    from app.handlers.chat import _connections_keyboard
+
+    payer = [{"request_id": "cr-1", "user_id": "u2", "name": "Selam", "i_paid": True}]
+    receiver = [{"request_id": "cr-1", "user_id": "u1", "name": "Abel", "i_paid": False}]
+    assert ("Disconnect Selam", "conn:disconnect:cr-1") in _buttons(_connections_keyboard(payer))
+    rec = _buttons(_connections_keyboard(receiver))
+    assert not any(cd and cd.startswith("conn:disconnect") for _, cd in rec)
+    assert ("Options for Abel", "conn:opts:cr-1") in rec
+
+
+@pytest.mark.asyncio
+async def test_receiver_disconnect_is_refused_with_safe_options():
+    from app.handlers import chat
+
+    store = await _store_with_user(tg_id=777, user_id="u2")
+    await remember_connection(store, 777, request_id="cr-1", user_id="u1", name="Abel",
+                              telegram_username="abel", phone="", telegram_id=501)  # i_paid unknown
+    api = MagicMock(spec=BackendApiClient)
+    api.disconnect_connection = AsyncMock(side_effect=ApiError(
+        "This connection was started by the other person, so only they can end it.", 403, code="PAYER_ONLY"))
+    cb = _cb("conn:disconnect_yes:cr-1", tg=777)
+    sess = await store.get(777)
+    with patch.object(chat, "require_fayda_verified", AsyncMock(return_value=sess)):
+        await chat.cb_disconnect_confirm(cb, _state(777), store, api)
+    text = cb.message.answer.call_args.args[0]
+    assert "only they can end it" in text
+    assert "150" not in text and "paid" not in text.lower()  # nothing about payment
+    btns = _buttons(cb.message.answer.call_args.kwargs["reply_markup"])
+    assert ("Hide", "conn:hide:cr-1") in btns and ("Block & Report", "conn:block:cr-1") in btns
+    assert any(t == "Contact Support" for t, _ in btns)
+    after = await store.get(777)
+    assert after.connections[0]["i_paid"] is False  # still connected, now known
+    # Asking again goes straight to the options, no "Are you sure?"
+    cb2 = _cb("conn:disconnect:cr-1", tg=777)
+    await chat.cb_disconnect_ask(cb2, store)
+    assert "only they can end it" in cb2.message.answer.call_args.args[0]
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_hide_keeps_connection_but_removes_it_from_list():
+    from app.connections import hide_connection
+
+    store = await _store_with_user(tg_id=777, user_id="u2")
+    await remember_connection(store, 777, request_id="cr-1", user_id="u1", name="Abel",
+                              telegram_username="abel", phone="", telegram_id=501, i_paid=False)
+    await hide_connection(store, 777, "cr-1")
+    sess = await store.get(777)
+    assert connected_user_ids(sess) == {"u1"}  # still hidden from Explore
+    assert sess.connections[0]["hidden"] is True
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_block_and_report_ends_connection_for_both_and_starts_report():
+    from app.handlers import chat
+    from app.states import SafetyStates
+
+    store = await _store_with_user(tg_id=777, user_id="u2")
+    await remember_connection(store, 777, request_id="cr-1", user_id="u1", name="Abel",
+                              telegram_username="abel", phone="", telegram_id=501, i_paid=False)
+    await remember_connection(store, 501, request_id="cr-1", user_id="u2", name="Selam",
+                              telegram_username="selam", phone="", telegram_id=777, i_paid=True)
+    api = MagicMock(spec=BackendApiClient)
+    api.block_user = AsyncMock(return_value={"success": True, "endedConnectionId": "cr-1"})
+    cb = _cb("conn:block:cr-1", tg=777)
+    state = _state(777)
+    sess = await store.get(777)
+    with patch.object(chat, "require_fayda_verified", AsyncMock(return_value=sess)):
+        await chat.cb_block_connection(cb, state, store, api)
+    api.block_user.assert_awaited_once()
+    assert api.block_user.call_args.args[1] == "u1"
+    assert (await store.get(777)).connections == []
+    assert (await store.get(501)).connections == []
+    assert await state.get_state() == SafetyStates.choosing_reason.state
+    assert "Blocked" in cb.message.answer.call_args.args[0]
+    notice = cb.bot.send_message.call_args.kwargs["text"]
+    assert "blocked" not in notice.lower() and "report" not in notice.lower()
+    await store.close()

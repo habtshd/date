@@ -29,6 +29,9 @@ def _entry(
     phone: Optional[str],
     telegram_id: Optional[int],
     connected_at: Optional[str] = None,
+    i_paid: Optional[bool] = None,
+    hidden: bool = False,
+    **_ignored: Any,
 ) -> dict[str, Any]:
     return {
         "request_id": str(request_id or ""),
@@ -38,6 +41,10 @@ def _entry(
         "phone": str(phone or ""),
         "telegram_id": int(telegram_id) if telegram_id else None,
         "connected_at": connected_at or datetime.now(timezone.utc).isoformat(),
+        # True = this person paid and owns the connection (only they can end it).
+        # None = not known (older entries): the backend decides.
+        "i_paid": i_paid,
+        "hidden": bool(hidden),
     }
 
 
@@ -76,6 +83,23 @@ def connections_from_backend(rows: list[dict[str, Any]]) -> list[dict[str, Any]]
                 phone=contact.get("phoneNumber"),
                 telegram_id=None,
                 connected_at=r.get("paidAt"),
+                i_paid=r.get("iPaid") if isinstance(r.get("iPaid"), bool) else None,
             )
         )
     return out
+
+
+def can_disconnect(conn: dict[str, Any]) -> bool:
+    """Show Disconnect unless we know this person didn't pay (the backend checks too)."""
+    return conn.get("i_paid") is not False
+
+
+async def hide_connection(store: SessionStore, owner_tg_id: int, request_id: str) -> bool:
+    """Hide a connection from the owner's list. It still counts as connected."""
+    session = await store.get(owner_tg_id)
+    for conn in session.connections or []:
+        if conn.get("request_id") == request_id:
+            conn["hidden"] = True
+            await store.save(session)
+            return True
+    return False
