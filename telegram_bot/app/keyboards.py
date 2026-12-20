@@ -18,7 +18,6 @@ from .constants import (
     BODY_TYPES,
     CUSTOM_EMOJI_IDS,
     ETHIOPIAN_CITIES,
-    FLOW_GENDERS,
     FLOW_GOALS,
     GENDERS,
     HEIGHT_PRESETS,

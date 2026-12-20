@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from html import escape
+from typing import Any
 
 from aiogram import F, Router
-from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, ReplyKeyboardRemove
 
@@ -288,7 +288,7 @@ async def process_phone(
         return
 
     try:
-        resp = await api.send_otp(phone)
+        await api.send_otp(phone)
     except ApiError as exc:
         await message.answer(f"⚠️ Could not send OTP: {exc.message}")
         return

@@ -629,7 +629,7 @@ async def _handle_callback_query(
     orig_edit_reply_markup = message.edit_reply_markup if message else None
 
     async def wrapped_answer(*args: Any, **kwargs: Any) -> Any:
-        nonlocal action_unauthorized, action_failed
+        nonlocal action_unauthorized
         text = str(args[0]) if args else str(kwargs.get("text") or "")
         show_alert = bool(kwargs.get("show_alert", False))
         text_lower = text.lower()

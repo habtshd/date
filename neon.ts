@@ -9,7 +9,11 @@ export default defineConfig({
     uploads: { access: "private" },
   },
   preview: {
-    realtime: { allowedOrigins: ["*"] },
+    realtime: {
+      allowedOrigins: process.env.ALLOWED_ORIGINS
+        ? process.env.ALLOWED_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean)
+        : [],
+    },
   },
   // Branch policy: per-branch tuning
   branch: (branch) => {

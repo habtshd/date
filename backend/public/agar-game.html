@@ -39,6 +39,13 @@
   }
   .brand { font-size: 16px; font-weight: 800; letter-spacing: .2px; display: flex; align-items: center; gap: 7px; }
   .brand i { width: 8px; height: 8px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 10px var(--gold); display: inline-block; }
+  .head-right { display: flex; align-items: center; gap: 8px; }
+  .icon-btn {
+    border: 1px solid var(--line); background: var(--surface-2); color: var(--text);
+    width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+    font-size: 14px; cursor: pointer; padding: 0;
+  }
+  .icon-btn:active { transform: scale(.92); }
   .coin-pill {
     background: var(--surface-2);
     border: 1px solid rgba(244,190,85,.32);
@@ -112,7 +119,7 @@
   .steps span.now { opacity: 1; transform: scale(1.18); background: rgba(244,190,85,.18); border-color: var(--gold); }
 
   .stage {
-    position: relative; height: 225px; border-radius: 26px; overflow: hidden;
+    position: relative; width: 100%; aspect-ratio: 320 / 225; border-radius: 26px; overflow: hidden;
     background: radial-gradient(ellipse at 50% 82%, #4a2815 0%, #1c1009 70%);
     border: 1px solid var(--line);
     box-shadow: inset 0 -24px 40px rgba(0,0,0,.45), 0 16px 32px rgba(0,0,0,.4);
@@ -247,7 +254,10 @@
 <body>
 <header>
   <div class="brand"><i></i><span id="hello">አጋር</span></div>
-  <div class="coin-pill" id="coin-pill">🪙 <span id="balance">0</span> <small id="cap">0/10</small></div>
+  <div class="head-right">
+    <button class="icon-btn" id="sound-btn" aria-label="Sound">🔊</button>
+    <div class="coin-pill" id="coin-pill">🪙 <span id="balance">0</span> <small id="cap">0/10</small></div>
+  </div>
 </header>
 
 <main>
@@ -374,6 +384,59 @@
   function haptic(kind = 'light') {
     try { tg && tg.HapticFeedback.impactOccurred(kind); } catch (_) {}
   }
+
+  // Zero-dependency Web Audio sound effects (gentle, unlocked on first tap)
+  const sfx = (() => {
+    let ctx = null;
+    let muted = false;
+    try { muted = localStorage.getItem('agar_mute') === '1'; } catch (_) {}
+    const updateBtn = () => { const b = $('sound-btn'); if (b) b.textContent = muted ? '🔇' : '🔊'; };
+    const ensure = () => {
+      if (muted) return null;
+      if (!ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        try { ctx = new AC(); } catch (_) { return null; }
+      }
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      return ctx;
+    };
+    const tone = (freq, dur, type = 'sine', gain = 0.08, endFreq = null) => {
+      const c = ensure(); if (!c) return;
+      const now = c.currentTime;
+      const osc = c.createOscillator(), g = c.createGain();
+      osc.type = type; osc.frequency.setValueAtTime(freq, now);
+      if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, now + dur);
+      g.gain.setValueAtTime(gain, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(g); g.connect(c.destination);
+      osc.start(now); osc.stop(now + dur + 0.02);
+    };
+    const noise = (dur, filterFreq, gain = 0.05) => {
+      const c = ensure(); if (!c) return;
+      const buf = c.createBuffer(1, Math.floor(c.sampleRate * dur), c.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < d.length; i += 1) d[i] = Math.random() * 2 - 1;
+      const src = c.createBufferSource(); src.buffer = buf;
+      const flt = c.createBiquadFilter(); flt.type = 'bandpass'; flt.frequency.value = filterFreq;
+      const g = c.createGain(); const now = c.currentTime;
+      g.gain.setValueAtTime(gain, now); g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      src.connect(flt); flt.connect(g); g.connect(c.destination);
+      src.start(now); src.stop(now + dur + 0.02);
+    };
+    setTimeout(updateBtn, 0);
+    return {
+      toggle() { muted = !muted; try { localStorage.setItem('agar_mute', muted ? '1' : '0'); } catch (_) {} updateBtn(); if (!muted) tone(520, .08); },
+      tap() { tone(440, .05, 'triangle', .045); },
+      wash() { noise(.22, 1200, .06); tone(620, .09, 'sine', .05, 860); },
+      roast() { noise(.14, 900, .05); tone(320, .1, 'triangle', .06, 480); },
+      pound() { tone(135, .11, 'sine', .16, 48); noise(.06, 450, .06); },
+      pour() { noise(.24, 700, .055); },
+      chime() { tone(587, .12, 'sine', .07); setTimeout(() => tone(880, .18, 'sine', .06), 80); },
+      bad() { tone(180, .16, 'sawtooth', .055, 110); },
+    };
+  })();
+  $('sound-btn').onclick = () => sfx.toggle();
   function showWallet(w) {
     if (!w) return;
     wallet = w;
@@ -382,11 +445,15 @@
   }
 
   // ── Navigation ──────────────────────────────────────────────────────────
+  let cardTimer = null;
   function go(name) {
+    if (cardTimer) { clearTimeout(cardTimer); cardTimer = null; }
+    busy = false;
+    clearTimers();
+    fx.stop();
     document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('on', s.id === 's-' + name));
     document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.go === name));
     window.scrollTo(0, 0);
-    if (name !== 'coffee') fx.stop();
     if (name === 'cards') startCards();
     if (name === 'coffee') startCoffee();
     if (name === 'matches') loadMatches();
@@ -486,9 +553,12 @@
         if (busy) return;
         busy = true;
         haptic('medium');
+        sfx.tap();
         el.classList.add('picked');
         answers[c.id] = side;
-        setTimeout(() => {
+        if (cardTimer) clearTimeout(cardTimer);
+        cardTimer = setTimeout(() => {
+          cardTimer = null;
           busy = false;
           idx += 1;
           if (idx < deck.length) renderCard();
@@ -525,6 +595,9 @@
     let beanColorP = 0;
     let beanHop = 0;
     let stirPhase = 0;
+    let poundTimer = null;
+    let pourTimer = null;
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     function add(p) { if (particles.length < 220) particles.push(p); }
 
@@ -564,7 +637,9 @@
     }
     function pound() {
       pestle.v = 360;
-      setTimeout(() => {
+      if (poundTimer) clearTimeout(poundTimer);
+      poundTimer = setTimeout(() => {
+        poundTimer = null;
         pestle.recoil = 5;
         grounds(160, 114, 16);
       }, 65);
@@ -583,9 +658,10 @@
       pourCup = cupIdx;
       pouring = true;
       const x = CUP_X[cupIdx];
-      setTimeout(() => { pouring = false; }, 320);
+      if (pourTimer) clearTimeout(pourTimer);
+      pourTimer = setTimeout(() => { pourTimer = null; pouring = false; }, 340);
       if (pct >= .99) {
-        for (let i = 0; i < 8; i += 1) setTimeout(() => steam(x, CUP_Y - 26, .6), i * 110);
+        for (let i = 0; i < 8; i += 1) later(() => steam(x, CUP_Y - 26, .6), i * 110);
       }
     }
     function setHeat(h) { heat = clamp(h, 0, 1); }
@@ -652,17 +728,19 @@
       last = now;
       t += dt;
 
-      // Ambient scene emitters
-      if (mode === 'boil' && Math.random() < 0.25 + heat * 0.55) {
-        steam(220, 82, 0.4 + heat * 1.0);
-        if (heat > .35 && Math.random() < .35) spark(160, 174);
-      }
-      if (mode === 'roast' && Math.random() < 0.14 + beanColorP * 0.004) {
-        steam(rnd(125, 195), 132, 0.35 + beanColorP * 0.006, '220,210,198');
-        if (Math.random() < .18) spark(160, 178);
-      }
-      if (mode === 'wash' && washFlow > 0 && Math.random() < 0.6) {
-        splash(156, 146, 1, '#a9e2ff');
+      // Ambient scene emitters (skipped if user prefers reduced motion)
+      if (!reduced) {
+        if (mode === 'boil' && Math.random() < 0.25 + heat * 0.55) {
+          steam(220, 82, 0.4 + heat * 1.0);
+          if (heat > .35 && Math.random() < .35) spark(160, 174);
+        }
+        if (mode === 'roast' && Math.random() < 0.14 + beanColorP * 0.004) {
+          steam(rnd(125, 195), 132, 0.35 + beanColorP * 0.006, '220,210,198');
+          if (Math.random() < .18) spark(160, 178);
+        }
+        if (mode === 'wash' && washFlow > 0 && Math.random() < 0.6) {
+          splash(156, 146, 1, '#a9e2ff');
+        }
       }
 
       updateSceneDom(dt);
@@ -716,6 +794,9 @@
       },
       stop() {
         if (raf) { cancelAnimationFrame(raf); raf = 0; }
+        if (poundTimer) { clearTimeout(poundTimer); poundTimer = null; }
+        if (pourTimer) { clearTimeout(pourTimer); pourTimer = null; }
+        pouring = false;
         ctx.clearRect(0, 0, W, H);
       },
       pound, triggerWash, triggerRoastPulse, triggerPour, setHeat, steam, splash, grounds,
@@ -881,6 +962,7 @@
         if (sym === '🪨') {
           found += 1;
           haptic('medium');
+          sfx.wash();
           b.classList.add('good', 'solved');
           b.textContent = '💧';
           fx.triggerWash();
@@ -896,6 +978,7 @@
           }
         } else {
           haptic('heavy');
+          sfx.bad();
           b.classList.add('bad');
           later(() => b.classList.remove('bad'), 300);
         }
@@ -950,7 +1033,7 @@
       if (showing) return;
       btns[i].classList.add('lit'); later(() => btns[i].classList.remove('lit'), 180);
       if (i === seq[pos]) {
-        pos += 1; haptic('medium');
+        pos += 1; haptic('medium'); sfx.roast();
         const pct = (pos / TARGET) * 100;
         paint(pct); fx.triggerRoastPulse(pct);
         $('step-badge').textContent = `${pos}/${TARGET}`;
@@ -1019,7 +1102,7 @@
         b.onclick = () => {
           if (done || !val || !nbrs(empty).includes(i)) return;
           [board[empty], board[i]] = [board[i], board[empty]];
-          haptic('medium'); fx.pound(); draw();
+          haptic('medium'); sfx.pound(); fx.pound(); draw();
           if (board.every((v, j) => v === SOLVED[j])) {
             done = true; haptic('heavy');
             later(() => fx.grounds(160, 112, 24), 100);
@@ -1050,7 +1133,7 @@
         if (open.length === 2) {
           const [a, c] = open; open = [];
           if (a.sym === c.sym) {
-            matched += 1; haptic('medium');
+            matched += 1; haptic('medium'); sfx.chime();
             a.el.classList.add('done'); c.el.classList.add('done');
             fx.setHeat(matched / 4);
             $('stage').classList.toggle('hot', matched >= 2);
@@ -1101,7 +1184,7 @@
         b.onclick = () => {
           if (locked || b.classList.contains('done')) return;
           if (n === next) {
-            haptic('light'); b.classList.add('done');
+            haptic('light'); sfx.pour(); b.classList.add('done');
             const pct = next / total;
             paint(pct); fx.triggerPour(cup, pct);
             next += 1;
@@ -1112,7 +1195,7 @@
               else { toast(`${CUP_NAMES[cup - 1]} ✨`); later(renderStep, 600); }
             }
           } else {
-            haptic('heavy'); b.classList.add('bad');
+            haptic('heavy'); sfx.bad(); b.classList.add('bad');
             toast(`መጀመሪያ ${next}`);
             locked = true;
             later(() => { locked = false; build(); }, 380);

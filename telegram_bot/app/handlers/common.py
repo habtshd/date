@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from aiogram import F, Router
-from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, ReplyKeyboardRemove
 
@@ -609,7 +608,6 @@ async def cb_acc_view_profile(
     store: SessionStore,
     api: BackendApiClient,
 ) -> None:
-    from .common import cb_menu
     from ..formatters import format_my_profile
     from ..keyboards import profile_actions_keyboard
 
@@ -638,15 +636,10 @@ async def cb_acc_edit_profile(
     api: BackendApiClient,
 ) -> None:
     from ..keyboards import profile_actions_keyboard
-    from ..formatters import format_my_profile
 
     session = await ensure_user_ready(callback, store, api)
     if not session or not callback.message:
         return
-
-    profile = await api.get_profile(session)
-    user = await api.get_me(session)
-    prefs = await api.get_preferences(session)
 
     await rich_answer(
         callback.message,
