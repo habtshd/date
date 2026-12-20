@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -38,10 +37,7 @@ from app.constants import (
     TOP_LIMIT,
 )
 from app.formatters import (
-    format_flow_congrats,
-    format_flow_main_menu,
     format_flow_profile_card,
-    format_flow_terms,
     pe,
 )
 from app.fayda_qr import FaydaQrData, FaydaQrError

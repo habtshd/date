@@ -189,7 +189,6 @@ async def test_old_accept_button_after_payment_changes_nothing():
     from app.handlers.matches import cb_conn_accept
 
     store = await _store_with_user()
-    sess = await store.get(501)
     api = MagicMock(spec=BackendApiClient)
     api.respond_connection_request = AsyncMock(
         side_effect=ApiError("answered", 409, "ALREADY_ANSWERED", {"currentStatus": "PAID"})
