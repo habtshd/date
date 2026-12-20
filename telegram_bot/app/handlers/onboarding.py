@@ -653,7 +653,10 @@ async def step_pref_goal(
 @router.callback_query(
     OnboardingStates.selecting_interests, F.data.startswith("ob_int:toggle:")
 )
-async def toggle_interest(callback: CallbackQuery, state: FSMContext) -> None:
+async def toggle_interest(callback: CallbackQuery, state: FSMContext, store: SessionStore | None = None) -> None:
+    lang = "en"
+    if store is not None and callback.from_user is not None:
+        lang = (await store.get(callback.from_user.id)).language or "en"
     iid = callback.data.split(":", 2)[2]
     data = await state.get_data()
     available = data.get("available_interests") or []
@@ -666,7 +669,7 @@ async def toggle_interest(callback: CallbackQuery, state: FSMContext) -> None:
     if callback.message:
         try:
             await callback.message.edit_reply_markup(
-                reply_markup=interests_keyboard(available, selected, lang=session.language)
+                reply_markup=interests_keyboard(available, selected, lang=lang)
             )
         except Exception:
             pass

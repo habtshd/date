@@ -205,10 +205,16 @@ async def cmd_verify(
         return
 
     if session.is_verified:
+        is_am = session.language == "am"
         await rich_answer(
             message,
-            f"{pe('✅')} <b>You're Verified! {pe('🇪🇹')}</b>\n\n"
-            "<blockquote>Your Fayda identity is confirmed and your profile is active across Agar.</blockquote>",
+            (
+                f"{pe('✅')} <b>ተረጋግጠዋል! {pe('🇪🇹')}</b>\n\n"
+                "<blockquote>የፋይዳ ማንነትዎ ተረጋግጧል፤ መገለጫዎ በአጋር ውስጥ ንቁ ነው።</blockquote>"
+                if is_am
+                else f"{pe('✅')} <b>You're Verified! {pe('🇪🇹')}</b>\n\n"
+                "<blockquote>Your Fayda identity is confirmed and your profile is active across Agar.</blockquote>"
+            ),
             reply_markup=home_button_keyboard(session.language),
         )
         return
@@ -252,11 +258,16 @@ async def handle_fayda_qr_photo(
         qr_data = decode_fayda_qr_from_image(image_bytes)
     except FaydaQrError as exc:
         logger.warning("Fayda QR photo scan failed: %s", exc)
+        is_am = session.language == "am"
         await rich_answer(
             message,
-            f"❌ <b>Could Not Read Your Fayda Card</b>\n\n<blockquote>{exc}</blockquote>",
+            (
+                f"❌ <b>የፋይዳ ካርድዎን ማንበብ አልተቻለም</b>\n\n<blockquote>{exc}</blockquote>"
+                if is_am
+                else f"❌ <b>Could Not Read Your Fayda Card</b>\n\n<blockquote>{exc}</blockquote>"
+            ),
             reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[[ibtn("Cancel", "nav:cancel", emoji="❌", style="danger")]]
+                inline_keyboard=[[ibtn("ሰርዝ" if is_am else "Cancel", "nav:cancel", emoji="❌", style="danger")]]
             ),
         )
         return
@@ -279,7 +290,12 @@ async def handle_fayda_qr_document(
         return
     mime = (message.document.mime_type or "").lower()
     if not mime.startswith("image/"):
-        await message.answer("⚠️ Please send a photo (JPG or PNG) of the back of your Fayda card.")
+        is_am = session.language == "am"
+        await message.answer(
+            "⚠️ እባክዎ የፋይዳ ካርድዎን የጀርባ ፎቶ (JPG ወይም PNG) ይላኩ።"
+            if is_am
+            else "⚠️ Please send a photo (JPG or PNG) of the back of your Fayda card."
+        )
         return
 
     file = await bot.get_file(message.document.file_id)
@@ -290,11 +306,16 @@ async def handle_fayda_qr_document(
         qr_data = decode_fayda_qr_from_image(image_bytes)
     except FaydaQrError as exc:
         logger.warning("Fayda QR photo scan failed: %s", exc)
+        is_am = session.language == "am"
         await rich_answer(
             message,
-            f"❌ <b>Could Not Read Your Fayda Card</b>\n\n<blockquote>{exc}</blockquote>",
+            (
+                f"❌ <b>የፋይዳ ካርድዎን ማንበብ አልተቻለም</b>\n\n<blockquote>{exc}</blockquote>"
+                if is_am
+                else f"❌ <b>Could Not Read Your Fayda Card</b>\n\n<blockquote>{exc}</blockquote>"
+            ),
             reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[[ibtn("Cancel", "nav:cancel", emoji="❌", style="danger")]]
+                inline_keyboard=[[ibtn("ሰርዝ" if is_am else "Cancel", "nav:cancel", emoji="❌", style="danger")]]
             ),
         )
         return
@@ -305,13 +326,22 @@ async def handle_fayda_qr_document(
 
 
 @router.message(VerificationStates.waiting_for_fayda_qr)
-async def handle_fayda_qr_non_image(message: Message) -> None:
+async def handle_fayda_qr_non_image(message: Message, store: SessionStore | None = None) -> None:
+    lang = "en"
+    if store is not None and message.from_user is not None:
+        lang = (await store.get(message.from_user.id)).language or "en"
+    is_am = lang == "am"
     await rich_answer(
         message,
-        f"{pe('📷')} <b>Photo Required</b>\n\n"
-        "<blockquote>Please send a clear photo of the <b>back of your Fayda card</b>.</blockquote>",
+        (
+            f"{pe('📷')} <b>ፎቶ ያስፈልጋል</b>\n\n"
+            "<blockquote>እባክዎ <b>የፋይዳ ካርድዎን የጀርባ</b> ግልጽ ፎቶ ይላኩ።</blockquote>"
+            if is_am
+            else f"{pe('📷')} <b>Photo Required</b>\n\n"
+            "<blockquote>Please send a clear photo of the <b>back of your Fayda card</b>.</blockquote>"
+        ),
         reply_markup=InlineKeyboardMarkup(
-            inline_keyboard=[[ibtn("Cancel", "nav:cancel", emoji="❌", style="danger")]]
+            inline_keyboard=[[ibtn("ሰርዝ" if is_am else "Cancel", "nav:cancel", emoji="❌", style="danger")]]
         ),
     )
 

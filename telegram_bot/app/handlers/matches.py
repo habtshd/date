@@ -380,7 +380,7 @@ async def cb_conn_decline(
         decline_text,
         reply_markup=_flow_home_markup(lang),
     )
-    await callback.answer("Declined")
+    await callback.answer("ተሰርዟል" if lang == "am" else "Declined")
 
 
 @router.callback_query(F.data.startswith("conn:blockuser:"))
@@ -398,13 +398,19 @@ async def cb_conn_block(
     try:
         await api.block_user(session, target_user_id)
         lang = session.language or "en"
+        is_am = lang == "am"
         await rich_answer(
             callback.message,
-            "🚫 <b>User Blocked</b>\n\n"
-            "This user has been blocked. They will not be able to send you requests or view your profile.",
+            (
+                "🚫 <b>ተጠቃሚው ታግዷል</b>\n\n"
+                "ይህ ተጠቃሚ ታግዷል። ጥያቄ መላክ ወይም መገለጫዎን ማየት አይችሉም።"
+                if is_am
+                else "🚫 <b>User Blocked</b>\n\n"
+                "This user has been blocked. They will not be able to send you requests or view your profile."
+            ),
             reply_markup=_flow_home_markup(lang),
         )
-        await callback.answer("User blocked", show_alert=True)
+        await callback.answer("ታግደዋል" if is_am else "User blocked", show_alert=True)
     except ApiError as exc:
         await handle_api_error(callback, exc, store)
 
@@ -929,14 +935,21 @@ async def cb_photo_perm_request(
             use_flow_keyboard=False,
         )
         lang = session.language or "en"
+        is_am = lang == "am"
         await rich_answer(
             callback.message,
-            "🔒 <b>Photo Permission Requested</b>\n\n"
-            "A private permission request has been sent to the photo owner.\n\n"
-            "You will be able to view their photographs if they grant permission.",
+            (
+                "🔒 <b>የፎቶ ፈቃድ ተጠይቋል</b>\n\n"
+                "የግል የፈቃድ ጥያቄ ለፎቶው ባለቤት ተልኳል።\n\n"
+                "ፈቃድ ከሰጡዎት ፎቶዎቻቸውን ማየት ይችላሉ።"
+                if is_am
+                else "🔒 <b>Photo Permission Requested</b>\n\n"
+                "A private permission request has been sent to the photo owner.\n\n"
+                "You will be able to view their photographs if they grant permission."
+            ),
             reply_markup=_flow_home_markup(lang),
         )
-        await callback.answer("Permission requested", show_alert=False)
+        await callback.answer("ጥያቄ ተልኳል" if is_am else "Permission requested", show_alert=False)
     except ApiError as exc:
         await handle_api_error(callback, exc, store)
 
@@ -955,13 +968,19 @@ async def cb_photo_perm_grant(
     lang = session.language or "en"
     try:
         await api.respond_photo_permission(session, perm_id, "ALLOW")
+        is_am = lang == "am"
         await rich_answer(
             callback.message,
-            "✅ <b>Permission Granted</b>\n\n"
-            "You have granted permission for this member to view your private photographs. You can revoke it anytime.",
+            (
+                "✅ <b>ፈቃድ ተሰጥቷል</b>\n\n"
+                "ይህ አባል የግል ፎቶዎችዎን እንዲያይ ፈቃድ ሰጥተዋል። በፈለጉት ጊዜ መሰረዝ ይችላሉ።"
+                if is_am
+                else "✅ <b>Permission Granted</b>\n\n"
+                "You have granted permission for this member to view your private photographs. You can revoke it anytime."
+            ),
             reply_markup=_flow_home_markup(lang),
         )
-        await callback.answer("Granted ✅")
+        await callback.answer("ተሰጥቷል ✅" if is_am else "Granted ✅")
     except ApiError as exc:
         await handle_api_error(callback, exc, store)
 
@@ -980,13 +999,19 @@ async def cb_photo_perm_decline(
     lang = session.language or "en"
     try:
         await api.respond_photo_permission(session, perm_id, "DECLINE")
+        is_am = lang == "am"
         await rich_answer(
             callback.message,
-            "❌ <b>Permission Declined</b>\n\n"
-            "Your photographs remain private and inaccessible to this member.",
+            (
+                "❌ <b>ፈቃድ ተከልክሏል</b>\n\n"
+                "ፎቶዎችዎ በግል ተጠብቀው ይቆያሉ።"
+                if is_am
+                else "❌ <b>Permission Declined</b>\n\n"
+                "Your photographs remain private and inaccessible to this member."
+            ),
             reply_markup=_flow_home_markup(lang),
         )
-        await callback.answer("Declined")
+        await callback.answer("ተከልክሏል" if is_am else "Declined")
     except ApiError as exc:
         await handle_api_error(callback, exc, store)
 
