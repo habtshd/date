@@ -95,6 +95,7 @@ const state = {
   notifications: new Map(),
   walletTx: new Map(), // userId -> [{ id, userId, delta, balance, type, meta, createdAt }]
   gameAnswers: new Map(), // userId -> { questionId: 'a' | 'b' }
+  game3d: new Map(), // userId -> { coffee: '32…', house: '…' }: one digit of stars per finished level
 };
 
 function calculateAgeFromDob(dobStr) {
@@ -283,6 +284,7 @@ function saveLocalDbNow() {
       likes: Array.from(state.likes),
       walletTx: Array.from(state.walletTx.entries()),
       gameAnswers: Array.from(state.gameAnswers.entries()),
+      game3d: Array.from(state.game3d.entries()),
       posts,
     };
     const tmp = `${LOCAL_DB_PATH}.tmp`;
@@ -327,6 +329,7 @@ function loadLocalDb() {
     loadMap(data.notifications, state.notifications);
     loadMap(data.walletTx, state.walletTx);
     loadMap(data.gameAnswers, state.gameAnswers);
+    loadMap(data.game3d, state.game3d);
     if (Array.isArray(data.blocks)) {
       for (const [k, list] of data.blocks) {
         if (k !== undefined) state.blocks.set(k, new Set(Array.isArray(list) ? list : []));
@@ -2147,8 +2150,8 @@ function gamePlayer(req) {
   return findUserByTelegramId(tgUser.id);
 }
 
-const GAME_ROUND_MIN_SECONDS = { cards: 15, coffee: 20, house: 20 };
-const GAME_ROUND_COINS = { cards: 2, coffee: 3, house: 3 };
+const GAME_ROUND_MIN_SECONDS = { cards: 15, coffee: 20, house: 20, coffee3d: 25, house3d: 25 };
+const GAME_ROUND_COINS = { cards: 2, coffee: 3, house: 3, coffee3d: 3, house3d: 3 };
 const usedGameRounds = new Map(); // nonce -> expiry
 
 function signGameRound(userId, kind, startedAt, nonce) {
@@ -2176,8 +2179,11 @@ app.post('/api/v1/games/agar/session', (req, res) => {
       gender,
       seeking: oppositeGender(gender),
       verified: Boolean(user.isVerified),
+      // An accepted (or already paid) connection moves the 3D coffee corner indoors.
+      connected: Array.from(state.connectionRequests.values()).some((r) => (r.status === 'ACCEPTED' || r.status === 'PAID') && (r.senderId === user.id || r.receiverId === user.id)),
     },
     answers: state.gameAnswers.get(user.id) || {},
+    levels: progress3d(user.id),
     wallet: walletSummary(user.id),
   });
 });
@@ -2226,6 +2232,35 @@ app.post('/api/v1/games/agar/matches', (req, res) => {
   }
   matches.sort((a, b) => b.percent - a.percent || b.common - a.common);
   res.json({ success: true, matches: matches.slice(0, 10) });
+});
+
+// ─── 3D games: one digit (1-3 stars) per finished level, levels in order ────
+const LEVELS_3D = 1000;
+function cleanProgress3d(text) {
+  return typeof text === 'string' && /^[1-3]*$/.test(text) ? text.slice(0, LEVELS_3D) : '';
+}
+function mergeProgress3d(a, b) {
+  const x = cleanProgress3d(a);
+  const y = cleanProgress3d(b);
+  let out = '';
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) out += Math.max(Number(x[i]) || 0, Number(y[i]) || 0);
+  return out;
+}
+function progress3d(userId) {
+  return state.game3d.get(userId) || {};
+}
+
+app.post('/api/v1/games/agar/progress', (req, res) => {
+  const user = gamePlayer(req);
+  if (!user) return res.status(401).json({ success: false, error: 'OPEN_FROM_BOT' });
+  const mode = String(req.body?.mode || '');
+  if (mode !== 'coffee' && mode !== 'house') return res.status(400).json({ success: false, error: 'BAD_MODE' });
+  const saved = { ...progress3d(user.id) };
+  saved[mode] = mergeProgress3d(saved[mode], req.body?.progress);
+  state.game3d.set(user.id, saved);
+  scheduleLocalDbSave();
+  Promise.resolve(neonDb.setGame3dProgress?.(user.id, saved)).catch(() => {});
+  res.json({ success: true, levels: saved });
 });
 
 // A round must be started on the server and last a minimum time before it can pay out.

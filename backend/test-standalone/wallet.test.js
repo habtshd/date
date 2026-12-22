@@ -211,6 +211,34 @@ test('game earn supports house rounds (male game) with 20s minimum and 3 coins',
   assert.strictEqual(coins(m), 3);
 });
 
+test('3d game progress: only valid level strings, merged, never lowered', async () => {
+  const a = member();
+  let r = await call('POST', '/api/v1/games/agar/progress', { body: { initData: initDataFor(tgOf(a)), mode: 'coffee', progress: '331' } });
+  assert.deepStrictEqual(r.body.levels, { coffee: '331' });
+  r = await call('POST', '/api/v1/games/agar/progress', { body: { initData: initDataFor(tgOf(a)), mode: 'coffee', progress: '123' } });
+  assert.strictEqual(r.body.levels.coffee, '333', 'stars merge upward and never drop');
+  r = await call('POST', '/api/v1/games/agar/progress', { body: { initData: initDataFor(tgOf(a)), mode: 'house', progress: '3x9' } });
+  assert.strictEqual(r.body.levels.house, '', 'anything but 1-3 digits is dropped');
+  assert.strictEqual(r.body.levels.coffee, '333');
+  r = await call('POST', '/api/v1/games/agar/progress', { body: { initData: initDataFor(tgOf(a)), mode: 'evil', progress: '3' } });
+  assert.strictEqual(r.status, 400);
+  r = await call('POST', '/api/v1/games/agar/progress', { body: { initData: 'forged', mode: 'coffee', progress: '3' } });
+  assert.strictEqual(r.status, 401);
+  r = await call('POST', '/api/v1/games/agar/session', { body: { initData: initDataFor(tgOf(a)) } });
+  assert.strictEqual(r.body.levels.coffee, '333', 'the session hands the saved levels back');
+  assert.strictEqual(r.body.player.connected, false, 'no connection yet, so coffee stays outside');
+});
+
+test('3d rounds pay coins after 25 seconds', async () => {
+  const a = member();
+  let r = await call('POST', '/api/v1/games/agar/start', { body: { initData: initDataFor(tgOf(a)), kind: 'coffee3d' } });
+  assert.ok(r.body.round.startsWith('coffee3d.'));
+  r = await call('POST', '/api/v1/games/agar/earn', { body: { initData: initDataFor(tgOf(a)), round: oldRound(a, 'house3d', 10) } });
+  assert.strictEqual(r.body.error, 'ROUND_TIME');
+  r = await call('POST', '/api/v1/games/agar/earn', { body: { initData: initDataFor(tgOf(a)), round: oldRound(a, 'house3d', 40) } });
+  assert.strictEqual(r.body.earned, 3);
+});
+
 test('game matches: opposite gender only, with match %', async () => {
   const man = member({ faydaProfile: { gender: 'MALE' } });
   const woman = member({ faydaProfile: { gender: 'FEMALE' } });

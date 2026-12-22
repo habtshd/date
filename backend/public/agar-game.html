@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
 <title>አጋር · ቡና</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="stylesheet" href="/game3d/game.css" />
 <style>
   :root {
     --bg: #110a06;
@@ -602,6 +603,11 @@
       <button type="button" data-diff="normal" class="on">መካከለኛ</button>
       <button type="button" data-diff="master">ባለሙያ</button>
     </div>
+    <div class="card" id="card-3d">
+      <div class="art a" id="art-3d">🎬</div>
+      <div><h3 id="title-3d">3D ጨዋታ</h3><p id="sub-3d">1000 ደረጃዎች · በ3D ይገንቡ</p></div>
+      <span class="chev">›</span>
+    </div>
     <div class="card" data-go="craft">
       <div class="art a" id="craft-art">🫖</div>
       <div><h3 id="craft-title">ቡና ማፍላት</h3><p id="craft-sub">5 እንቆቅልሾች · ከማጠብ እስከ በረካ</p></div>
@@ -674,6 +680,7 @@
   <button type="button" data-go="matches"><span>💞</span>መመሳሰል</button>
 </nav>
 <div class="toast" id="toast"></div>
+<div id="g3" hidden></div>
 
 <script>
 (() => {
@@ -812,6 +819,7 @@
     $('nav-craft-icon').textContent = meta.navIcon;
     $('nav-craft-label').textContent = meta.navLabel;
     $('st-done-label').textContent = meta.doneLabel;
+    tune3dCard?.();
     $('craft-steps').innerHTML = meta.stepIcons.map((ic) => `<span>${ic}</span>`).join('');
     renderStats();
   }
@@ -2612,12 +2620,71 @@
 
   $('to-bot').onclick = () => { if (tg) tg.close(); };
 
+  // ── 3D games (loaded only when opened, so the 2D game stays light) ──────
+  let game3d = null;
+  let levels3d = {};
+  let connected3d = false;
+  var ready3d = true;
+  function tune3dCard() {
+    if (!ready3d) return;
+    const house = mode === 'house';
+    $('art-3d').textContent = house ? '🏗️' : '🫖';
+    $('title-3d').textContent = house ? '3D ቤት መሥራት' : '3D የቡና ሥነ ሥርዓት';
+    const saved = levels3d[house ? 'house' : 'coffee'] || '';
+    $('sub-3d').textContent = `1000 ደረጃዎች · ደረጃ ${Math.min(1000, saved.length + 1)}`;
+  }
+  $('card-3d').onclick = async () => {
+    sfx.tap();
+    haptic('light');
+    const card = $('card-3d');
+    card.style.opacity = '.55';
+    try {
+      if (!game3d) {
+        const { createGame3d } = await import('/game3d/app.mjs');
+        game3d = createGame3d({
+          root: $('g3'),
+          tg,
+          onClose: () => { tune3dCard(); },
+          onCoins: (w) => showWallet(w),
+          api: {
+            async saveProgress(gameMode, text) {
+              const r = await post('/progress', { mode: gameMode, progress: text });
+              if (r && r.levels) {
+                levels3d = r.levels;
+                return r.levels[gameMode] || '';
+              }
+              return '';
+            },
+            async startRound(kind) {
+              const r = await post('/start', { kind });
+              return r && r.round ? r.round : null;
+            },
+            async earn(token) {
+              const r = await post('/earn', { round: token });
+              if (r && r.success && r.wallet) showWallet(r.wallet);
+              return r;
+            },
+          },
+        });
+      }
+      clearAllTimers();
+      stopEngines();
+      await game3d.open(mode, levels3d, { connected: connected3d });
+    } catch (err) {
+      toast('3D ጨዋታውን መጫን አልተቻለም');
+    }
+    card.style.opacity = '';
+  };
+  tune3dCard();
+
   (async () => {
     if (!online) return;
     const r = await post('/session');
     if (!r || !r.success) return;
     gender = r.player.gender;
     answers = r.answers || {};
+    levels3d = r.levels || {};
+    connected3d = r.player.connected === true;
     showWallet(r.wallet);
     if (r.player.name) $('hello').textContent = r.player.name;
     // Female users get the Coffee Ceremony; Male users get House Building.
@@ -2625,6 +2692,7 @@
     if (gender === 'MALE') applyMode('house', true);
     else if (gender === 'FEMALE') applyMode('coffee', true);
     else applyMode(mode, false);
+    tune3dCard();
     if (prevMode !== mode && $('s-craft').classList.contains('on')) {
       stopEngines();
       clearAllTimers();

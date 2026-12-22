@@ -343,6 +343,7 @@ async function ensureSchema() {
   // Wallet: in-app coins (no cash-out) with a transaction log, and Agar game answers.
   await safeQuery(`ALTER TABLE user_data ADD COLUMN IF NOT EXISTS coins INT DEFAULT 0`);
   await safeQuery(`ALTER TABLE user_data ADD COLUMN IF NOT EXISTS game_answers JSONB DEFAULT '{}'::jsonb`);
+  await safeQuery(`ALTER TABLE user_data ADD COLUMN IF NOT EXISTS game3d_levels JSONB DEFAULT '{}'::jsonb`);
   await query(`
     CREATE TABLE IF NOT EXISTS wallet_transactions (
       id          TEXT PRIMARY KEY,
@@ -789,6 +790,11 @@ async function recordWalletTx(tx) {
     [tx.id, tx.userId, tx.delta, tx.balance, tx.type, JSON.stringify(tx.meta || {}), tx.createdAt]
   );
   await query('UPDATE user_data SET coins = $2, updated_at = NOW() WHERE user_id = $1', [tx.userId, tx.balance]);
+}
+
+async function setGame3dProgress(userId, levels) {
+  if (!pool || !userId) return;
+  await query('UPDATE user_data SET game3d_levels = $2, updated_at = NOW() WHERE user_id = $1', [userId, JSON.stringify(levels || {})]);
 }
 
 async function setGameAnswers(userId, answers) {
@@ -1315,6 +1321,7 @@ module.exports = {
   setUserCredits,
   recordWalletTx,
   setGameAnswers,
+  setGame3dProgress,
   saveFeedPhoto,
   getFeedPhoto,
   deleteFeedPhotosOf,
