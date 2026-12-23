@@ -376,7 +376,6 @@ export function person(seed) {
   const darker = (k) => tone.clone().multiplyScalar(k);
   const cloth = CLOTH[seed % CLOTH.length];
   const wrap = WRAP[seed % WRAP.length];
-  const cotton = mat('#ffffff', 0.92, { map: TEX.tibeb(...cloth) });
   const hair = new T.Color(seed % 5 === 3 ? '#2e2520' : '#120d0b');
   // In the order of the channels in build-people.py.
   const palette = [
@@ -394,29 +393,9 @@ export function person(seed) {
 
   // Seated on a low stool, facing +z.
   const stool = PROPS.berchuma();
+  stool.scale.y = 1.46; // the seat reaches up to the hips
   g.add(stool);
-  const skirt = lathe(female ? 'skirtF' : 'skirtM', female
-    ? [[0.36, 0.02], [0.35, 0.1], [0.3, 0.26], [0.22, 0.4], [0.15, 0.5], [0.14, 0.55]]
-    : [[0.26, 0.05], [0.265, 0.14], [0.25, 0.3], [0.2, 0.42], [0.155, 0.5], [0.15, 0.55]], cotton, 110);
-  skirt.scale.z = 1.12;
-  skirt.position.z = 0.05;
-  // Gathered pleats, deeper towards the hem.
-  if (!skirt.geometry.userData.pleated) {
-    const p = skirt.geometry.attributes.position;
-    for (let i = 0; i < p.count; i += 1) {
-      const depth = Math.max(0, 1 - p.getY(i) / 0.55) * 0.075;
-      const k = 1 + Math.sin(Math.atan2(p.getX(i), p.getZ(i)) * 11) * depth;
-      p.setXYZ(i, p.getX(i) * k, p.getY(i), p.getZ(i) * k);
-    }
-    skirt.geometry.computeVertexNormals();
-    skirt.geometry.userData.pleated = true;
-  }
-  // Lathe UVs run bottom to top; the border belongs at the hem.
-  if (!skirt.geometry.userData.flipped) {
-    const uv = skirt.geometry.attributes.uv;
-    for (let i = 0; i < uv.count; i += 1) uv.setY(i, uv.getY(i) * 0.98 + 0.02);
-    skirt.geometry.userData.flipped = true;
-  }
+  const legs = part(female ? 'legsF' : 'legsM');
   const upper = new T.Group();
   upper.position.y = 0.5;
   upper.add(part(female ? 'bodyF' : 'bodyM'), part('hands'));
@@ -438,7 +417,7 @@ export function person(seed) {
     if (seed % 5 === 3) head.add(mesh('kufi', () => new T.CylinderGeometry(0.098, 0.106, 0.062, 32), mat(wrap, 0.85), 0, 0.252, -0.015));
   }
   upper.add(head);
-  g.add(skirt, upper);
+  g.add(legs, upper);
 
   const phase = rng.next() * 6;
   let nextBlink = 1 + rng.next() * 3;

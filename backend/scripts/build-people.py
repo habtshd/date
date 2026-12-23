@@ -607,19 +607,20 @@ def make_body(female):
         reach = (hit - axis).dot(out) if hit else 0.05
         return axis + out * (reach + lift)
 
-    # Tibeb down the front: a border strip with diamonds on it.
+    # Tibeb down the front: a border strip with diamonds on it. Men wear one narrow woven strip.
     def front(x, y, lift):
         hit = tree.ray_cast(V(x, y, 0.5), V(0, 0, -1))[0]
         return V(x, y, (hit.z if hit else 0.08) + lift)
 
-    for x0, x1, colour, lift in ((-0.026, 0.026, TRIM2, 0.0016), (-0.019, 0.019, DRESS, 0.0024)):
+    strips = ((-0.018, 0.018, TRIM2, 0.0016), (-0.012, 0.012, DRESS, 0.0024)) if female else ((-0.007, 0.007, TRIM, 0.0018),)
+    for x0, x1, colour, lift in strips:
         part.add(grid(6, 40, lambda u, v: front(x0 + (x1 - x0) * u, 0.02 + 0.285 * v, lift), closed=False), colour)
-    for i in range(10):
+    for i in range(10 if female else 0):
         cy = 0.035 + i * 0.028
 
         def diamond(u, v, cy=cy):
             p, q = u * 2 - 1, v * 2 - 1
-            return front((p + q) * 0.0078, cy + (p - q) * 0.0115, 0.0034)
+            return front((p + q) * 0.0055, cy + (p - q) * 0.0085, 0.0034)
 
         part.add(grid(4, 4, diamond, closed=False), TRIM)
 
@@ -634,28 +635,88 @@ def make_body(female):
                 return b - d * (near + (far - near) * v) + (side * math.cos(u * math.tau) + up * math.sin(u * math.tau)) * radius
             part.add(grid(32, 2, ring), colour)
 
-    # Netela: a thin shawl over both shoulders, one end thrown down the front.
+    # Netela: a soft shawl, open at the front, falling over the upper arms with two long ends.
+    gap = 0.34
+
+    def netela_low(a):
+        back = max(0, -math.cos(a))
+        end = math.exp(-((abs(math.atan2(math.sin(a), math.cos(a))) - gap - 0.12) / 0.2) ** 2)
+        long = 0.19 if math.sin(a) > 0 else 0.11  # one end longer than the other
+        return 0.175 - 0.075 * back - long * end + 0.009 * math.sin(a * 5)
+
     def netela(u, v):
-        a = (u - 0.5) * math.tau
-        front = max(0, math.cos(a))
-        low = 0.212 - 0.05 * max(0, -math.cos(a)) - 0.16 * math.exp(-((a - 0.62) / 0.32) ** 2)
-        low += 0.075 * front ** 8 * (a < 0.2)
-        y = 0.338 + (low - 0.338) * v
-        ripple = math.sin(a * 17 + v * 3) * 0.0042 * min(1, v * 2.5) + math.sin(v * 21 + a * 5) * 0.0018
-        return surface(a, y, 0.0105 + ripple + (0.004 if v < 0.06 else 0))
+        a = gap + u * (math.tau - 2 * gap)
+        y = 0.34 + (netela_low(a) - 0.34) * v
+        ripple = math.sin(a * 13 + v * 4) * 0.006 * v + math.sin(v * 17 + a * 4) * 0.0022
+        return surface(a, y, 0.016 + ripple)
 
     def netela_paint(p):
-        a = math.atan2(p.x, p.z + 0.005)
-        low = 0.212 - 0.05 * max(0, -math.cos(a)) - 0.16 * math.exp(-((a - 0.62) / 0.32) ** 2)
-        low += 0.075 * max(0, math.cos(a)) ** 8 * (a < 0.2)
-        rise = p.y - low
-        if rise < 0.012:
+        rise = p.y - netela_low(math.atan2(p.x, p.z + 0.005) % math.tau)
+        if rise < 0.02 or 0.028 < rise < 0.034:
             return (TRIM, TRIM, 0)
-        if 0.018 < rise < 0.024:
-            return (TRIM2, TRIM2, 0)
-        return blend(DRESS, WRAP, 0.3)
+        return blend(DRESS, SKIN, 0.09)  # unbleached cotton, a shade warmer than the dress
 
-    part.add(grid(96, 24, netela), netela_paint)
+    part.add(grid(96, 30, netela, closed=False), netela_paint)
+    return part
+
+
+def make_legs(female):
+    """The lower half of a seated person: a lap, knees and shins under real cloth."""
+    part = Part()
+    bm = bmesh.new()
+    ellipsoid(bm, (0, 0.505, 0.0), (0.152, 0.075, 0.122))
+    for s in (-1, 1):
+        if female:
+            capsule(bm, [(0.075 * s, 0.502, 0.0), (0.084 * s, 0.502, 0.255)], [0.066, 0.056])
+            capsule(bm, [(0.084 * s, 0.502, 0.255), (0.082 * s, 0.3, 0.305), (0.085 * s, 0.085, 0.3)], [0.058, 0.06, 0.078])
+        else:
+            capsule(bm, [(0.072 * s, 0.5, 0.0), (0.098 * s, 0.502, 0.265)], [0.066, 0.05])
+            capsule(bm, [(0.098 * s, 0.502, 0.265), (0.104 * s, 0.3, 0.3), (0.106 * s, 0.07, 0.295)], [0.05, 0.043, 0.036])
+    if female:
+        # the cloth stretched between the legs, so the skirt hangs as one piece
+        capsule(bm, [(0, 0.49, 0.02), (0, 0.49, 0.245)], [0.062, 0.05])
+        capsule(bm, [(0, 0.47, 0.25), (0, 0.3, 0.3), (0, 0.095, 0.29)], [0.058, 0.07, 0.092])
+    ob = remesh(bm, 0.0052, 10 if female else 5)
+    for v in ob.data.vertices:  # folds hanging from the knees
+        p = v.co
+        low = max(0.0, min(1.0, (0.47 - p.y) / 0.3))
+        turn = math.atan2(p.x, p.z - 0.29)
+        v.co += v.normal * ((0.0075 if female else 0.0022) * low * math.sin(turn * (13 if female else 9) + p.y * 9))
+    tree = bvh(ob)
+    part.add(ob, DRESS if female else lambda p: blend(DRESS, WRAP, 0.3), 5200 if female else 3600)
+
+    if female:
+        # tibeb round the hem
+        def hem(a, y, lift):
+            out = V(math.sin(a), 0, math.cos(a))
+            axis = V(0, y, 0.295)
+            hit = tree.ray_cast(axis + out * 0.5, -out)[0]
+            return axis + out * (((hit - axis).dot(out) if hit else 0.09) + lift)
+
+        for y0, y1, colour, lift in ((0.062, 0.122, TRIM, 0.0028), (0.052, 0.062, TRIM2, 0.003), (0.122, 0.131, TRIM2, 0.003)):
+            def band(u, v, y0=y0, y1=y1, lift=lift):
+                return hem(u * math.tau, y0 + (y1 - y0) * v, lift)
+            part.add(grid(96, 3, band), colour)
+        for i in range(22):
+            a = i / 22 * math.tau
+
+            def jewel(u, v, a=a):
+                p, q = u * 2 - 1, v * 2 - 1
+                return hem(a + (p + q) * 0.075, 0.092 + (p - q) * 0.012, 0.0045)
+
+            part.add(grid(3, 3, jewel, closed=False), TRIM2)
+    else:
+        tail = bmesh.new()  # the long shirt over the hips and thighs
+        ellipsoid(tail, (0, 0.515, 0.02), (0.158, 0.062, 0.13))
+        for s in (-1, 1):
+            capsule(tail, [(0.072 * s, 0.508, 0.02), (0.085 * s, 0.508, 0.13)], [0.068, 0.062])
+        part.add(remesh(tail, 0.005, 8), DRESS, 1800)
+
+    for s in (-1, 1):  # soft leather shoes
+        shoe = bmesh.new()
+        x = (0.07 if female else 0.106) * s
+        ellipsoid(shoe, (x, 0.033, 0.375 if female else 0.332), (0.038, 0.033, 0.064))
+        part.add(remesh(shoe, 0.005, 3), HAIR, 260)
     return part
 
 
@@ -751,5 +812,6 @@ pack({
     'headF': make_head(her), 'headM': make_head(him), 'eyesF': make_eyes(her), 'eyesM': make_eyes(him),
     'blinkF': make_blink(her), 'blinkM': make_blink(him), 'braids': make_braids(her), 'wrap': make_wrap(her),
     'hair': make_short_hair(him), 'beard': make_beard(him),
-    'bodyF': make_body(True), 'bodyM': make_body(False), 'hands': make_hands(MASKS),
+    'bodyF': make_body(True), 'bodyM': make_body(False),
+    'legsF': make_legs(True), 'legsM': make_legs(False), 'hands': make_hands(MASKS),
 })
