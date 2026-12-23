@@ -2,7 +2,7 @@
 import { GUIDES } from './guides.mjs';
 import { T, ease, clamp } from './engine.mjs';
 import { House, WALL_H } from './house.mjs';
-import { ITEMS, ROOMS, STEPS, builtRooms, cellsOf, clueHolds, clueText, fits, footprint, poweredCells, samePlace, turnMask, WIRE_DIRS } from './levels.mjs';
+import { ITEMS, ROOMS, STEPS, builtRooms, poweredCells, turnMask, WIRE_DIRS } from './levels.mjs';
 import { itemPicture, label, makeItem, mat, paint } from './props.mjs';
 
 const say = (n) => ITEMS[n].am;
@@ -94,80 +94,82 @@ export function playHouse(ctx) {
   // Every step opens with its how-to pop-up.
   const intro = (card, kind = level.kind) => hud.card({ ...card, how: GUIDES[`house.${kind}`] });
 
+  // Build piece by piece: tap a ghost, or press the button for the next one.
+  function buildEach(pieces, button, doneText) {
+    const left = new Set(pieces);
+    let busy = false;
+    const badge = () => hud.badge(`${pieces.length - left.size}/${pieces.length}`);
+    const build = async (piece) => {
+      if (busy || done || !left.has(piece)) return;
+      busy = true;
+      left.delete(piece);
+      haptic('medium');
+      await piece.build();
+      badge();
+      busy = false;
+      if (!left.size) win(doneText);
+    };
+    views();
+    badge();
+    hud.actions([{ label: button, main: true, on: () => build(left.values().next().value) }]);
+    e.onTap = (x, y) => {
+      if (walkTap(x, y)) return;
+      const hit = e.pick(x, y, [...left].map((p) => p.mesh).filter(Boolean));
+      if (hit) build([...left].find((p) => p.mesh === hit.object));
+    };
+  }
+
+  const cement = mat('#b4aea4', 0.95);
+
   const kinds = {
-    // 1. Watch the plan, then name each room from the shape alone.
-    async plan() {
-      house.allFloors().walls();
-      house.viewAll({ spin: level.spin * 0.25 });
+    // 1. Lay the floor of every room.
+    async floors() {
+      house.allFloors();
+      house.viewAll({});
       e.rig.snap();
       hud.title('📐', 'መሠረት', `ደረጃ ${level.level}`);
-      const names = level.plan.rooms.map((r, i) => {
-        const l = label(`${ROOMS[r.id].icon} ${ROOMS[r.id].am}`, { size: 0.52 });
-        l.position.copy(house.center(i)).setY(1.1);
-        house.root.add(l);
-        return l;
-      });
-      await intro({ icon: '📐', title: 'የቤቱ ንድፍ', text: `${level.plan.rooms.length} ክፍሎች። በደንብ ይዩ፣ ከዚያ እያንዳንዱን ክፍል ይለዩ።`, button: '👀 አሳየኝ' });
-      const total = level.viewMs;
-      await e.tween(total / 1000, (_, k) => hud.time(1 - k), ease.linear);
-      hud.time(null);
-      names.forEach((l) => house.root.remove(l));
-      await askRooms();
+      house.floors.forEach((f) => paint(f, e.matGhost));
+      await intro({ icon: '📐', title: 'መሠረት ይጣሉ', text: 'እያንዳንዱን ክፍል ይንኩ፣ ወለሉ ይነጠፋል።', button: '▶ ጀምር' });
+      buildEach(house.floors.map((f, i) => ({
+        mesh: f,
+        build: async () => {
+          const c = house.center(i);
+          paint(f, null);
+          await e.tween(0.35, (k) => { f.position.y = -0.02 + (1 - k) * 1.2; }, ease.inOut);
+          e.dust(c.x, 0.1, c.z, 16, '#d9cdb8');
+          sfx.brick();
+        },
+      })), '⛏️ ወለል አንጥፍ', 'መሠረቱ ተጣለ!');
     },
-    // 2. The walls light up in order; repeat the order.
+    // 2. Raise the walls one by one.
     async walls() {
       house.allFloors().walls();
       house.viewAll({});
       e.rig.snap();
       hud.title('🧱', 'ግድግዳ ገንቡ');
-      await intro({ icon: '🧱', title: 'ግድግዳ ገንቡ', text: 'ግድግዳዎቹ በቅደም ተከተል ይበራሉ። እርስዎም በዚያው ቅደም ተከተል ይንኩ።', button: '▶ ጀምር' });
-      await memoryGame({
-        rounds: level.rounds,
-        reverse: level.reverse,
-        beatMs: level.beatMs,
-        count: level.pads,
-        glow: (i, on) => {
-          const w = house.runs[i % house.runs.length];
-          paint(w.body, on ? e.matGhost : null);
-          if (on) e.sparkle(w.x, 1.3, w.z, 8, '#9fe9ff');
-        },
-        pick: (x, y) => {
-          const hit = e.pick(x, y, house.runs.map((w) => w.body));
-          return hit ? house.runs.findIndex((w) => w.body === hit.object) : -1;
-        },
-        step: (n) => {
-          const w = house.runs[n % house.runs.length];
-          e.dust(w.x, 0.1, w.z, 10, '#d9cdb8');
+      house.manual = true; // the doll-house cut would fight the rising walls
+      house.runs.forEach((w) => { w.group.scale.y = 0.08; paint(w.body, e.matGhost); });
+      await intro({ icon: '🧱', title: 'ግድግዳ ገንቡ', text: 'ሰማያዊውን መስመር ይንኩ ወይም «ግድግዳ ገንባ» ይጫኑ።', button: '▶ ጀምር' });
+      buildEach(house.runs.map((w) => ({
+        mesh: w.body,
+        build: async () => {
+          paint(w.body, null);
           sfx.brick();
+          await e.tween(0.4, (k) => { w.group.scale.y = 0.08 + 0.92 * k; }, ease.inOut);
+          e.dust(w.x, 0.1, w.z, 12, '#d9cdb8');
         },
-      });
+      })), '🧱 ግድግዳ ገንባ', 'ግድግዳዎቹ ቆሙ!');
     },
-    // 3. Remember where the furniture stood, then put it back.
+    // 3. Put each piece of furniture where its outline is.
     async furnish() {
       house.allFloors().walls().fill(builtRooms(level.house, level.step));
       house.viewRoom(roomIndex, { pitch: 0.95 });
       e.rig.snap();
       hud.title(level.icon, level.title, `${level.items.length} ዕቃዎች`);
-      await intro({ icon: level.icon, title: `${level.title} ያስውቡ`, text: `${level.items.length} ዕቃዎች የት እንደነበሩ ያስታውሱ${level.needRot ? '፣ አቅጣጫቸውንም ጨምሮ' : ''}።`, button: '👀 አሳየኝ' });
-      const shown = level.items.map((p) => house.put(roomIndex, p));
-      shown.forEach((o) => e.sparkle(o.position.x, 0.5, o.position.z, 6));
-      if (level.spin) e.rig.spin = level.spin * 0.22;
-      await e.tween(level.viewMs / 1000, (_, k) => hud.time(1 - k), ease.linear);
-      hud.time(null);
-      e.rig.spin = 0;
-      house.empty(roomIndex);
-      await placeGame(level.items, level.tray, level.needRot);
+      await intro({ icon: level.icon, title: `${level.title} ያስውቡ`, text: 'ከታች ዕቃ ይምረጡ፣ ከዚያ ያበራውን ቦታ ይንኩ።', button: '▶ ጀምር' });
+      placeGame(level.items, level.tray);
     },
-    // 4. Place the kitchen (or bathroom) from written clues.
-    async clues() {
-      house.allFloors().walls().fill(builtRooms(level.house, level.step));
-      house.viewRoom(roomIndex, { pitch: 1.0 });
-      e.rig.snap();
-      hud.title(level.icon, level.title, 'ፍንጭ');
-      await intro({ icon: '🔎', title: `${level.title} በፍንጭ`, text: 'የተጻፉትን ፍንጮች አንብበው እያንዳንዱን ዕቃ በትክክለኛው ቦታ ያስቀምጡ።', button: '▶ ጀምር' });
-      await clueGame();
-    },
-    // 5. Turn the wires until every room has power.
+    // 4. Turn the wires until every room has power.
     async wires() {
       house.allFloors().walls();
       house.viewTop(null);
@@ -176,349 +178,98 @@ export function playHouse(ctx) {
       await intro({ icon: '💡', title: 'ሽቦውን አገናኙ', text: 'እያንዳንዱን ሽቦ ነክተው ያዙሩ። ከኃይል ምንጩ ጀምሮ ሁሉም ሳጥኖች እስኪበሩ ድረስ።', button: '▶ ጀምር' });
       await wireGame();
     },
-    // 6. One room changed while you were away. Find what moved.
-    async spot() {
+    // 5. Paint the bare cement walls.
+    async paint() {
       house.allFloors().walls().fill(builtRooms(level.house, level.step));
-      level.before.forEach((p) => house.put(roomIndex, p));
-      house.viewRoom(roomIndex, { pitch: 0.95 });
-      e.rig.snap();
-      hud.title('🔍', 'ምን ተቀየረ?', `${level.changed.length} ለውጦች`);
-      await intro({ icon: '🔍', title: 'ክፍሉን ያጥኑ', text: `ክፍሉን በደንብ ይዩ። ከዚያ ${level.changed.length} ነገሮች ይቀየራሉ — የተቀየሩትን ያግኙ።`, button: '👀 አሳየኝ' });
-      if (level.spin) e.rig.spin = level.spin * 0.22;
-      await e.tween(level.viewMs / 1000, (_, k) => hud.time(1 - k), ease.linear);
-      hud.time(null);
-      e.rig.spin = 0;
-      await spotGame();
-    },
-    // 7. Everything is on the lawn; carry each item to the room it belongs in.
-    async sort() {
-      house.allFloors().walls().roof();
-      const rooms = {};
-      level.items.forEach((p) => { (rooms[p.room] ||= []).push(p); });
       house.viewAll({});
       e.rig.snap();
-      hud.title('🏡', 'ርክክብ', `${level.items.length} ዕቃዎች`);
-      await intro({ icon: '🏡', title: 'የት ነበር?', text: 'ሁሉም ዕቃዎች በየክፍላቸው ይቀመጣሉ። በደንብ ይዩ፣ ከዚያ እያንዳንዱ የት እንደነበረ ይናገሩ።', button: '👀 አሳየኝ' });
-      const shown = level.items.map((p) => house.put(p.room, p));
-      await e.tween(level.viewMs / 1000, (_, k) => hud.time(1 - k), ease.linear);
-      hud.time(null);
-      shown.forEach((o) => house.root.remove(o));
-      house.furniture.forEach((m) => m.clear());
-      await sortGame();
+      hud.title('🎨', 'ቀለም ቅቡ');
+      house.runs.forEach((w) => paint(w.body, cement));
+      await intro({ icon: '🎨', title: 'ግድግዳውን ቀለም ቅቡ', text: 'ግራጫውን ግድግዳ ይንኩ ወይም «ቀለም ቅባ» ይጫኑ።', button: '▶ ጀምር' });
+      buildEach(house.runs.map((w) => ({
+        mesh: w.body,
+        build: async () => {
+          paint(w.body, null);
+          e.sparkle(w.x, 1.3, w.z, 14, '#ffd468');
+          sfx.place();
+          await e.wait(160);
+        },
+      })), '🖌️ ቀለም ቅባ', 'ቤቱ አሸበረቀ!');
+    },
+    // 6. Lay the roof sheet by sheet.
+    async roof() {
+      house.allFloors().walls().fill(builtRooms(level.house, STEPS - 1)).roof();
+      house.viewOutside({});
+      e.rig.snap();
+      hud.title('🏡', 'ጣሪያ ምቱ');
+      const sheets = house.roofGroup.children.slice();
+      sheets.forEach((m) => { m.visible = false; });
+      await intro({ icon: '🏡', title: 'ጣሪያውን ይምቱ', text: '«ቆርቆሮ ምታ» እየተጫኑ ጣሪያውን ያጠናቅቁ።', button: '▶ ጀምር' });
+      buildEach(sheets.map((m) => ({
+        build: async () => {
+          const y = m.position.y;
+          m.visible = true;
+          await e.tween(0.3, (k) => { m.position.y = y + (1 - k) * 1.5; }, ease.inOut);
+          sfx.hammer();
+        },
+      })), '🔨 ቆርቆሮ ምታ', 'ቤቱ ተጠናቋል! 🏡');
     },
   };
 
   // ── Shared mini games ─────────────────────────────────────────────────────
-  async function askRooms() {
-    const order = level.plan.rooms.map((_, i) => i).sort(() => Math.random() - 0.5);
-    const choices = [...new Set(level.plan.rooms.map((r) => r.id))];
-    const marks = [];
-    const at = views();
-    for (let n = 0; n < order.length; n += 1) {
-      const i = order[n];
-      const c = house.center(i);
-      const ring = new T.Mesh(new T.RingGeometry(0.3, 0.46, 24).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ color: '#ffd468', transparent: true, depthWrite: false }));
-      ring.position.copy(c).setY(0.04);
-      house.root.add(ring);
-      e.sparkle(c.x, 0.6, c.z, 10);
-      if (at() !== 'in') house.viewRoom(i, { pitch: 1.15 });
-      house.focus.copy(c);
-      hud.badge(`${n + 1}/${order.length}`);
-      const picked = await new Promise((pickDone) => {
-        hud.tray(choices.map((id) => ({ key: id, emoji: ROOMS[id].icon, name: ROOMS[id].am })), { onPick: pickDone });
-      });
-      house.root.remove(ring);
-      if (picked === level.plan.rooms[i].id) {
-        sfx.good();
-        haptic('light');
-        const l = label(`${ROOMS[picked].icon} ${ROOMS[picked].am}`, { size: 0.5, back: 'rgba(23,92,52,.85)' });
-        l.position.copy(c).setY(1);
-        house.root.add(l);
-        marks.push(l);
-        e.sparkle(c.x, 0.8, c.z, 14, '#6ff2a0');
-      } else if (!wrong(`${ROOMS[level.plan.rooms[i].id].am} ነበር`)) return;
-    }
-    await win('ንድፉን አወቁት!');
-  }
-
-  async function memoryGame({ rounds, reverse, beatMs, count, glow, pick, step }) {
-    const at = views();
-    let padTap = null;
-    hud.pads(null);
-    e.onTap = (x, y) => {
-      if (walkTap(x, y)) return;
-      const i = pick(x, y);
-      if (i >= 0) padTap?.(i);
-    };
-    for (let r = 0; r < rounds.length; r += 1) {
-      const seq = rounds[r];
-      hud.badge(`${r + 1}/${rounds.length}`);
-      hud.say(reverse ? '🔄 በተገላቢጦሽ!' : `ዙር ${r + 1}`, '', 1400);
-      await e.wait(650);
-      for (const n of seq) {
-        glow(n, true);
-        step(n);
-        haptic('light');
-        await e.wait(beatMs * 0.62);
-        glow(n, false);
-        await e.wait(beatMs * 0.38);
-      }
-      const want = reverse ? seq.slice().reverse() : seq;
-      for (let k = 0; k < want.length; k += 1) {
-        hud.badge(`${k}/${want.length}`);
-        const got = await new Promise((tapDone) => { padTap = tapDone; });
-        padTap = null;
-        glow(got, true);
-        setTimeout(() => glow(got, false), 180);
-        if (got !== want[k]) {
-          if (!wrong('ቅደም ተከተሉ አይደለም')) return;
-          k = -1;
-          await e.wait(600);
-          for (const n of want) {
-            glow(n, true);
-            await e.wait(beatMs * 0.5);
-            glow(n, false);
-            await e.wait(beatMs * 0.3);
-          }
-        } else {
-          step(got);
-          haptic('medium');
-        }
-      }
-      hud.badge(`${r + 1}/${rounds.length} ✓`);
-      await e.wait(400);
-    }
-    await win('ትክክል!');
-  }
-
-  // Drag items from the tray into the room. `goal` is where each belongs.
-  async function placeGame(goal, tray, needRot) {
-    const room = level.plan.rooms[roomIndex];
-    const grid = house.grid(roomIndex);
-    const left = new Map(goal.map((p) => [p.id, p]));
-    const placed = new Map();
-    const taken = new Set();
-    let held = null;
+  // Every piece shows its outline from the start: nothing has to be remembered.
+  function placeGame(goal, tray) {
+    const ghosts = new Map(goal.map((p) => {
+      const o = makeItem(e, p.id);
+      const s = house.spot(roomIndex, p);
+      o.position.set(s.x, 0.005, s.z);
+      o.rotation.y = s.turn;
+      paint(o, e.matGhost);
+      house.root.add(o);
+      return [p.id, o];
+    }));
     let heldId = null;
-    const at = views();
-
-    const trayItems = () => tray.filter((id) => !placed.has(id)).map((id) => ({ key: id, img: itemPicture(e, id), name: say(id) }));
-    const refresh = () => {
-      hud.tray(trayItems(), { onPick: take, onDrag: (id, x, y) => { take(id); moveTo(x, y); } });
-      hud.badge(`${placed.size}/${goal.length}`);
-    };
-    // Where the ghost would sit for the cell under the finger.
-    const cellAt = (x, y) => {
-      const p = e.onPlane(x, y, 0.02);
-      if (!p) return null;
-      const [w, d] = footprint(heldId, held.userData.rot);
-      const cx = Math.round(p.x - house.ox - room.x - w / 2);
-      const cz = Math.round(p.z - house.oz - room.z - d / 2);
-      return { id: heldId, x: clamp(cx, 0, room.w - w), z: clamp(cz, 0, room.d - d), rot: held.userData.rot };
-    };
-    const moveTo = (x, y) => {
-      const cell = cellAt(x, y);
-      if (!cell) return;
-      held.userData.cell = cell;
-      const s = house.spot(roomIndex, cell);
-      held.position.set(s.x, 0.02, s.z);
-      held.rotation.y = s.turn;
-      paint(held, fits(cell, room.w, room.d, taken) ? e.matGhost : e.matBad);
-    };
-    function take(id) {
-      if (placed.has(id) || done) return;
-      if (held) house.root.remove(held);
+    const take = (id) => {
+      if (done || !ghosts.has(id)) return;
+      if (heldId && ghosts.has(heldId)) paint(ghosts.get(heldId), e.matGhost);
       heldId = id;
-      held = makeItem(e, id);
-      held.userData.rot = 0;
-      paint(held, e.matGhost);
-      const c = house.center(roomIndex);
-      held.position.copy(c).setY(0.02);
-      held.userData.cell = { id, x: Math.floor(room.w / 2), z: Math.floor(room.d / 2), rot: 0 };
-      moveToCell();
-      house.root.add(held);
+      const o = ghosts.get(id);
+      paint(o, e.matGood);
+      e.sparkle(o.position.x, 0.6, o.position.z, 8);
       hud.trayPick(id);
       sfx.tap();
       buttons();
-    }
-    const moveToCell = () => {
-      const s = house.spot(roomIndex, held.userData.cell);
-      held.position.set(s.x, 0.02, s.z);
-      held.rotation.y = s.turn;
-      paint(held, fits(held.userData.cell, room.w, room.d, taken) ? e.matGhost : e.matBad);
-    };
-    const turn = () => {
-      if (!held) return;
-      held.userData.rot = (held.userData.rot + 1) % 4;
-      held.userData.cell.rot = held.userData.rot;
-      const [w, d] = footprint(heldId, held.userData.rot);
-      held.userData.cell.x = clamp(held.userData.cell.x, 0, room.w - w);
-      held.userData.cell.z = clamp(held.userData.cell.z, 0, room.d - d);
-      moveToCell();
-      sfx.tap();
-      haptic('light');
     };
     const drop = () => {
-      if (!held) return;
-      const cell = held.userData.cell;
-      if (!fits(cell, room.w, room.d, taken)) {
-        hud.say('እዚህ አይገባም', 'bad', 1100);
-        sfx.bad();
-        return;
-      }
-      const want = left.get(heldId);
-      if (!samePlace(cell, want, needRot)) {
-        if (!wrong('እዚህ አልነበረም')) return;
-        return;
-      }
-      house.root.remove(held);
-      const real = house.put(roomIndex, want);
-      cellsOf(want).forEach((c) => taken.add(c));
-      placed.set(heldId, true);
+      if (!ghosts.has(heldId) || done) return;
+      house.root.remove(ghosts.get(heldId));
+      const real = house.put(roomIndex, goal.find((p) => p.id === heldId));
+      ghosts.delete(heldId);
+      heldId = null;
       sfx.place();
       haptic('medium');
       e.dust(real.position.x, 0.06, real.position.z, 10);
-      paint(real, e.matGood);
-      setTimeout(() => paint(real, null), 420);
-      held = null;
-      heldId = null;
+      hud.say('✅ ጥሩ!', 'good', 900);
       refresh();
-      buttons();
-      if (placed.size >= goal.length) {
-        house.root.remove(grid);
-        win(`${level.title} አማረ!`);
-      }
-    };
-    const hint = () => {
-      const id = goal.find((p) => !placed.has(p.id))?.id;
-      if (!id) return;
-      hints += 1;
-      take(id);
-      const want = left.get(id);
-      held.userData.cell = { ...want };
-      held.userData.rot = want.rot;
-      moveToCell();
-      hud.say(`💡 ${say(id)} እዚህ ነበር`, '', 2000);
-    };
-    function buttons() {
-      hud.actions([
-        { label: '💡 ፍንጭ', on: hint },
-        { label: '🔄 አዙር', on: turn, off: !held },
-        { label: '✓ አስቀምጥ', main: true, on: drop, off: !held },
-      ]);
-    }
-    e.onTap = (x, y) => {
-      if (walkTap(x, y)) return;
-      if (held) {
-        moveTo(x, y);
-        return;
-      }
-      const hit = e.pick(x, y, [grid]);
-      if (hit && tray.length) take(trayItems()[0]?.key);
-    };
-    e.onHold = (x, y) => {
-      if (!held || e.rig.mode === 'walk') return null;
-      const hit = e.pick(x, y, [held, grid]);
-      if (!hit) return null;
-      return { move: (mx, my) => moveTo(mx, my) };
-    };
-    refresh();
-    buttons();
-  }
-
-  async function clueGame() {
-    const room = level.plan.rooms[roomIndex];
-    const at = views();
-    const marks = level.pads.map((p, i) => {
-      const g = new T.Group();
-      const s = house.spot(roomIndex, { ...p, id: level.ids[0] });
-      const ring = new T.Mesh(new T.RingGeometry(0.26, 0.4, 20).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ color: '#ffd468', transparent: true, opacity: 0.85, depthWrite: false }));
-      const l = label(String(i + 1), { size: 0.34 });
-      l.position.y = 0.55;
-      g.add(ring, l);
-      g.position.set(s.x, 0.03, s.z);
-      house.root.add(g);
-      return { group: g, ring, pad: p, object: null, id: null };
-    });
-    const update = hud.clues(level.clues.map((c) => clueText(c, say)));
-    let picked = null;
-    const where = () => {
-      const atNow = {};
-      for (const m of marks) if (m.id) atNow[m.id] = m.pad;
-      return atNow;
-    };
-    const review = () => {
-      const atNow = where();
-      update(level.clues.map((c) => {
-        const ready = atNow[c.a] && (c.b === undefined || atNow[c.b]);
-        return ready ? clueHolds(c, atNow, level.ctx) : null;
-      }));
-      hud.badge(`${marks.filter((m) => m.id).length}/${level.ids.length}`);
-    };
-    const put = (mark, id) => {
-      if (mark.object) house.root.remove(mark.object);
-      mark.id = id;
-      mark.ring.visible = !id;
-      mark.group.children[1].visible = !id;
-      if (!id) {
-        mark.object = null;
-        return;
-      }
-      const o = makeItem(e, id);
-      const s = house.spot(roomIndex, { ...mark.pad, id });
-      o.position.set(s.x, 0.005, s.z);
-      o.rotation.y = s.turn;
-      house.root.add(o);
-      mark.object = o;
-      e.dust(s.x, 0.05, s.z, 8);
+      if (!ghosts.size) win(`${level.title} አማረ!`);
     };
     const refresh = () => {
-      const used = new Set(marks.map((m) => m.id).filter(Boolean));
-      hud.tray(level.ids.map((id) => ({ key: id, img: itemPicture(e, id), name: say(id) })).filter((x) => !used.has(x.key)), { onPick: (id) => { picked = id; hud.trayPick(id); sfx.tap(); } });
-      review();
-      hud.actions([
-        { label: '💡 ፍንጭ', on: () => {
-          const m = marks.find((x) => !x.id || x.id !== level.ids.find((id) => level.answer[id] === marks.indexOf(x)));
-          if (!m) return;
-          hints += 1;
-          const want = level.ids.find((id) => level.answer[id] === marks.indexOf(m));
-          for (const other of marks) if (other.id === want) put(other, null);
-          put(m, want);
-          hud.say(`💡 ${say(want)}`, '', 1800);
-          refresh();
-        } },
-        { label: '✓ ጨርሻለሁ', main: true, on: check, off: marks.some((m) => !m.id) },
-      ]);
+      hud.tray(tray.filter((id) => ghosts.has(id)).map((id) => ({ key: id, img: itemPicture(e, id), name: say(id) })), { onPick: take });
+      hud.badge(`${goal.length - ghosts.size}/${goal.length}`);
+      buttons();
     };
-    function check() {
-      const atNow = where();
-      const bad = level.clues.filter((c) => !clueHolds(c, atNow, level.ctx));
-      if (!bad.length) {
-        marks.forEach((m) => house.root.remove(m.group));
-        win('ሁሉም ፍንጭ ተሟልቷል!');
-        return;
-      }
-      wrong(`${bad.length} ፍንጭ አልተሟላም`);
-      review();
+    function buttons() {
+      hud.actions([{ label: '✓ አስቀምጥ', main: true, on: drop, off: !heldId }]);
     }
     e.onTap = (x, y) => {
       if (walkTap(x, y)) return;
-      const hit = e.pick(x, y, marks.flatMap((m) => [m.group, m.object].filter(Boolean)));
+      const hit = e.pick(x, y, [...ghosts.values()]);
       if (!hit) return;
-      const m = marks.find((k) => k.group === hit.object || k.object === hit.object);
-      if (!m) return;
-      if (picked) {
-        for (const other of marks) if (other.id === picked) put(other, null);
-        put(m, picked);
-        picked = null;
-        sfx.place();
-        haptic('light');
-      } else if (m.id) {
-        put(m, null);
-        sfx.tap();
-      }
-      refresh();
+      const id = [...ghosts].find(([, o]) => o === hit.object)[0];
+      if (id === heldId) drop();
+      else take(id);
     };
+    views();
     refresh();
   }
 
@@ -604,88 +355,6 @@ export function playHouse(ctx) {
     views();
     draw();
     hud.title('💡', 'መብራት አስገቡ', `0 ጥቅልል · ዝቅተኛው ${par}`);
-  }
-
-  async function spotGame() {
-    const after = level.after;
-    const objects = [];
-    house.empty(roomIndex);
-    after.forEach((p) => objects.push(house.put(roomIndex, p)));
-    const found = new Set();
-    hud.badge(`0/${level.changed.length}`);
-    hud.say('የተቀየሩትን ይንኩ', '', 2000);
-    views();
-    hud.actions([{ label: '💡 ፍንጭ', on: () => {
-      const i = level.changed.find((k) => !found.has(k));
-      if (i === undefined) return;
-      hints += 1;
-      const o = objects[i];
-      e.sparkle(o.position.x, 0.9, o.position.z, 18);
-      hud.say(`💡 ${say(after[i].id)}`, '', 2000);
-    } }]);
-    e.onTap = (x, y) => {
-      if (walkTap(x, y) || done) return;
-      const hit = e.pick(x, y, objects);
-      if (!hit) return;
-      const i = objects.indexOf(hit.object);
-      if (found.has(i)) return;
-      if (level.changed.includes(i)) {
-        found.add(i);
-        sfx.good();
-        haptic('medium');
-        paint(hit.object, e.matGood);
-        e.sparkle(hit.object.position.x, 0.8, hit.object.position.z, 18, '#6ff2a0');
-        const l = label('✓', { size: 0.4, back: 'rgba(23,92,52,.9)' });
-        l.position.copy(hit.object.position).setY(1);
-        house.root.add(l);
-        hud.badge(`${found.size}/${level.changed.length}`);
-        if (found.size >= level.changed.length) win('ሁሉንም አገኙ!');
-      } else wrong('ይህ አልተቀየረም');
-    };
-  }
-
-  async function sortGame() {
-    const queue = level.items.slice().sort(() => Math.random() - 0.5);
-    house.viewAll({});
-    const choices = level.plan.rooms.map((r, i) => ({ key: String(i), emoji: ROOMS[r.id].icon, name: ROOMS[r.id].am }));
-    views();
-    for (let n = 0; n < queue.length; n += 1) {
-      const p = queue[n];
-      hud.badge(`${n + 1}/${queue.length}`);
-      // The item floats over the middle of the house until it is sent to a room.
-      const o = makeItem(e, p.id);
-      o.position.set(0, 2.4, 0);
-      house.root.add(o);
-      const l = label(say(p.id), { size: 0.46 });
-      l.position.set(0, 3.2, 0);
-      house.root.add(l);
-      const float = (dt, t) => {
-        o.rotation.y += dt * 0.8;
-        o.position.y = 2.4 + Math.sin(t * 2) * 0.08;
-      };
-      const prev = e.onFrame;
-      e.onFrame = (dt, t) => { prev(dt, t); float(dt, t); };
-      const pickedRoom = await new Promise((pickDone) => hud.tray(choices, { onPick: pickDone }));
-      e.onFrame = prev;
-      house.root.remove(l);
-      if (Number(pickedRoom) === p.room) {
-        sfx.good();
-        haptic('light');
-        const s = house.spot(p.room, p);
-        await e.tween(0.42, (k) => {
-          o.position.set(s.x * k, 2.4 * (1 - k) + 0.1, s.z * k);
-          o.rotation.y = (1 - k) * 3 + p.rot * (Math.PI / 2) * k;
-        }, ease.inOut);
-        o.position.set(s.x, 0.005, s.z);
-        o.rotation.y = s.turn;
-        e.dust(s.x, 0.06, s.z, 10);
-      } else {
-        house.root.remove(o);
-        if (!wrong(`${ROOMS[level.plan.rooms[p.room].id].am} ነበር`)) return;
-      }
-    }
-    house.viewOutside({ spin: 0.2 });
-    await win('ቤቱ ተጠናቋል! 🏡');
   }
 
   (kinds[level.kind] || kinds.furnish)();

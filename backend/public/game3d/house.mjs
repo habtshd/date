@@ -31,6 +31,7 @@ export class House {
     this.oz = -plan.d / 2;
     this.furniture = plan.rooms.map(() => new Map());
     this.cut = 1; // 1 = walls in front of the camera drop, 0 = all walls stay up
+    this.focus = new T.Vector3(); // what the camera is looking at
     this.size = Math.hypot(plan.w, plan.d) / 2;
     engine.focusShadow(0, 0, this.size + 3);
   }
@@ -287,7 +288,6 @@ export class House {
       this.root.add(g);
       return info;
     });
-    this.focus = new T.Vector3();
     return this;
   }
   // The roof slides up and fades when we look inside.

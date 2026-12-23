@@ -1,7 +1,7 @@
 // The 3D coffee ceremony: ten kinds of level, one Ethiopian buna ceremony per ten.
 import { GUIDES } from './guides.mjs';
 import { T, clamp, ease, lerp } from './engine.mjs';
-import { ITEMS, MAT, finalOrders, fits, footprint, cellsOf, samePlace } from './levels.mjs';
+import { ITEMS, MAT, footprint } from './levels.mjs';
 import { blow, flowers, ketema, meadow } from './meadow.mjs';
 import { soil } from './surfaces.mjs';
 import { beanGeometry } from './wares.mjs';
@@ -364,19 +364,14 @@ export function playCoffee(ctx) {
   const intro = (card, kind = level.kind) => hud.card({ ...card, how: GUIDES[`coffee.${kind}`] });
 
   const kinds = {
-    // 1. Lay out the ceremony: remember where every tool stood on the mat.
+    // 1. Lay out the ceremony: each tool has its outline on the mat.
     async arrange() {
       scene.guests(level.guests);
       scene.viewTop();
       e.rig.snap();
       hud.title('🌿', 'ዝግጅት', `${level.items.length} ዕቃዎች`);
-      await intro({ icon: '🌿', title: 'ሥነ ሥርዓቱን ያዘጋጁ', text: 'ሣሩ ተነጥፏል። እያንዳንዱ ዕቃ የት እንደተቀመጠ ያስታውሱ።', button: '👀 አሳየኝ' });
-      const shown = level.items.map((p) => scene.put(p));
-      shown.forEach((o) => e.sparkle(o.position.x, 0.3, o.position.z, 5));
-      await e.tween(level.viewMs / 1000, (_, k) => hud.time(1 - k), ease.linear);
-      hud.time(null);
-      scene.clear();
-      await placeGame();
+      await intro({ icon: '🌿', title: 'ሥነ ሥርዓቱን ያዘጋጁ', text: 'ከታች ዕቃ ይምረጡ፣ ከዚያ ያበራውን ቦታ ይንኩ።', button: '▶ ጀምር' });
+      placeGame();
     },
     // 2. Sort the good beans from the bad ones before they are washed.
     async pick() {
@@ -396,39 +391,17 @@ export function playCoffee(ctx) {
       await intro({ icon: '🔥', title: 'ቡናውን ይቁሉ', text: 'እሳቱን ተጭነው ይያዙ። ቡናው ምልክት ላይ ሲደርስ ይልቀቁ። ከበዛ ይቃጠላል።', button: '▶ ጀምር' });
       await roastGame(level);
     },
-    // 4. Carry the roasted beans to each guest to bless the smoke, in order.
+    // 4. Carry the roasted beans round so each guest blesses the smoke.
     async aroma() {
       scene.station();
       const people = scene.guests(level.guests);
       scene.viewGuests();
       e.rig.snap();
       hud.title('💨', 'ጭሱን ማሽተት');
-      await intro({ icon: '💨', title: 'መዓዛውን ያዳርሱ', text: 'ድስቱን ወደ እንግዶች ያቀርባሉ። የሚጠሩበትን ቅደም ተከተል አስታውሰው ይድገሙት።', button: '▶ ጀምር' });
+      await intro({ icon: '💨', title: 'መዓዛውን ያዳርሱ', text: 'ቀለበት ያለበትን እንግዳ ይንኩ፣ የቡናውን ጭስ ያቅርቡ።', button: '▶ ጀምር' });
       // The host carries the roasting pan round the guests, so the station's own pan comes off.
       if (scene.pan) scene.pan.visible = false;
-      const pan = PROPS.pan(0.13);
-      pan.position.set(0, -5, 0); // parked out of sight until it is carried to the first guest
-      scene.root.add(pan);
-      await memoryGame({
-        rounds: level.rounds,
-        reverse: level.reverse,
-        beatMs: level.beatMs,
-        glow: (i, on) => {
-          const p = people[i];
-          if (!on) return;
-          p.userData.happy = 0.7;
-          const head = new T.Vector3();
-          p.userData.head.getWorldPosition(head);
-          pan.position.copy(head).setY(head.y - 0.25);
-          for (let k = 0; k < 6; k += 1) e.steam(pan.position.x, pan.position.y + 0.1, pan.position.z, 1.1, '#efe6d6');
-          e.sparkle(pan.position.x, pan.position.y + 0.2, pan.position.z, 6, '#d8b06a');
-        },
-        pick: (x, y) => {
-          const hit = e.pick(x, y, people);
-          return hit ? people.indexOf(hit.object) : -1;
-        },
-        step: () => sfx.roast(),
-      });
+      aromaGame(people);
     },
     // 5. Pound the beans in the mukecha: follow the rhythm.
     async grind() {
@@ -436,7 +409,7 @@ export function playCoffee(ctx) {
       scene.viewMortar();
       e.rig.snap();
       hud.title('⚱️', 'መውቀጥ');
-      await intro({ icon: '⚱️', title: 'በሙቀጫ ይወቅጡ', text: 'ምቱን ያዳምጡ፣ ከዚያ በአንዱ ቁልፍ ይድገሙት። አጭርና ረጅም ዕረፍቱን ያስታውሱ።', button: '▶ ጀምር' });
+      await intro({ icon: '⚱️', title: 'በሙቀጫ ይወቅጡ', text: '«ውቀጥ» እየተጫኑ ቡናው እስኪደቅ ይውቀጡ።', button: '▶ ጀምር' });
       await grindGame();
     },
     // 6. Watch the jebena: lift it off the fire the moment it boils over.
@@ -457,7 +430,7 @@ export function playCoffee(ctx) {
       e.rig.snap();
       const name = ['አቦል', 'ቶና', 'በረካ'][level.round];
       hud.title('☕', name, `${level.guests} እንግዶች`);
-      await intro({ icon: '☕', title: `${name} ይቅዱ`, text: level.round === 0 ? 'እያንዳንዱ እንግዳ የሚፈልገውን ይነግርዎታል። አስታውሰው በትክክል ያቅርቡ።' : 'ትዕዛዛቸው እንደ መጀመሪያው ነው — ግን ቦታ ተቀያይረዋል። በደንብ ይከታተሉ።', button: '▶ ጀምር' });
+      await intro({ icon: '☕', title: `${name} ይቅዱ`, text: 'የእንግዳው ትዕዛዝ ከስኒው በላይ ይታያል። እንደተጻፈው ይቅዱ።', button: '▶ ጀምር' });
       await serveGame(level);
     },
     // 10. The whole ceremony end to end, with no instructions in between.
@@ -486,105 +459,97 @@ export function playCoffee(ctx) {
   };
 
   // ── Mini games ────────────────────────────────────────────────────────────
-  async function placeGame() {
-    const grid = new T.Mesh(new T.PlaneGeometry(MAT.w * CELL, MAT.d * CELL).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ map: (() => {
-      const t = TEX.grid().clone();
-      t.repeat.set(MAT.w, MAT.d);
-      return t;
-    })(), transparent: true, opacity: 0.8, depthWrite: false, depthTest: false }));
-    grid.position.y = 0.012;
-    grid.renderOrder = 2;
-    scene.root.add(grid);
-    const goal = new Map(level.items.map((p) => [p.id, p]));
-    const placed = new Set();
-    const taken = new Set();
-    let held = null;
+  // Every tool shows its outline from the start: nothing has to be remembered.
+  function placeGame() {
+    const ghosts = new Map(level.items.map((p) => {
+      const o = scene.put(p);
+      paint(o, e.matGhost);
+      return [p.id, o];
+    }));
     let heldId = null;
     views();
-
-    const refresh = () => {
-      hud.tray(level.tray.filter((id) => !placed.has(id)).map((id) => ({ key: id, img: itemPicture(e, id), name: say(id) })), { onPick: take, onDrag: (id, x, y) => { take(id); moveTo(x, y); } });
-      hud.badge(`${placed.size}/${level.items.length}`);
-      hud.actions([
-        { label: '💡 ፍንጭ', on: hint },
-        { label: '🔄 አዙር', on: turn, off: !held || ITEMS[heldId]?.spin === false },
-        { label: '✓ አስቀምጥ', main: true, on: drop, off: !held },
-      ]);
-    };
-    const show = () => {
-      const c = held.userData.cell;
-      const [w, d] = footprint(heldId, c.rot);
-      held.position.copy(scene.at(c.x, c.z, w, d)).setY(0.02);
-      held.rotation.y = (c.rot * Math.PI) / 2;
-      paint(held, fits(c, MAT.w, MAT.d, taken) ? e.matGhost : e.matBad);
-    };
-    const moveTo = (x, y) => {
-      const p = e.onPlane(x, y, 0.02);
-      if (!p || !held) return;
-      const [w, d] = footprint(heldId, held.userData.cell.rot);
-      held.userData.cell.x = clamp(Math.round(p.x / CELL + MAT.w / 2 - w / 2), 0, MAT.w - w);
-      held.userData.cell.z = clamp(Math.round(p.z / CELL + MAT.d / 2 - d / 2), 0, MAT.d - d);
-      show();
-    };
-    function take(id) {
-      if (placed.has(id) || done) return;
-      if (held) scene.root.remove(held);
+    const take = (id) => {
+      if (done || !ghosts.has(id)) return;
+      if (heldId && ghosts.has(heldId)) paint(ghosts.get(heldId), e.matGhost);
       heldId = id;
-      held = makeItem(e, id, CELL);
-      held.userData.cell = { id, x: 2, z: 2, rot: 0 };
-      show();
-      scene.root.add(held);
+      const o = ghosts.get(id);
+      paint(o, e.matGood);
+      e.sparkle(o.position.x, 0.35, o.position.z, 8);
       hud.trayPick(id);
       sfx.tap();
-      refresh();
-    }
-    function turn() {
-      if (!held) return;
-      held.userData.cell.rot = (held.userData.cell.rot + 1) % 4;
-      show();
-      sfx.tap();
-    }
-    function drop() {
-      const c = held?.userData.cell;
-      if (!c) return;
-      if (!fits(c, MAT.w, MAT.d, taken)) {
-        hud.say('እዚህ አይገባም', 'bad', 1100);
-        return;
-      }
-      const want = goal.get(heldId);
-      if (!samePlace(c, want, level.needRot)) {
-        wrong('እዚህ አልነበረም');
-        return;
-      }
-      scene.root.remove(held);
-      const real = scene.put(want);
-      cellsOf(want).forEach((k) => taken.add(k));
-      placed.add(heldId);
+      buttons();
+    };
+    const drop = () => {
+      if (!ghosts.has(heldId) || done) return;
+      const o = ghosts.get(heldId);
+      paint(o, null);
+      ghosts.delete(heldId);
+      heldId = null;
       sfx.place();
       haptic('medium');
       hud.say('✅ ትክክል! ቀጥሉ', 'good', 1200);
-      e.dust(real.position.x, 0.05, real.position.z, 8, '#9fbb63');
-      held = null;
-      heldId = null;
+      e.dust(o.position.x, 0.05, o.position.z, 8, '#9fbb63');
       refresh();
-      if (placed.size >= level.items.length) {
-        scene.root.remove(grid);
+      if (!ghosts.size) {
         scene.viewAll({ spin: 0.18 });
         win('ሥነ ሥርዓቱ ተዘጋጀ!');
       }
+    };
+    const refresh = () => {
+      hud.tray(level.tray.filter((id) => ghosts.has(id)).map((id) => ({ key: id, img: itemPicture(e, id), name: say(id) })), { onPick: take });
+      hud.badge(`${level.items.length - ghosts.size}/${level.items.length}`);
+      buttons();
+    };
+    function buttons() {
+      hud.actions([{ label: '✓ አስቀምጥ', main: true, on: drop, off: !heldId }]);
     }
-    function hint() {
-      const id = level.items.find((p) => !placed.has(p.id))?.id;
-      if (!id) return;
-      hints += 1;
-      take(id);
-      held.userData.cell = { ...goal.get(id) };
-      show();
-      hud.say(`💡 ${say(id)} እዚህ ነበር`, '', 2000);
-    }
-    e.onTap = (x, y) => { if (held) moveTo(x, y); };
-    e.onHold = (x, y) => (held && e.pick(x, y, [held, grid]) ? { move: moveTo } : null);
+    e.onTap = (x, y) => {
+      const hit = e.pick(x, y, [...ghosts.values()]);
+      if (!hit) return;
+      const id = [...ghosts].find(([, o]) => o === hit.object)[0];
+      if (id === heldId) drop();
+      else take(id);
+    };
     refresh();
+  }
+
+  function aromaGame(people) {
+    const pan = PROPS.pan(0.13);
+    pan.position.set(0, -5, 0); // parked out of sight until it is carried to the first guest
+    scene.root.add(pan);
+    const ring = new T.Mesh(new T.RingGeometry(0.3, 0.42, 32).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ color: '#ffd468', transparent: true, depthWrite: false }));
+    scene.root.add(ring);
+    let at = 0;
+    const mark = () => {
+      ring.position.copy(people[at].position).setY(0.02);
+      hud.badge(`${at}/${people.length}`);
+    };
+    const offer = () => {
+      if (done) return;
+      const p = people[at];
+      const head = new T.Vector3();
+      p.userData.head.getWorldPosition(head);
+      pan.position.copy(head).setY(head.y - 0.25);
+      for (let k = 0; k < 8; k += 1) e.steam(pan.position.x, pan.position.y + 0.1, pan.position.z, 1.1, '#efe6d6');
+      e.sparkle(pan.position.x, pan.position.y + 0.2, pan.position.z, 8, '#d8b06a');
+      p.userData.happy = 1.4;
+      sfx.roast();
+      haptic('light');
+      at += 1;
+      if (at < people.length) mark();
+      else {
+        scene.root.remove(ring);
+        hud.badge(`${at}/${people.length}`);
+        win('መዓዛው ደረሰ!');
+      }
+    };
+    views();
+    mark();
+    hud.actions([{ label: '💨 ጭሱን አቅርብ', main: true, on: offer }]);
+    e.onTap = (x, y) => {
+      const hit = e.pick(x, y, people);
+      if (hit && hit.object === people[at]) offer();
+    };
   }
 
   async function pickGame() {
@@ -668,51 +633,6 @@ export function playCoffee(ctx) {
         hud.time(null);
       }
     };
-  }
-
-  async function memoryGame({ rounds, reverse, beatMs, glow, pick, step }) {
-    let tap = null;
-    e.onTap = (x, y) => {
-      const i = pick(x, y);
-      if (i >= 0) tap?.(i);
-    };
-    views();
-    for (let r = 0; r < rounds.length; r += 1) {
-      const seq = rounds[r];
-      hud.badge(`${r + 1}/${rounds.length}`);
-      hud.say(reverse ? '🔄 በተገላቢጦሽ!' : `ዙር ${r + 1}`, '', 1400);
-      await e.wait(700);
-      for (const n of seq) {
-        glow(n, true);
-        step(n);
-        await e.wait(beatMs * 0.6);
-        glow(n, false);
-        await e.wait(beatMs * 0.4);
-      }
-      const want = reverse ? seq.slice().reverse() : seq;
-      for (let k = 0; k < want.length; k += 1) {
-        hud.badge(`${k}/${want.length}`);
-        const got = await new Promise((r2) => { tap = r2; });
-        tap = null;
-        glow(got, true);
-        if (got !== want[k]) {
-          if (!wrong('ቅደም ተከተሉ አይደለም')) return;
-          k = -1;
-          await e.wait(700);
-          for (const n of want) {
-            glow(n, true);
-            await e.wait(beatMs * 0.5);
-            glow(n, false);
-            await e.wait(beatMs * 0.3);
-          }
-        } else {
-          step(got);
-          haptic('light');
-        }
-      }
-      await e.wait(400);
-    }
-    await win('በትክክል!');
   }
 
   // Hold the fire; the roast climbs. Let go inside the band around the target.
@@ -832,57 +752,27 @@ export function playCoffee(ctx) {
     const down = 0.15;
     pestle.position.set(mukecha.x, up, mukecha.z);
     scene.root.add(pestle);
-    // One button. What has to be remembered is the rhythm: which pauses were short and which long.
-    let padTap = null;
-    const flash = hud.pads([{ icon: '⚱️', name: 'ውቀጥ' }], () => padTap?.(performance.now()));
+    let count = 0;
+    let finished = null;
+    const all = new Promise((r) => { finished = r; });
+    let busy = false;
     const pound = async () => {
+      if (busy || done || count >= part.beats) return;
+      busy = true;
       await e.tween(0.1, (k) => { pestle.position.y = lerp(up, down, k); });
       sfx.pound();
       haptic('medium');
       e.dust(mukecha.x, 0.28, mukecha.z, 7, '#6a4426', 0.22);
       await e.tween(0.13, (k) => { pestle.position.y = lerp(down, up, k); });
+      busy = false;
+      count += 1;
+      hud.badge(`${count}/${part.beats}`);
+      if (count >= part.beats) finished();
     };
-    const short = Math.max(part.beatMs, 420);
+    hud.pads([{ icon: '⚱️', name: 'ውቀጥ' }], pound);
     views();
-    for (let r = 0; r < part.rounds.length; r += 1) {
-      // The level's beat list sets the pauses: an odd entry is preceded by a long one.
-      const long = part.rounds[r].slice(1).map((n) => n % 2 === 1);
-      const beats = long.length + 1;
-      let threshold = short * 1.7;
-      const demo = async () => {
-        const at = [];
-        for (let k = 0; k < beats; k += 1) {
-          if (k) await e.wait(long[k - 1] ? short * 2.4 : short);
-          at.push(performance.now());
-          flash(0, 180);
-          pound();
-        }
-        // Judge against the pauses as they really played, so a slow phone is not punished.
-        const gaps = at.slice(1).map((t, k) => (t - at[k]) / (long[k] ? 2.4 : 1));
-        if (gaps.length) threshold = (gaps.reduce((x, y) => x + y, 0) / gaps.length) * 1.7;
-        await e.wait(500);
-      };
-      hud.badge(`${r + 1}/${part.rounds.length}`);
-      hud.say('👂 ምቱን ያዳምጡ', '', 1200);
-      await e.wait(900);
-      await demo();
-      hud.say('👆 አሁን እርስዎ', '', 1200);
-      let last = 0;
-      for (let k = 0; k < beats; k += 1) {
-        hud.badge(`${k}/${beats}`);
-        const now = await new Promise((r2) => { padTap = r2; });
-        padTap = null;
-        pound();
-        if (k && (now - last > threshold) !== long[k - 1]) {
-          if (!wrong('ምቱ አይደለም')) return;
-          await e.wait(800);
-          await demo();
-          k = -1;
-        }
-        last = now;
-      }
-      await e.wait(500);
-    }
+    hud.badge(`0/${part.beats}`);
+    await all;
     hud.pads(null);
     scene.root.remove(pestle);
     if (scene.mortarItem.userData.pestle) scene.mortarItem.userData.pestle.visible = true;
@@ -968,64 +858,15 @@ export function playCoffee(ctx) {
 
   async function serveGame(part) {
     const people = scene.people;
-    const orders = finalOrders(part);
-    const seat = people.map((_, i) => i); // seat -> guest
-    const served = new Set();
+    const { orders } = part;
+    const describe = (o) => `${SUGAR[o.sugar]}${o.half ? ' · ግማሽ' : ''}${EXTRA[o.extra] ? ` · ${EXTRA[o.extra]}` : ''}`;
     views();
-    // Each guest says what they want.
-    for (let i = 0; i < orders.length; i += 1) {
-      const o = orders[i];
-      const b = hud.bubble(`${SUGAR[o.sugar]}${o.half ? ' · ግማሽ' : ''}${EXTRA[o.extra] ? ` · ${EXTRA[o.extra]}` : ''}`);
-      const head = new T.Vector3();
-      people[i].userData.head.getWorldPosition(head);
-      b.at(e.toScreen(head.setY(head.y + 0.25)));
-      people[i].userData.happy = 1;
-      sfx.chime();
-      await e.wait(part.showMs);
-      b.remove();
-    }
-    // Guests swap seats.
-    for (const [a, b] of part.swaps) {
-      hud.say('🔄 ቦታ ተቀያየሩ', '', 1200);
-      const ia = seat.indexOf(a);
-      const ib = seat.indexOf(b);
-      const posA = people[ia].position.clone();
-      const posB = people[ib].position.clone();
-      const rotA = people[ia].rotation.y;
-      const rotB = people[ib].rotation.y;
-      await e.tween(0.55, (k) => {
-        people[ia].position.lerpVectors(posA, posB, k).setY(Math.sin(k * Math.PI) * 0.1);
-        people[ib].position.lerpVectors(posB, posA, k).setY(Math.sin(k * Math.PI) * 0.1);
-        people[ia].rotation.y = lerp(rotA, rotB, k);
-        people[ib].rotation.y = lerp(rotB, rotA, k);
-      }, ease.inOut);
-      const tmp = people[ia];
-      people[ia] = people[ib];
-      people[ib] = tmp;
-      [seat[ia], seat[ib]] = [seat[ib], seat[ia]];
-      sfx.tap();
-    }
-    if (part.updates.length) {
-      for (const u of part.updates) {
-        const where = seat.indexOf(u.guest);
-        const head = new T.Vector3();
-        people[where].userData.head.getWorldPosition(head);
-        const b = hud.bubble(`↻ ${SUGAR[u.sugar]}`);
-        b.at(e.toScreen(head.setY(head.y + 0.25)));
-        people[where].userData.happy = 1;
-        sfx.chime();
-        hud.say('ሐሳብ ቀይረዋል!', '', 1600);
-        await e.wait(part.showMs);
-        b.remove();
-      }
-    }
     // Pour for each guest in turn.
     const cups = scene.cups;
     const jebena = scene.jebena;
     const rest = { pos: jebena.position.clone(), rot: jebena.rotation.y };
     for (let n = 0; n < people.length; n += 1) {
-      const guest = seat[n];
-      const want = orders[guest];
+      const want = orders[n];
       hud.badge(`${n + 1}/${people.length}`);
       const cup = cups[n % cups.length];
       cup.userData.setFill(0);
@@ -1046,7 +887,7 @@ export function playCoffee(ctx) {
       // Offset so that once it tilts, the spout tip sits right over this cup.
       jebena.position.set(cupPos.x - 0.29, 0.3, cupPos.z);
       jebena.rotation.y = 0;
-      const marker = hud.bubble(`☕ ${n + 1}`);
+      const marker = hud.bubble(`☕ ${describe(want)}`);
       marker.at(e.toScreen(cupPos.clone().setY(cupPos.y + 0.18)));
       const got = await new Promise((pourDone) => {
         const rows = [
@@ -1089,7 +930,6 @@ export function playCoffee(ctx) {
       const okSugar = got.sugar === want.sugar;
       const okExtra = (got.extra ?? 'none') === want.extra;
       if (okFill && okSugar && okExtra) {
-        served.add(guest);
         sfx.good();
         haptic('medium');
         people[n].userData.happy = 2;

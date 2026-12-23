@@ -127,13 +127,6 @@ export function fits(p, w, d, taken) {
   if (p.x < 0 || p.z < 0 || p.x + fw > w || p.z + fd > d) return false;
   return cellsOf(p).every((c) => !taken.has(c));
 }
-// Right cells are enough unless the turn can be seen and this level asks for it.
-export const samePlace = (a, b, needRot = true) => {
-  if (a.x !== b.x || a.z !== b.z) return false;
-  const [w, d] = footprint(a.id, a.rot);
-  const [bw, bd] = footprint(b.id, b.rot);
-  return w === bw && d === bd && (ITEMS[a.id].spin === false || !needRot || a.rot === b.rot);
-};
 
 // ── House plans ─────────────────────────────────────────────────────────────
 const EXTRA_ROOMS = ['dining', 'study', 'kids'];
@@ -300,123 +293,6 @@ export function roomLayout(plan, room, count) {
   return layoutItems(rng, ids, room.w, room.d, doors.map((c) => c.join()));
 }
 
-// ── Clue puzzles ────────────────────────────────────────────────────────────
-const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
-
-export function clueHolds(clue, at, ctx) {
-  const a = at[clue.a];
-  const b = clue.b === undefined ? null : at[clue.b];
-  switch (clue.type) {
-    case 'window': return ctx.windows.some(([x, z]) => dist(a, { x, z }) === 0);
-    case 'notWindow': return !ctx.windows.some(([x, z]) => dist(a, { x, z }) === 0);
-    case 'corner': return (a.x === 0 || a.x === ctx.w - 1) && (a.z === 0 || a.z === ctx.d - 1);
-    case 'notCorner': return !((a.x === 0 || a.x === ctx.w - 1) && (a.z === 0 || a.z === ctx.d - 1));
-    case 'near': return dist(a, b) === 1;
-    case 'notNear': return dist(a, b) !== 1;
-    case 'line': return a.x === b.x || a.z === b.z;
-    case 'notLine': return a.x !== b.x && a.z !== b.z;
-    case 'farther': return ctx.door(a) > ctx.door(b);
-    default: return false;
-  }
-}
-// "ከ" (from/than) swallows a leading "የ" (of): ከ + የቡና ማሽን -> ከቡና ማሽን.
-const from = (name) => `ከ${name.replace(/^የ/, '')}`;
-
-export function clueText(clue, name) {
-  const a = name(clue.a);
-  const b = clue.b === undefined ? '' : name(clue.b);
-  return {
-    window: `${a} መስኮት ሥር ነው`,
-    notWindow: `${a} መስኮት ሥር አይደለም`,
-    corner: `${a} ጥግ ላይ ነው`,
-    notCorner: `${a} ጥግ ላይ አይደለም`,
-    near: `${a} ${from(b)} አጠገብ ነው`,
-    notNear: `${a} ${from(b)} አጠገብ አይደለም`,
-    line: `${a} እና ${b} በአንድ መስመር ናቸው`,
-    notLine: `${a} እና ${b} በአንድ መስመር አይደሉም`,
-    farther: `${from(b)} ይልቅ ${a} ከበሩ ይርቃል`,
-  }[clue.type];
-}
-
-function permutations(n) {
-  const out = [];
-  const walk = (left, cur) => {
-    if (!left.length) out.push(cur);
-    else left.forEach((v, i) => walk([...left.slice(0, i), ...left.slice(i + 1)], [...cur, v]));
-  };
-  walk(Array.from({ length: n }, (_, i) => i), []);
-  return out;
-}
-// pads[i] is the spot; order[i] = index of the pad item i stands on.
-export function clueSolutions(puzzle) {
-  const { pads, ids, clues, ctx } = puzzle;
-  return permutations(ids.length).filter((perm) => {
-    const at = {};
-    ids.forEach((id, i) => { at[id] = pads[perm[i]]; });
-    return clues.every((c) => clueHolds(c, at, ctx));
-  });
-}
-
-function cluePuzzle(rng, d, w, h, openings, pool) {
-  const n = Math.min(pool.length, 6, ramp(d, 3, 6));
-  const blocked = new Set(openings.doors.map((c) => c.join()));
-  const ctx = {
-    w, d: h, windows: openings.windows,
-    door: (p) => Math.min(...openings.doors.map(([x, z]) => dist(p, { x, z }))),
-  };
-  for (let attempt = 0; attempt < 400; attempt += 1) {
-    const ids = rng.shuffle(pool).slice(0, n);
-    // Pads sit along walls and always hold one 1x1 item, already turned to face the room.
-    const spots = rng.shuffle(wallSpots(ids[0], w, h).filter((p) => !blocked.has(`${p.x},${p.z}`)));
-    const pads = [];
-    for (const s of spots) if (pads.length < n && !pads.some((p) => p.x === s.x && p.z === s.z)) pads.push({ x: s.x, z: s.z, rot: s.rot });
-    if (pads.length < n) return null;
-    const at = {};
-    ids.forEach((id, i) => { at[id] = pads[i]; });
-
-    // Early levels lean on direct clues; later ones on relations and negatives.
-    const weights = { window: 3 - 2.6 * d, corner: 3 - 2.6 * d, near: 2.2, line: 1.4, farther: 1 + d, notNear: 0.5 + d * 1.4, notWindow: 0.3 + d, notCorner: 0.3 + d, notLine: 0.3 + d * 1.2 };
-    const all = [];
-    for (const a of ids) {
-      for (const type of ['window', 'corner', 'notWindow', 'notCorner']) all.push({ type, a });
-      for (const b of ids) {
-        if (a === b) continue;
-        all.push({ type: 'farther', a, b });
-        if (a < b) for (const type of ['near', 'notNear', 'line', 'notLine']) all.push({ type, a, b });
-      }
-    }
-    const truths = all
-      .filter((c) => clueHolds(c, at, ctx))
-      .map((c) => [Math.pow(rng.next(), 1 / weights[c.type]), c])
-      .sort((x, y) => y[0] - x[0])
-      .map((x) => x[1]);
-
-    let worlds = permutations(n);
-    const clues = [];
-    for (const c of truths) {
-      if (worlds.length === 1) break;
-      const left = worlds.filter((perm) => {
-        const here = {};
-        ids.forEach((id, i) => { here[id] = pads[perm[i]]; });
-        return clueHolds(c, here, ctx);
-      });
-      if (left.length < worlds.length) {
-        worlds = left;
-        clues.push(c);
-      }
-    }
-    if (worlds.length !== 1) continue;
-    // Drop clues that turned out to be redundant.
-    for (let i = clues.length - 1; i >= 0; i -= 1) {
-      const rest = clues.filter((_, k) => k !== i);
-      if (clueSolutions({ pads, ids, clues: rest, ctx }).length === 1) clues.splice(i, 1);
-    }
-    if (clues.length > 9) continue;
-    return { pads, ids, clues: rng.shuffle(clues), ctx, answer: Object.fromEntries(ids.map((id, i) => [id, i])) };
-  }
-  return null;
-}
-
 // ── Wiring puzzle ───────────────────────────────────────────────────────────
 // Bits: 1 = -z, 2 = +x, 4 = +z, 8 = -x.
 export const WIRE_DIRS = [[1, 0, -1, 4], [2, 1, 0, 8], [4, 0, 1, 1], [8, -1, 0, 2]];
@@ -486,16 +362,16 @@ function wirePuzzle(rng, d, w, h) {
 
 // ── House levels ────────────────────────────────────────────────────────────
 export const HOUSE_STEPS = [
-  { id: 'plan', icon: '📐', am: 'መሠረት' },
+  { id: 'floors', icon: '📐', am: 'መሠረት' },
   { id: 'walls', icon: '🧱', am: 'ግድግዳ' },
   { id: 'furnish', room: 'salon', icon: '🛋️', am: 'ሳሎን' },
-  { id: 'clues', room: 'kitchen', icon: '🍳', am: 'ኩሽና' },
+  { id: 'furnish', room: 'kitchen', icon: '🍳', am: 'ኩሽና' },
   { id: 'wires', icon: '💡', am: 'መብራት' },
   { id: 'furnish', room: 'bedroom', icon: '🛏️', am: 'መኝታ ቤት' },
-  { id: 'spot', room: 'salon', icon: '🔍', am: 'ምን ተቀየረ?' },
-  { id: 'clues', room: 'bath', icon: '🛁', am: 'መታጠቢያ ቤት' },
+  { id: 'paint', icon: '🎨', am: 'ቀለም' },
+  { id: 'furnish', room: 'bath', icon: '🛁', am: 'መታጠቢያ ቤት' },
   { id: 'furnish', room: 'extra', icon: '🪑', am: 'ተጨማሪ ክፍል' },
-  { id: 'sort', icon: '🏡', am: 'ጣሪያና ርክክብ' },
+  { id: 'roof', icon: '🏡', am: 'ጣሪያ' },
 ];
 
 export function splitLevel(level) {
@@ -518,61 +394,11 @@ export function houseLevel(level) {
   const base = { mode: 'house', level: n, house: unit, step, kind: def.id, icon: def.icon, title: def.am, d, plan, hearts: 3 };
   const room = def.room === 'extra' ? plan.rooms.find((r) => EXTRA_ROOMS.includes(r.id)) : plan.rooms.find((r) => r.id === def.room);
 
-  if (def.id === 'plan') return { ...base, viewMs: ramp(d, 7000, 2600), spin: d > 0.12 ? rng.pick([1, 2, 3]) : 0 };
-
-  if (def.id === 'walls') {
-    const pads = plan.rooms.length + 4;
-    return { ...base, pads, ...sequencePart(rng, d, pads) };
-  }
-
-  if (def.id === 'clues') {
-    const pool = ROOMS[room.id].items.filter((id) => ITEMS[id].w === 1 && ITEMS[id].d === 1 && ITEMS[id].wall);
-    const puzzle = cluePuzzle(rng, d, room.w, room.d, roomOpenings(plan, room), pool);
-    if (puzzle) return { ...base, room, title: ROOMS[room.id].am, ...puzzle };
-    return furnishLevel(base, rng, plan, room);
-  }
-
   if (def.id === 'wires') return { ...base, wires: wirePuzzle(rng, d, ramp(d, 4, 8), ramp(d, 4, 7)) };
-
-  if (def.id === 'spot' || (def.room === 'extra' && !room)) {
-    const target = room || plan.rooms.find((r) => r.id === 'bedroom');
-    return { ...base, kind: 'spot', icon: '🔍', title: 'ምን ተቀየረ?', room: target, ...spotPuzzle(rng, d, target, roomOpenings(plan, target), ROOMS[target.id].items) };
-  }
-
-  if (def.id === 'sort') {
-    // Which item was in which room? Later houses hide things where you would not expect them.
-    const count = Math.min(14, ramp(d, 5, 13));
-    const ids = rng.shuffle(Object.keys(ITEMS).filter((id) => !ITEMS[id].prop && ITEMS[id].w === 1)).slice(0, count);
-    const items = ids.map((id, i) => {
-      const home = plan.rooms.findIndex((r) => ROOMS[r.id].items.includes(id));
-      const odd = home < 0 || rng.chance(0.25 + d * 0.6);
-      return { id, room: i < plan.rooms.length && odd ? i : odd ? rng.int(0, plan.rooms.length - 1) : home };
-    });
-    const spots = plan.rooms.map((r) => {
-      const { doors } = roomOpenings(plan, r);
-      const mine = items.filter((x) => x.room === plan.rooms.indexOf(r)).map((x) => x.id);
-      return layoutItems(rng, mine, r.w, r.d, doors.map((c) => c.join()));
-    });
-    const placed = spots.flatMap((list, i) => list.map((p) => ({ ...p, room: i })));
-    return { ...base, items: placed, viewMs: 2500 + placed.length * ramp(d, 1300, 650) };
-  }
-
+  if (def.id !== 'furnish') return base;
+  // A house without an extra room gets its salon walls painted again instead.
+  if (!room) return { ...base, kind: 'paint', icon: '🎨', title: 'ቀለም' };
   return furnishLevel(base, rng, plan, room);
-}
-
-// Nobody holds 12 taps in mind at once, so hard levels ask for more rounds, speed and reverse order.
-function sequencePart(rng, d, pads) {
-  const reverse = d > 0.3 && rng.chance(0.5);
-  const size = ramp(d, 4, 7) - (reverse ? 1 : 0);
-  const rounds = Array.from({ length: ramp(d, 2, 3) }, () => {
-    const seq = [];
-    while (seq.length < size) {
-      const next = rng.int(0, pads - 1);
-      if (next !== seq[seq.length - 1]) seq.push(next);
-    }
-    return seq;
-  });
-  return { rounds, reverse, beatMs: ramp(d, 720, 360) };
 }
 
 function furnishLevel(base, rng, plan, room) {
@@ -582,61 +408,9 @@ function furnishLevel(base, rng, plan, room) {
   const n = Math.min(ramp(d, 3, 9), Math.floor((room.w * room.d) / 2));
   const ids = [...pool.slice(0, 1), ...rng.shuffle(pool.slice(1))].slice(0, n);
   const items = layoutItems(rng, ids, room.w, room.d, doors.map((c) => c.join()));
-  const used = new Set(items.map((p) => p.id));
-  const decoys = rng.shuffle(pool.filter((id) => !used.has(id))).slice(0, ramp(d, 0, 4));
-  return {
-    ...base, kind: 'furnish', title: ROOMS[room.id].am, icon: ROOMS[room.id].icon, room,
-    ...arrangeRules(rng, d, items, decoys),
-  };
+  return { ...base, kind: 'furnish', title: ROOMS[room.id].am, icon: ROOMS[room.id].icon, room, items, tray: rng.shuffle(items.map((p) => p.id)) };
 }
 
-function arrangeRules(rng, d, items, decoys) {
-  return {
-    items,
-    tray: rng.shuffle([...items.map((p) => p.id), ...decoys]),
-    decoys,
-    needRot: d > 0.1,
-    viewMs: 2200 + items.length * ramp(d, 1500, 750),
-    spin: d > 0.18 ? rng.pick([1, 2, 3]) : 0,
-  };
-}
-
-function spotPuzzle(rng, d, room, openings, pool) {
-  const blocked = openings.doors.map((c) => c.join());
-  const want = Math.min(pool.length, ramp(d, 5, 10), Math.floor((room.w * room.d) / 1.8));
-  let before = [];
-  for (let i = 0; i < 20 && before.length < Math.min(want, 5); i += 1) before = layoutItems(rng, rng.shuffle(pool).slice(0, want), room.w, room.d, blocked);
-  const goal = Math.min(before.length - 2, ramp(d, 1, 4));
-  const after = before.map((p) => ({ ...p }));
-  const changed = [];
-  for (const i of rng.shuffle(before.map((_, k) => k))) {
-    if (changed.length >= goal) break;
-    const others = new Set([...blocked, ...after.flatMap((p, k) => (k === i ? [] : cellsOf(p)))]);
-    const p = after[i];
-    const kinds = rng.shuffle(d < 0.15 ? ['move', 'swap'] : ['move', 'swap', 'turn']);
-    for (const kind of kinds) {
-      let next = null;
-      if (kind === 'turn' && ITEMS[p.id].spin !== false) next = { ...p, rot: (p.rot + 2) % 4 };
-      if (kind === 'move') {
-        const spots = (ITEMS[p.id].wall ? wallSpots(p.id, room.w, room.d) : anySpots(p.id, room.w, room.d)).filter(
-          (s) => fits(s, room.w, room.d, others) && dist(s, p) >= 1 && !samePlace(s, p)
-        );
-        if (spots.length) next = rng.pick(spots);
-      }
-      if (kind === 'swap') {
-        const usedIds = new Set(after.map((q) => q.id).concat(before.map((q) => q.id)));
-        const alts = pool.filter((id) => !usedIds.has(id) && ITEMS[id].w === ITEMS[p.id].w && ITEMS[id].d === ITEMS[p.id].d);
-        if (alts.length) next = { ...p, id: rng.pick(alts) };
-      }
-      if (next && fits(next, room.w, room.d, others)) {
-        after[i] = next;
-        changed.push(i);
-        break;
-      }
-    }
-  }
-  return { before, after, changed, viewMs: 3000 + before.length * ramp(d, 900, 450), spin: d > 0.3 ? rng.pick([1, 2, 3]) : 0 };
-}
 
 // ── Coffee levels ───────────────────────────────────────────────────────────
 export const COFFEE_STEPS = [
@@ -667,34 +441,11 @@ function roastPart(rng, d, batches) {
     showMs: ramp(d, 3200, 1300),
   };
 }
-function grindPart(rng, d, count) {
-  const pads = d > 0.25 ? 4 : 3;
-  const size = ramp(d, 4, 8);
-  return { rounds: Array.from({ length: count }, () => Array.from({ length: size }, () => rng.int(0, pads - 1))), pads, beatMs: ramp(d, 680, 380) };
-}
+const grindPart = (d) => ({ beats: ramp(d, 8, 20) });
 function servePart(rng, d, round, guests) {
   const extras = d > 0.3 ? ['none', 'tenaAdam', 'salt', 'butter'] : d > 0.08 ? ['none', 'tenaAdam'] : ['none'];
   const order = () => ({ sugar: rng.int(0, 3), extra: rng.pick(extras), half: d > 0.05 && rng.chance(0.4) });
-  const orders = Array.from({ length: guests }, order);
-  // Same order for everyone would not need any memory.
-  if (orders.every((o) => o.sugar === orders[0].sugar)) orders[0].sugar = (orders[0].sugar + 1) % 4;
-  const swaps = [];
-  for (let i = 0; i < Math.min(4, Math.round(round * (0.6 + d * 1.6))); i += 1) {
-    const a = rng.int(0, guests - 1);
-    swaps.push([a, (a + rng.int(1, guests - 1)) % guests]);
-  }
-  const updates = [];
-  if (round === 2) {
-    for (const g of rng.shuffle(orders.map((_, i) => i)).slice(0, 1 + Math.round(d))) {
-      updates.push({ guest: g, sugar: (orders[g].sugar + rng.int(1, 3)) % 4 });
-    }
-  }
-  return { round, guests, orders, swaps, updates, showMs: ramp(d, 2600, 1150), band: 0.17 - 0.08 * d };
-}
-export function finalOrders(part) {
-  const out = part.orders.map((o) => ({ ...o }));
-  for (const u of part.updates) out[u.guest].sugar = u.sugar;
-  return out;
+  return { round, guests, orders: Array.from({ length: guests }, order), band: 0.17 - 0.08 * d };
 }
 
 export function coffeeLevel(level) {
@@ -711,14 +462,12 @@ export function coffeeLevel(level) {
     case 'arrange': {
       const ids = [...CEREMONY_ITEMS.slice(0, 2), ...rng.shuffle(CEREMONY_ITEMS.slice(2))].slice(0, ramp(d, 3, 9));
       const items = layoutItems(rng, ids, MAT.w, MAT.d, []);
-      const used = new Set(items.map((p) => p.id));
-      const decoys = rng.shuffle(CEREMONY_ITEMS.filter((id) => !used.has(id))).slice(0, ramp(d, 0, 4));
-      return { ...base, ...arrangeRules(rng, d, items, decoys), needRot: d > 0.3 };
+      return { ...base, items, tray: rng.shuffle(items.map((p) => p.id)) };
     }
     case 'pick': return { ...base, beans: ramp(d, 70, 150), bad: ramp(d, 4, 14), stealth: d, seconds: ramp(d, 45, 30), seed: rng.int(1, 1e9) };
     case 'roast': return { ...base, ...roastPart(rng, d, ramp(d, 1, 4)) };
-    case 'aroma': return { ...base, ...sequencePart(rng, d, base.guests) };
-    case 'grind': return { ...base, ...grindPart(rng, d, ramp(d, 2, 3)) };
+    case 'aroma': return base;
+    case 'grind': return { ...base, ...grindPart(d) };
     case 'boil': {
       const pots = d > 0.45 ? 3 : d > 0.1 ? 2 : 1;
       return { ...base, pots: Array.from({ length: pots }, () => ({ seconds: ramp(d, 7, 4.6) + rng.next() * 3 })), lifts: 3, window: 1.7 - 0.9 * d };
@@ -728,7 +477,7 @@ export function coffeeLevel(level) {
       return {
         ...base,
         roast: roastPart(rng, d, 1),
-        grind: grindPart(rng, d, 1),
+        grind: grindPart(d),
         serve: servePart(rng, d, 2, base.guests),
       };
   }
@@ -766,8 +515,6 @@ export function builtRooms(unit, step) {
     if (!L.room) continue;
     const at = plan.rooms.findIndex((r) => r.x === L.room.x && r.z === L.room.z);
     if (L.kind === 'furnish') out[at] = L.items;
-    if (L.kind === 'clues') out[at] = L.ids.map((id) => ({ id, ...L.pads[L.answer[id]] }));
-    if (L.kind === 'spot') out[at] = L.after;
   }
   if (step >= STEPS) houseRooms(plan).forEach((r, i) => { out[i] ||= r.items; });
   return out;

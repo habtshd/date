@@ -3,9 +3,8 @@
 Two games, 1000 levels each, inside the Agar Mini App. They load only when the player
 opens the 3D card, so the 2D game stays light.
 
-- **ቤት መሥራት (house)** — 100 houses × 10 steps. Read the plan, raise the walls, furnish
-  rooms from memory, place the kitchen from written clues, wire the lights, spot what
-  changed, and hand the finished house over.
+- **ቤት መሥራት (house)** — 100 houses × 10 steps. Lay the floors, raise the walls, furnish the
+  rooms, wire the lights, paint and roof the house. Nothing has to be memorised.
 - **የቡና ሥነ ሥርዓት (coffee)** — 100 ceremonies × 10 steps. Lay out the mat, pick, roast,
   pass the aroma, pound, boil the jebena, and serve abol, tona and bereka to the guests.
 
