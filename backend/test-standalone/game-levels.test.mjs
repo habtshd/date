@@ -81,4 +81,10 @@ assert.strictEqual(withResult('32', 1, 1), '32', 'stars never go down');
 assert.strictEqual(mergeProgress('31', '122'), '322');
 assert.strictEqual(openLevel('3'.repeat(1000)), 1000);
 assert.deepStrictEqual([starsFor(0), starsFor(1), starsFor(0, 1), starsFor(3)], [3, 2, 2, 1]);
+// A right placement must never be refused over a turn the player cannot see or was not asked for.
+const at = (id, rot) => ({ id, x: 1, z: 1, rot });
+assert.ok(samePlace(at('brazier', 0), at('brazier', 3), false), 'brazier cannot be turned');
+assert.ok(samePlace(at('brazier', 0), at('brazier', 3), true), 'brazier cannot be turned');
+assert.ok(samePlace(at('jebena', 1), at('jebena', 0), false), 'turn not asked for yet');
+assert.ok(!samePlace(at('jebena', 1), at('jebena', 0), true), 'turn asked for');
 console.log('game levels ok', seen);

@@ -57,10 +57,10 @@ def _hub_text(has_webapp: bool = False, lang: str = "am", gender: str = "") -> s
         if gender == "MALE":
             craft_line = "🏗️ <b>Build a House</b> — Complete all 5 house-building puzzles."
         elif gender == "FEMALE":
-            craft_line = "🫖 <b>Brew Coffee</b> — Complete all 5 coffee ceremony puzzles."
+            craft_line = ""
         else:
             craft_line = (
-                "🫖 <b>Brew Coffee</b> (Women) / 🏗️ <b>Build a House</b> (Men) — "
+                "🏗️ <b>Build a House</b> (Men) — "
                 "Complete 5 interactive puzzles."
             )
         craft3d = (
@@ -73,8 +73,8 @@ def _hub_text(has_webapp: bool = False, lang: str = "am", gender: str = "") -> s
             f"{craft3d} — 1000 levels in real 3D. Turn the house, walk through every room, "
             "and use your memory to build and serve.\n"
             "☕ <b>Coffee or Tea?</b> — Pick picture cards to see your match %.\n"
-            f"{craft_line}\n\n"
-            f"🪙 Earn up to {GAME_DAILY_COIN_CAP} coins/day."
+            + (f"{craft_line}\n" if craft_line else "")
+            + f"\n🪙 Earn up to {GAME_DAILY_COIN_CAP} coins/day."
         )
     if not has_webapp:
         return (
@@ -84,9 +84,9 @@ def _hub_text(has_webapp: bool = False, lang: str = "am", gender: str = "") -> s
     if gender == "MALE":
         craft_line = "🏗️ <b>ቤት መሥራት</b> — 5 የቤት ግንባታ እንቆቅልሾችን ያጠናቅቁ።"
     elif gender == "FEMALE":
-        craft_line = "🫖 <b>ቡና ማፍላት</b> — 5 የቡና እንቆቅልሾችን ያጠናቅቁ።"
+        craft_line = ""
     else:
-        craft_line = "🫖 <b>ቡና ማፍላት</b> (ለሴቶች) / 🏗️ <b>ቤት መሥራት</b> (ለወንዶች) — 5 እንቆቅልሾችን ያጠናቅቁ።"
+        craft_line = "🏗️ <b>ቤት መሥራት</b> (ለወንዶች) — 5 እንቆቅልሾችን ያጠናቅቁ።"
     craft3d = (
         "🏠 <b>3D ቤት መሥራት</b>" if gender == "MALE"
         else "🫖 <b>3D የቡና ሥነ ሥርዓት</b>" if gender == "FEMALE"
@@ -97,8 +97,8 @@ def _hub_text(has_webapp: bool = False, lang: str = "am", gender: str = "") -> s
         f"{craft3d} — 1000 ደረጃዎች በእውነተኛ 3D። ቤቱን ያዙሩት፣ ወደ እያንዳንዱ ክፍል ይግቡ፣ "
         "በአእምሮዎ አስታውሰው ይገንቡ።\n"
         "☕ <b>ቡና ወይስ ሻይ?</b> — የስዕል ካርዶችን ይምረጡ፣ የመመሳሰል መጠንዎን (%) ይዩ።\n"
-        f"{craft_line}\n\n"
-        f"🪙 በቀን እስከ {GAME_DAILY_COIN_CAP} ሳንቲም ያግኙ።"
+        + (f"{craft_line}\n" if craft_line else "")
+        + f"\n🪙 በቀን እስከ {GAME_DAILY_COIN_CAP} ሳንቲም ያግኙ።"
     )
 
 

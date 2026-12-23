@@ -562,6 +562,7 @@ export function playCoffee(ctx) {
       placed.add(heldId);
       sfx.place();
       haptic('medium');
+      hud.say('✅ ትክክል! ቀጥሉ', 'good', 1200);
       e.dust(real.position.x, 0.05, real.position.z, 8, '#9fbb63');
       held = null;
       heldId = null;

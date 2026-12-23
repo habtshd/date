@@ -822,6 +822,9 @@
     tune3dCard?.();
     $('craft-steps').innerHTML = meta.stepIcons.map((ic) => `<span>${ic}</span>`).join('');
     renderStats();
+    // Coffee is played only in 3D, so the old 2D puzzles and their scores are hidden there.
+    const flat = mode === 'house';
+    for (const el of [document.querySelector('.card[data-go="craft"]'), document.querySelector('nav [data-go="craft"]'), document.querySelector('.stats'), $('diff-bar')]) el.hidden = !flat;
   }
 
   // Initial mode before /session resolves (supports ?demo=male / ?mode=house preview)
@@ -964,7 +967,8 @@
     houseEngine.stop();
   }
   function go(name) {
-    const target = (name === 'coffee' || name === 'house') ? 'craft' : name;
+    let target = (name === 'coffee' || name === 'house') ? 'craft' : name;
+    if (target === 'craft' && mode === 'coffee') target = 'home';
     clearAllTimers();
     stopEngines();
     document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('on', s.id === 's-' + target));
@@ -2693,11 +2697,7 @@
     else if (gender === 'FEMALE') applyMode('coffee', true);
     else applyMode(mode, false);
     tune3dCard();
-    if (prevMode !== mode && $('s-craft').classList.contains('on')) {
-      stopEngines();
-      clearAllTimers();
-      startCraft();
-    }
+    if (prevMode !== mode && $('s-craft').classList.contains('on')) go('craft');
   })();
 })();
 </script>

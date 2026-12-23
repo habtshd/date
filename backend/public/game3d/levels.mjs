@@ -127,9 +127,13 @@ export function fits(p, w, d, taken) {
   if (p.x < 0 || p.z < 0 || p.x + fw > w || p.z + fd > d) return false;
   return cellsOf(p).every((c) => !taken.has(c));
 }
-// Rotation is only compared where the difference can be seen.
-export const samePlace = (a, b, needRot = true) =>
-  a.x === b.x && a.z === b.z && (a.rot === b.rot || (ITEMS[a.id].spin === false && a.rot % 2 === b.rot % 2) || (!needRot && a.rot % 2 === b.rot % 2));
+// Right cells are enough unless the turn can be seen and this level asks for it.
+export const samePlace = (a, b, needRot = true) => {
+  if (a.x !== b.x || a.z !== b.z) return false;
+  const [w, d] = footprint(a.id, a.rot);
+  const [bw, bd] = footprint(b.id, b.rot);
+  return w === bw && d === bd && (ITEMS[a.id].spin === false || !needRot || a.rot === b.rot);
+};
 
 // ── House plans ─────────────────────────────────────────────────────────────
 const EXTRA_ROOMS = ['dining', 'study', 'kids'];
