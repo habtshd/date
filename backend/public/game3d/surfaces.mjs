@@ -22,7 +22,13 @@ function lattice(cells, seed) {
 }
 const fractal = (cells, seed, octaves = 4) => {
   const layers = Array.from({ length: octaves }, (_, i) => lattice(cells << i, seed + i));
-  return (u, v) => layers.reduce((sum, n, i) => sum + n(u, v) / (2 << i), 0) / (1 - 1 / (1 << octaves));
+  const scale = 1 - 1 / (1 << octaves);
+  // A plain loop: this runs for every pixel of every texture while the game opens.
+  return (u, v) => {
+    let sum = 0;
+    for (let i = 0; i < octaves; i += 1) sum += layers[i](u, v) / (2 << i);
+    return sum / scale;
+  };
 };
 
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * Math.max(0, Math.min(1, t)));
@@ -35,8 +41,12 @@ function canvasTexture(size, pixel, colour, repeat) {
   const img = g.createImageData(size, size);
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
-      const [r, gr, b] = pixel(x, y);
-      img.data.set([r, gr, b, 255], (y * size + x) * 4);
+      const c = pixel(x, y);
+      const i = (y * size + x) * 4;
+      img.data[i] = c[0];
+      img.data[i + 1] = c[1];
+      img.data[i + 2] = c[2];
+      img.data[i + 3] = 255;
     }
   }
   g.putImageData(img, 0, 0);
@@ -146,7 +156,7 @@ export const soil = () => material('soil', () => {
   const clods = fractal(24, 51, 5);
   const patch = fractal(5, 52);
   const map = build({
-    size: 512,
+    size: 256,
     height: clods,
     colour: (u, v, h) => mix(mix(rgb('#6d5335'), rgb('#4f6b2a'), (patch(u, v) - 0.34) * 3.2), rgb('#a38a5f'), (h - 0.66) * 2.5),
     rough: () => 0.95,
@@ -285,7 +295,7 @@ export const tiles = (a, b) => material(`tiles${a}${b}`, () => {
   const mottle = fractal(10, 77, 3);
   const grout = (u, v) => ((u * 4) % 1 < 0.025 || (v * 4) % 1 < 0.025 ? 1 : 0);
   return standard(build({
-    size: 512,
+    size: 256,
     height: (u, v) => 0.7 - grout(u, v) * 0.55,
     colour: (u, v) => (grout(u, v) ? [150, 146, 138] : rgb((Math.floor(u * 4) + Math.floor(v * 4)) % 2 ? b : a).map((c) => c * (0.95 + mottle(u, v) * 0.09))),
     rough: (h) => (h > 0.5 ? 0.16 : 0.9),

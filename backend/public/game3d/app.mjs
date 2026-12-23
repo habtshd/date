@@ -47,17 +47,22 @@ export function createGame3d({ root, api, tg, onClose, onCoins }) {
       onPause: (on) => { if (engine) engine.paused = on; }, onExit: close, onLayout: (t, b) => engine?.setInsets(t, b) });
       engine = new Engine(hud.canvas);
     }
-    hud.loading('🏗️', 'በመጫን ላይ…');
-    try {
-      if (!engine.pack) await engine.load(MODELS);
-    } catch (err) {
-      hud.loading('📡', 'ጨዋታውን መጫን አልተቻለም። ኢንተርኔትዎን ይፈትሹ።', () => open(mode));
-      return;
-    }
-    hud.loading(null);
+    if (!await load()) return;
     engine.start();
     sfx.music(true);
     showMap();
+  }
+
+  async function load() {
+    hud.loading('🏗️', 'በመጫን ላይ…');
+    try {
+      await engine.load(MODELS, mode === 'coffee');
+    } catch (err) {
+      hud.loading('📡', 'ጨዋታውን መጫን አልተቻለም። ኢንተርኔትዎን ይፈትሹ።', () => open(mode));
+      return false;
+    }
+    hud.loading(null);
+    return true;
   }
 
   function close() {
@@ -105,7 +110,7 @@ export function createGame3d({ root, api, tg, onClose, onCoins }) {
       { key: 'other', icon: mode === 'coffee' ? '🏠' : '☕', name: MODE[mode === 'coffee' ? 'house' : 'coffee'].name, toggle: true, on: () => {
         mode = mode === 'coffee' ? 'house' : 'coffee';
         sfx.tap();
-        showMap();
+        load().then((ok) => ok && showMap());
       } },
       { key: 'sound', icon: sfx.muted ? '🔇' : '🔊', name: 'ድምፅ', toggle: true, on: () => {
         sfx.toggle();

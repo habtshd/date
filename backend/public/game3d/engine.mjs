@@ -261,13 +261,19 @@ export class Engine {
   }
 
   // ── Loading ───────────────────────────────────────────────────────────────
-  async load(url) {
+  // The people are by far the biggest file and only the coffee ceremony needs them.
+  async load(url, people = false) {
+    await Promise.all([
+      this.pack || this.loadModels(url),
+      people && loadPeople(new URL('people.bin', new URL(url, document.baseURI))),
+    ]);
+  }
+  async loadModels(url) {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`models ${res.status}`);
     const buf = await res.arrayBuffer();
     const head = new DataView(buf).getUint32(0, true);
     this.pack = { buf, base: 4 + head, index: JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, head))) };
-    await loadPeople(new URL('people.bin', new URL(url, document.baseURI)));
   }
   geometry(name) {
     if (this.models[name]) return this.models[name];

@@ -394,7 +394,9 @@ app.get('/health', async (req, res) => {
 
 // Telegram Instant View / Mini App HTML5 Game
 // The 3D games: modules, models and styles the game page loads on demand.
-app.use('/game3d', express.static(path.resolve(__dirname, 'public', 'game3d')));
+const game3dFiles = path.resolve(__dirname, 'public', 'game3d');
+app.use('/game3d', require('./gzip-static')(game3dFiles));
+app.use('/game3d', express.static(game3dFiles, { maxAge: '10m' }));
 app.get(['/game', '/games'], (req, res) => {
   res.sendFile(path.resolve(__dirname, 'public', 'agar-game.html'));
 });

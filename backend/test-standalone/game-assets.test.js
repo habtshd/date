@@ -44,4 +44,27 @@ for (const file of ['app.mjs', 'game.css', 'vendor/three.min.mjs', 'assets/model
   assert.ok(fs.existsSync(path.join(folder, file)), `missing ${file}`);
 }
 say('ok   3D game files are served');
-process.exit(0);
+
+// The gzip layer, against a real HTTP server.
+const http = require('http');
+const zlib = require('zlib');
+const serve = require('../gzip-static')(folder);
+const server = http.createServer((req, res) => serve(req, res, () => { res.statusCode = 404; res.end(); }));
+const get = (p, headers = { 'accept-encoding': 'gzip' }) => new Promise((ok) => {
+  http.get({ port: server.address().port, path: p, headers }, (res) => {
+    const parts = [];
+    res.on('data', (d) => parts.push(d));
+    res.on('end', () => ok({ status: res.statusCode, headers: res.headers, body: Buffer.concat(parts) }));
+  });
+});
+server.listen(0, async () => {
+  const r = await get('/assets/people.bin?v=1');
+  assert.strictEqual(r.headers['content-encoding'], 'gzip');
+  assert.ok(zlib.gunzipSync(r.body).equals(fs.readFileSync(path.join(folder, 'assets/people.bin'))));
+  assert.strictEqual((await get('/assets/people.bin', { 'accept-encoding': 'gzip', 'if-none-match': r.headers.etag })).status, 304);
+  assert.strictEqual((await get('/app.mjs', {})).status, 404); // no gzip support: left to express.static
+  assert.strictEqual((await get('/..%2f..%2fstandalone-server.js')).status, 404);
+  assert.strictEqual((await get('/..%2fagar-game.html')).status, 404);
+  say('ok   3D game files are gzipped');
+  process.exit(0);
+});

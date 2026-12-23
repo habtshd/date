@@ -364,13 +364,13 @@ export function playCoffee(ctx) {
   const intro = (card, kind = level.kind) => hud.card({ ...card, how: GUIDES[`coffee.${kind}`] });
 
   const kinds = {
-    // 1. Lay out the ceremony: each tool has its outline on the mat.
+    // 1. Lay out the ceremony, each tool wherever the player likes.
     async arrange() {
       scene.guests(level.guests);
       scene.viewTop();
       e.rig.snap();
       hud.title('🌿', 'ዝግጅት', `${level.items.length} ዕቃዎች`);
-      await intro({ icon: '🌿', title: 'ሥነ ሥርዓቱን ያዘጋጁ', text: 'ከታች ዕቃ ይምረጡ፣ ከዚያ ያበራውን ቦታ ይንኩ።', button: '▶ ጀምር' });
+      await intro({ icon: '🌿', title: 'ሥነ ሥርዓቱን ያዘጋጁ', text: 'ከታች ዕቃ ይምረጡ፣ ከዚያ የፈለጉበት ቦታ ይንኩ።', button: '▶ ጀምር' });
       placeGame();
     },
     // 2. Sort the good beans from the bad ones before they are washed.
@@ -459,56 +459,40 @@ export function playCoffee(ctx) {
   };
 
   // ── Mini games ────────────────────────────────────────────────────────────
-  // Every tool shows its outline from the start: nothing has to be remembered.
+  // Free layout: choose a tool, then tap anywhere on the rug to set it down.
   function placeGame() {
-    const ghosts = new Map(level.items.map((p) => {
-      const o = scene.put(p);
-      paint(o, e.matGhost);
-      return [p.id, o];
-    }));
+    const waiting = new Set(level.items.map((p) => p.id));
+    const reach = MAT.w * CELL * 0.56; // keeps a tool on the rug, clear of the guests
     let heldId = null;
     views();
+    const refresh = () => {
+      hud.tray(level.tray.filter((id) => waiting.has(id)).map((id) => ({ key: id, img: itemPicture(e, id), name: say(id) })), { onPick: take });
+      hud.badge(`${level.items.length - waiting.size}/${level.items.length}`);
+    };
     const take = (id) => {
-      if (done || !ghosts.has(id)) return;
-      if (heldId && ghosts.has(heldId)) paint(ghosts.get(heldId), e.matGhost);
+      if (done || !waiting.has(id)) return;
       heldId = id;
-      const o = ghosts.get(id);
-      paint(o, e.matGood);
-      e.sparkle(o.position.x, 0.35, o.position.z, 8);
       hud.trayPick(id);
       sfx.tap();
-      buttons();
+      hud.say('ምንጣፉ ላይ የፈለጉበት ቦታ ይንኩ', '', 1400);
     };
-    const drop = () => {
-      if (!ghosts.has(heldId) || done) return;
-      const o = ghosts.get(heldId);
-      paint(o, null);
-      ghosts.delete(heldId);
+    e.onTap = (x, y) => {
+      if (done || !waiting.has(heldId)) return;
+      const spot = e.onPlane(x, y);
+      if (!spot) return;
+      spot.clampLength(0, reach);
+      const o = scene.put(level.items.find((p) => p.id === heldId));
+      o.position.set(spot.x, 0.01, spot.z);
+      waiting.delete(heldId);
       heldId = null;
       sfx.place();
       haptic('medium');
-      hud.say('✅ ትክክል! ቀጥሉ', 'good', 1200);
-      e.dust(o.position.x, 0.05, o.position.z, 8, '#9fbb63');
+      e.dust(spot.x, 0.05, spot.z, 8, '#9fbb63');
       refresh();
-      if (!ghosts.size) {
+      if (!waiting.size) {
         scene.viewAll({ spin: 0.18 });
         win('ሥነ ሥርዓቱ ተዘጋጀ!');
       }
-    };
-    const refresh = () => {
-      hud.tray(level.tray.filter((id) => ghosts.has(id)).map((id) => ({ key: id, img: itemPicture(e, id), name: say(id) })), { onPick: take });
-      hud.badge(`${level.items.length - ghosts.size}/${level.items.length}`);
-      buttons();
-    };
-    function buttons() {
-      hud.actions([{ label: '✓ አስቀምጥ', main: true, on: drop, off: !heldId }]);
-    }
-    e.onTap = (x, y) => {
-      const hit = e.pick(x, y, [...ghosts.values()]);
-      if (!hit) return;
-      const id = [...ghosts].find(([, o]) => o === hit.object)[0];
-      if (id === heldId) drop();
-      else take(id);
     };
     refresh();
   }
