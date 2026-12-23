@@ -3,6 +3,7 @@
 // Notes come from the pentatonic qenet: tizita for joy, its minor form for loss.
 const TIZITA = [262, 294, 330, 392, 440, 523, 587, 659, 784, 880];
 const MINOR = [262, 294, 311, 392, 415];
+const VOLUME = 0.15; // music and effects in both games: 1 is full loudness
 export function createSfx() {
   let ctx = null;
   let bus = null;
@@ -18,7 +19,11 @@ export function createSfx() {
       bus.gain.value = 0.9;
       const limit = ctx.createDynamicsCompressor(); // drums, claps and እልልታ stack up
       bus.connect(limit);
-      limit.connect(ctx.destination);
+      // Overall loudness. It sits after the limiter, which would otherwise boost a quiet mix back up.
+      const master = ctx.createGain();
+      master.gain.value = VOLUME;
+      limit.connect(master);
+      master.connect(ctx.destination);
     }
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     return ctx;
