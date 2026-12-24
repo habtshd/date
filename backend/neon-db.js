@@ -26,45 +26,147 @@ if (!DATABASE_URL) {
   console.error('[NEON] DATABASE_URL not set — Postgres persistence disabled');
 }
 
-const pool = DATABASE_URL
-  ? new Pool({
-    connectionString: DATABASE_URL,
-    ssl: { rejectUnauthorized: false },
-    max: 10,
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 2500,
-    query_timeout: 4000,
-    statement_timeout: 4000,
-    keepAlive: true,
-  })
-  : null;
+const POOL_OPTIONS = {
+  connectionString: DATABASE_URL,
+  ssl: { rejectUnauthorized: false },
+  max: 10,
+  idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 2500,
+  query_timeout: 4000,
+  statement_timeout: 4000,
+  keepAlive: true,
+};
+const pool = DATABASE_URL ? new Pool(POOL_OPTIONS) : null;
+// Without a listener, a dropped idle connection would be an uncaught error.
+pool?.on?.('error', (err) => console.warn('[NEON DB] Idle connection lost:', err?.message));
 
+// After a connection problem, calls fail fast for a few seconds instead of each waiting to time out.
+const OFFLINE_PAUSE_MS = 5000;
 let neonOfflineUntil = 0;
+
+function isConnectionProblem(err) {
+  if (/^(08|53|57P)/.test(String(err?.code || ''))) return true; // Postgres: connection / resources / shutdown
+  return /timeout|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EPIPE|terminated|not queryable|DB_PAUSED/i.test(
+    `${err?.code || ''} ${err?.message || ''}`
+  );
+}
 
 async function query(sql, params = []) {
   if (!pool) return null;
-  if (Date.now() < neonOfflineUntil) return null;
+  if (Date.now() < neonOfflineUntil) {
+    throw Object.assign(new Error('Database unreachable a moment ago'), { code: 'DB_PAUSED' });
+  }
   try {
     const res = await pool.query(sql, params);
     neonOfflineUntil = 0;
     return res;
   } catch (err) {
-    const msg = String(err?.message || '');
-    if (
-      msg.includes('timeout') ||
-      msg.includes('ECONNREFUSED') ||
-      msg.includes('ENOTFOUND') ||
-      msg.includes('ETIMEDOUT') ||
-      msg.includes('terminated')
-    ) {
-      if (Date.now() >= neonOfflineUntil) {
-        console.warn('[NEON DB] Unreachable; pausing DB calls for 30s:', msg);
-      }
-      neonOfflineUntil = Date.now() + 30000;
+    if (isConnectionProblem(err)) {
+      console.warn('[NEON DB] Unreachable; pausing DB calls briefly:', err.message);
+      neonOfflineUntil = Date.now() + OFFLINE_PAUSE_MS;
     } else {
-      console.error('[NEON DB] Query error:', msg, '\nSQL:', sql.slice(0, 180));
+      console.error('[NEON DB] Query error:', err?.message, '\nSQL:', sql.slice(0, 180));
     }
     throw err;
+  }
+}
+
+// ─── Saves that survive a database outage ────────────────────────────────────
+// Every save goes through write(). If the database can't be reached the save is kept and
+// retried until it works. Saves with the same first parameter (the row's id) run strictly in
+// order, so a retried old value can never overwrite a newer one.
+const MAX_ATTEMPTS = 10; // for errors that are not connection problems
+const lanes = new Map(); // row id -> { items: [{ sql, params, attempts, settle }], busy, timer }
+
+function write(sql, params = []) {
+  if (!pool) return Promise.resolve(false);
+  const key = String(params[0]);
+  let lane = lanes.get(key);
+  if (!lane) lanes.set(key, (lane = { items: [], busy: false, timer: null }));
+  return new Promise((resolve, reject) => {
+    lane.items.push({ sql, params, attempts: 0, settle: { resolve, reject } });
+    // Waiting for a retry: the save is kept, so the caller need not wait for it.
+    if (lane.timer) release(lane);
+    else runLane(key, lane);
+  });
+}
+
+// Tells callers "kept, will be retried" (false), so requests don't hang during an outage.
+function release(lane) {
+  for (const item of lane.items) {
+    item.settle?.resolve(false);
+    item.settle = null;
+  }
+}
+
+async function runLane(key, lane) {
+  if (lane.busy) return;
+  lane.busy = true;
+  while (lane.items.length) {
+    const item = lane.items[0];
+    try {
+      await query(item.sql, item.params);
+      lane.items.shift();
+      item.settle?.resolve(true);
+    } catch (err) {
+      item.attempts += 1;
+      // 23503: the row this one belongs to is not saved yet (its own save is still waiting).
+      const retry = isConnectionProblem(err) || (err?.code === '23503' && item.attempts < MAX_ATTEMPTS);
+      if (retry) {
+        release(lane);
+        lane.busy = false;
+        lane.timer = setTimeout(() => {
+          lane.timer = null;
+          runLane(key, lane);
+        }, Math.min(30000, 1000 * 2 ** Math.min(item.attempts, 5)));
+        return;
+      }
+      lane.items.shift();
+      if (item.settle) item.settle.reject(err);
+      else console.error('[NEON DB] A waiting save was refused and dropped:', err?.message);
+    }
+  }
+  lane.busy = false;
+  lanes.delete(key);
+}
+
+function pendingWrites() {
+  const out = [];
+  for (const lane of lanes.values()) for (const { sql, params } of lane.items) out.push({ sql, params });
+  return out;
+}
+
+// Saves still waiting when the server last stopped (kept in the local file).
+function restorePendingWrites(list) {
+  for (const w of Array.isArray(list) ? list : []) {
+    if (w?.sql && Array.isArray(w.params)) write(w.sql, w.params).catch(() => {});
+  }
+}
+
+// Retries everything that is waiting now; resolves true once nothing is left.
+async function flushWrites(maxMs) {
+  const until = Date.now() + maxMs;
+  while (lanes.size && Date.now() < until) {
+    neonOfflineUntil = 0;
+    for (const [key, lane] of lanes) {
+      if (!lane.timer) continue;
+      clearTimeout(lane.timer);
+      lane.timer = null;
+      runLane(key, lane);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  return lanes.size === 0;
+}
+
+// Checked before taking a payment, so nobody's receipt is used up while it can't be saved.
+async function canSave() {
+  if (!pool) return true;
+  try {
+    await query('SELECT 1');
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -357,6 +459,17 @@ async function ensureSchema() {
   `);
   await safeQuery(`CREATE INDEX IF NOT EXISTS idx_wallet_tx_user ON wallet_transactions(user_id, created_at)`);
 
+  // Fayda details waiting for an admin's decision (removed once decided).
+  await query(`ALTER TABLE user_data ADD COLUMN IF NOT EXISTS verification_review JSONB`);
+
+  // Receipts of deleted accounts: only the reference, so it can't be used a second time.
+  await query(`
+    CREATE TABLE IF NOT EXISTS used_receipts (
+      receipt_key TEXT PRIMARY KEY,
+      created_at  TIMESTAMPTZ DEFAULT NOW()
+    )
+  `);
+
   await query(`
     CREATE TABLE IF NOT EXISTS game_scores (
       player_id   TEXT PRIMARY KEY,
@@ -443,7 +556,7 @@ async function upsertUser(userData) {
   const tgFirst = telegram_first_name || telegramFirstName || null;
   const gender = fayda_gender || faydaGender || faydaProfile?.gender || null;
 
-  await query(
+  await write(
     `
     INSERT INTO user_data (
       user_id, phone_number, username, email, telegram_id, telegram_username, telegram_first_name,
@@ -494,15 +607,54 @@ async function upsertUser(userData) {
   );
 }
 
-async function deleteUserAccount(userId) {
+async function setVerificationReview(userId, review) {
   if (!pool || !userId) return;
-  const photos = await getUserPhotos(userId);
-  for (const ph of photos) {
-    if (ph.storage_key) {
-      await deleteFromS3(ph.storage_key).catch(() => { });
-    }
+  await write('UPDATE user_data SET verification_review = $2, updated_at = NOW() WHERE user_id = $1', [
+    userId,
+    review ? JSON.stringify(review) : null,
+  ]);
+}
+
+// Removes everything that belongs to a person. Kept, without their identity: receipt references,
+// payment amounts, and safety reports made about them. Every step is a queued save, so a
+// database problem delays the deletion but can't leave it half done.
+async function deleteUserAccount(userId, { telegramId = null, receiptKeys = [] } = {}) {
+  if (!pool || !userId) return;
+  const theirChats = `
+    SELECT c.id FROM conversations_data c
+    LEFT JOIN connection_requests_data r ON r.id = c.connection_request_id
+    WHERE $1 IN (r.sender_id, r.receiver_id, c.other_user_id, c.user_a_id, c.user_b_id)
+       OR EXISTS (SELECT 1 FROM messages_data m WHERE m.conversation_id = c.id AND m.sender_id = $1)`;
+  const files = await query(
+    `SELECT storage_key AS key FROM photo_data WHERE user_id = $1
+     UNION SELECT image_storage_key FROM posts_data WHERE author_id = $1
+     UNION SELECT image_storage_key FROM messages_data WHERE conversation_id IN (${theirChats})`,
+    [userId]
+  ).catch((err) => {
+    console.error('[DELETE ACCOUNT] Could not list files:', err.message);
+    return null;
+  });
+
+  const steps = receiptKeys.map((key) =>
+    write('INSERT INTO used_receipts (receipt_key) VALUES ($1) ON CONFLICT DO NOTHING', [key])
+  );
+  for (const sql of [
+    `DELETE FROM conversations_data WHERE id IN (${theirChats})`,
+    'DELETE FROM posts_data WHERE author_id = $1',
+    'UPDATE payments_data SET user_id = NULL, phone_number = NULL, conversation_id = NULL WHERE user_id = $1',
+    'DELETE FROM wallet_transactions WHERE user_id = $1',
+    'UPDATE reports_data SET reporter_id = NULL WHERE reporter_id = $1',
+    'UPDATE blocks_data SET blocked_name = NULL WHERE blocked_id = $1', // the block itself stays, in case they come back
+    'DELETE FROM feed_photos WHERE owner_id = $1',
+    'DELETE FROM user_data WHERE user_id = $1',
+  ]) steps.push(write(sql, [userId]));
+  if (telegramId) steps.push(write('DELETE FROM game_scores WHERE player_id = $1', [String(telegramId)]));
+  const results = await Promise.allSettled(steps);
+  for (const r of results) if (r.status === 'rejected') console.error('[DELETE ACCOUNT] Step failed:', r.reason?.message);
+
+  for (const row of files?.rows || []) {
+    if (row.key) await deleteFromS3(row.key).catch((err) => console.error('[DELETE ACCOUNT] File not removed:', err?.message));
   }
-  await safeQuery('DELETE FROM user_data WHERE user_id = $1', [userId]);
 }
 
 // ─── Profile CRUD ─────────────────────────────────────────────────────────────
@@ -524,7 +676,7 @@ async function upsertProfile(profileData) {
     if (!knownKeys.has(k) && v !== undefined) extraDetails[k] = v;
   }
 
-  await query(
+  await write(
     `
     INSERT INTO profile_data (
       user_id, first_name, middle_name, last_name, full_name,
@@ -573,12 +725,12 @@ async function upsertProfile(profileData) {
 // ─── Interests ───────────────────────────────────────────────────────────────
 async function setUserInterests(userId, interests) {
   if (!pool || !userId) return;
-  await query('DELETE FROM user_interests_data WHERE user_id = $1', [userId]);
+  await write('DELETE FROM user_interests_data WHERE user_id = $1', [userId]);
   for (const it of interests || []) {
     const id = String(typeof it === 'object' ? it.id || it.name : it);
     const name = String(typeof it === 'object' ? it.name || it.id : it);
     const category = typeof it === 'object' ? it.category || null : null;
-    await query(
+    await write(
       `
       INSERT INTO user_interests_data (user_id, interest_id, interest_name, interest_category)
       VALUES ($1,$2,$3,$4) ON CONFLICT (user_id, interest_id) DO UPDATE SET
@@ -594,7 +746,7 @@ async function setUserInterests(userId, interests) {
 async function upsertPreferences(userId, prefs) {
   if (!pool || !userId) return;
   const jsonPayload = { ...(prefs || {}) };
-  await query(
+  await write(
     `
     INSERT INTO user_preferences_data (user_id, min_age, max_age, preferred_city, preferred_gender, preferences_json, updated_at)
     VALUES ($1,$2,$3,$4,$5,$6,NOW())
@@ -681,9 +833,9 @@ async function savePhotoRecord(photoData) {
   if (!pool) return;
   const { id, user_id, storage_key, storage_url, mime_type, size_bytes, is_primary, metadata } = photoData;
   if (is_primary) {
-    await query('UPDATE photo_data SET is_primary = FALSE WHERE user_id = $1', [user_id]);
+    await write('UPDATE photo_data SET is_primary = FALSE WHERE user_id = $1', [user_id]);
   }
-  await query(
+  await write(
     `
     INSERT INTO photo_data (id, user_id, storage_key, storage_url, bucket, mime_type, size_bytes, is_primary, status, metadata, uploaded_at)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'APPROVED',$9,NOW())
@@ -729,7 +881,7 @@ async function deletePhotoRecord(photoId, userId) {
 // ─── Connections, Conversations, Messages, Payments, Safety, Posts ───────────
 async function upsertConnectionRequest(reqObj) {
   if (!pool) return;
-  await query(
+  await write(
     `
     INSERT INTO connection_requests_data (
       id, reference, sender_id, receiver_id, sender_name, target_name, status,
@@ -776,7 +928,7 @@ function connectionExtra(reqObj) {
 
 async function setUserCredits(userId, credits) {
   if (!userId) return;
-  await query('UPDATE user_data SET connection_credits = $2, updated_at = NOW() WHERE user_id = $1', [
+  await write('UPDATE user_data SET connection_credits = $2, updated_at = NOW() WHERE user_id = $1', [
     userId,
     Math.max(0, Number(credits) || 0),
   ]);
@@ -784,22 +936,23 @@ async function setUserCredits(userId, credits) {
 
 async function recordWalletTx(tx) {
   if (!pool || !tx || !tx.userId) return;
-  await query(
+  // Both queued at once: awaiting the first would let two transactions store their balances out of order.
+  const saved = write(
     `INSERT INTO wallet_transactions (id, user_id, delta, balance, type, meta, created_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING`,
     [tx.id, tx.userId, tx.delta, tx.balance, tx.type, JSON.stringify(tx.meta || {}), tx.createdAt]
   );
-  await query('UPDATE user_data SET coins = $2, updated_at = NOW() WHERE user_id = $1', [tx.userId, tx.balance]);
+  await Promise.all([saved, write('UPDATE user_data SET coins = $2, updated_at = NOW() WHERE user_id = $1', [tx.userId, tx.balance])]);
 }
 
 async function setGame3dProgress(userId, levels) {
   if (!pool || !userId) return;
-  await query('UPDATE user_data SET game3d_levels = $2, updated_at = NOW() WHERE user_id = $1', [userId, JSON.stringify(levels || {})]);
+  await write('UPDATE user_data SET game3d_levels = $2, updated_at = NOW() WHERE user_id = $1', [userId, JSON.stringify(levels || {})]);
 }
 
 async function setGameAnswers(userId, answers) {
   if (!pool || !userId) return;
-  await query('UPDATE user_data SET game_answers = $2, updated_at = NOW() WHERE user_id = $1', [
+  await write('UPDATE user_data SET game_answers = $2, updated_at = NOW() WHERE user_id = $1', [
     userId,
     JSON.stringify(answers || {}),
   ]);
@@ -807,7 +960,7 @@ async function setGameAnswers(userId, answers) {
 
 async function upsertConversation(conv) {
   if (!pool) return;
-  await query(
+  await write(
     `
     INSERT INTO conversations_data (
       id, match_id, connection_request_id, other_user_id, other_user_name, other_user_photo,
@@ -841,7 +994,7 @@ async function upsertConversation(conv) {
 
 async function insertMessage(msg) {
   if (!pool) return;
-  await query(
+  await write(
     `
     INSERT INTO messages_data (id, conversation_id, sender_id, content, image_storage_key, image_url, created_at)
     VALUES ($1,$2,$3,$4,$5,$6,$7)
@@ -861,7 +1014,7 @@ async function insertMessage(msg) {
 
 async function insertPayment(pay) {
   if (!pool) return;
-  await query(
+  await write(
     `
     INSERT INTO payments_data (
       payment_id, conversation_id, user_id, amount, currency, provider, phone_number, transaction_ref, status, created_at
@@ -885,7 +1038,7 @@ async function insertPayment(pay) {
 
 async function upsertPhotoPermission(perm) {
   if (!pool) return;
-  await query(
+  await write(
     `
     INSERT INTO photo_permissions_data (id, owner_id, requester_id, status, created_at, responded_at)
     VALUES ($1,$2,$3,$4,$5,$6)
@@ -899,7 +1052,7 @@ async function upsertPhotoPermission(perm) {
 
 async function upsertBlock(blockerId, blockedId, blockedName = null) {
   if (!pool || !blockerId || !blockedId) return;
-  await safeQuery(
+  await write(
     `
     INSERT INTO blocks_data (blocker_id, blocked_id, blocked_name)
     VALUES ($1,$2,$3) ON CONFLICT (blocker_id, blocked_id) DO NOTHING
@@ -910,12 +1063,12 @@ async function upsertBlock(blockerId, blockedId, blockedName = null) {
 
 async function removeBlock(blockerId, blockedId) {
   if (!pool || !blockerId || !blockedId) return;
-  await safeQuery('DELETE FROM blocks_data WHERE blocker_id = $1 AND blocked_id = $2', [blockerId, blockedId]);
+  await write('DELETE FROM blocks_data WHERE blocker_id = $1 AND blocked_id = $2', [blockerId, blockedId]);
 }
 
 async function upsertReport(rep) {
   if (!pool) return;
-  await query(
+  await write(
     `
     INSERT INTO reports_data (id, reporter_id, reported_user_id, reason, description, conversation_id, status, resolution_notes, created_at)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
@@ -939,7 +1092,7 @@ async function upsertReport(rep) {
 
 async function upsertPost(post) {
   if (!pool) return;
-  await query(
+  await write(
     `
     INSERT INTO posts_data (
       id, author_id, author_name, author_age, author_city, author_photo_url,
@@ -967,10 +1120,52 @@ async function upsertPost(post) {
 }
 
 // ─── Hydrate State from Neon on Server Startup ───────────────────────────────
+// Everything is read first and only then put into memory, so a failure part-way changes nothing.
+// Throws on failure: the caller must not serve anyone until this has worked.
+async function readAllTables() {
+  const loader = new Pool({ ...POOL_OPTIONS, max: 1, query_timeout: 60000, statement_timeout: 60000 });
+  loader.on?.('error', () => {});
+  try {
+    const read = (sql) => loader.query(sql);
+    return {
+      usersRes: await read('SELECT * FROM user_data'),
+      photosRes: await read('SELECT * FROM photo_data ORDER BY uploaded_at DESC'),
+      profilesRes: await read('SELECT * FROM profile_data'),
+      intRes: await read('SELECT * FROM user_interests_data'),
+      prefsRes: await read('SELECT * FROM user_preferences_data'),
+      connRes: await read('SELECT * FROM connection_requests_data'),
+      convRes: await read('SELECT * FROM conversations_data'),
+      msgRes: await read('SELECT * FROM messages_data ORDER BY created_at ASC'),
+      payRes: await read('SELECT * FROM payments_data'),
+      permRes: await read('SELECT * FROM photo_permissions_data'),
+      blkRes: await read('SELECT * FROM blocks_data'),
+      repRes: await read('SELECT * FROM reports_data ORDER BY created_at DESC'),
+      // Top-ups are kept for good: they prove a receipt was already used.
+      txRes: await read(
+        `SELECT * FROM wallet_transactions WHERE type = 'TOPUP' OR created_at > NOW() - INTERVAL '30 days' ORDER BY created_at`
+      ),
+      postRes: await read('SELECT * FROM posts_data ORDER BY created_at DESC'),
+      receiptRes: await read('SELECT receipt_key FROM used_receipts'),
+    };
+  } finally {
+    await loader.end?.().catch(() => {});
+  }
+}
+
 async function hydrateStateFromNeon(state, postsArr) {
   if (!pool) return;
-  try {
-    const usersRes = await query('SELECT * FROM user_data');
+  const {
+    usersRes, photosRes, profilesRes, intRes, prefsRes, connRes, convRes, msgRes, payRes, permRes, blkRes, repRes, txRes,
+    postRes, receiptRes,
+  } = await readAllTables();
+  {
+    // The database is the truth; drop lists loaded from the local file so nothing appears twice.
+    state.messages.clear();
+    state.walletTx.clear();
+    state.reports.length = 0;
+    postsArr.length = 0;
+    for (const row of receiptRes.rows) state.usedReceipts.add(row.receipt_key);
+
     for (const row of usersRes.rows) {
       const uid = row.user_id;
       state.users.set(uid, {
@@ -994,9 +1189,13 @@ async function hydrateStateFromNeon(state, postsArr) {
         role: row.role || 'USER',
         connectionCredits: Number(row.connection_credits || 0),
         coins: Math.max(0, Number(row.coins || 0)),
+        verificationReview: row.verification_review || null,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       });
+      if (row.game3d_levels && typeof row.game3d_levels === 'object' && Object.keys(row.game3d_levels).length) {
+        state.game3d.set(uid, row.game3d_levels);
+      }
       if (state.gameAnswers && row.game_answers && typeof row.game_answers === 'object' && Object.keys(row.game_answers).length) {
         state.gameAnswers.set(uid, row.game_answers);
       }
@@ -1005,7 +1204,6 @@ async function hydrateStateFromNeon(state, postsArr) {
       }
     }
 
-    const photosRes = await query('SELECT * FROM photo_data ORDER BY uploaded_at DESC');
     const photosByUser = new Map();
     for (const ph of photosRes.rows) {
       let signedUrl = ph.storage_url || '';
@@ -1032,7 +1230,6 @@ async function hydrateStateFromNeon(state, postsArr) {
       photosByUser.get(ph.user_id).push(photoObj);
     }
 
-    const profilesRes = await query('SELECT * FROM profile_data');
     for (const row of profilesRes.rows) {
       const uid = row.user_id;
       const user = state.users.get(uid) || {};
@@ -1064,7 +1261,6 @@ async function hydrateStateFromNeon(state, postsArr) {
       });
     }
 
-    const intRes = await query('SELECT * FROM user_interests_data');
     for (const row of intRes.rows) {
       const prof = state.profiles.get(row.user_id);
       if (prof) {
@@ -1077,7 +1273,6 @@ async function hydrateStateFromNeon(state, postsArr) {
       }
     }
 
-    const prefsRes = await query('SELECT * FROM user_preferences_data');
     for (const row of prefsRes.rows) {
       const extraPrefs = row.preferences_json && typeof row.preferences_json === 'object' ? row.preferences_json : {};
       state.preferences.set(row.user_id, {
@@ -1089,7 +1284,6 @@ async function hydrateStateFromNeon(state, postsArr) {
       });
     }
 
-    const connRes = await query('SELECT * FROM connection_requests_data');
     for (const row of connRes.rows) {
       state.connectionRequests.set(row.id, {
         id: row.id,
@@ -1109,7 +1303,6 @@ async function hydrateStateFromNeon(state, postsArr) {
       });
     }
 
-    const convRes = await query('SELECT * FROM conversations_data');
     for (const row of convRes.rows) {
       state.conversations.set(row.id, {
         id: row.id,
@@ -1128,7 +1321,6 @@ async function hydrateStateFromNeon(state, postsArr) {
       });
     }
 
-    const msgRes = await query('SELECT * FROM messages_data ORDER BY created_at ASC');
     for (const row of msgRes.rows) {
       if (!state.messages.has(row.conversation_id)) state.messages.set(row.conversation_id, []);
       state.messages.get(row.conversation_id).push({
@@ -1143,7 +1335,6 @@ async function hydrateStateFromNeon(state, postsArr) {
       });
     }
 
-    const payRes = await query('SELECT * FROM payments_data');
     for (const row of payRes.rows) {
       state.payments.set(row.payment_id, {
         paymentId: row.payment_id,
@@ -1159,7 +1350,6 @@ async function hydrateStateFromNeon(state, postsArr) {
       });
     }
 
-    const permRes = await query('SELECT * FROM photo_permissions_data');
     for (const row of permRes.rows) {
       state.photoPermissions.set(row.id, {
         id: row.id,
@@ -1171,13 +1361,11 @@ async function hydrateStateFromNeon(state, postsArr) {
       });
     }
 
-    const blkRes = await query('SELECT * FROM blocks_data');
     for (const row of blkRes.rows) {
       if (!state.blocks.has(row.blocker_id)) state.blocks.set(row.blocker_id, new Set());
       state.blocks.get(row.blocker_id).add(row.blocked_id);
     }
 
-    const repRes = await query('SELECT * FROM reports_data ORDER BY created_at DESC');
     for (const row of repRes.rows) {
       state.reports.push({
         id: row.id,
@@ -1193,9 +1381,6 @@ async function hydrateStateFromNeon(state, postsArr) {
     }
 
     if (state.walletTx) {
-      const txRes = await query(
-        `SELECT * FROM wallet_transactions WHERE created_at > NOW() - INTERVAL '30 days' ORDER BY created_at`
-      ).catch(() => ({ rows: [] }));
       for (const row of txRes.rows) {
         const list = state.walletTx.get(row.user_id) || [];
         list.push({
@@ -1211,11 +1396,10 @@ async function hydrateStateFromNeon(state, postsArr) {
       }
     }
 
-    const postRes = await query('SELECT * FROM posts_data ORDER BY created_at DESC');
     for (const row of postRes.rows) {
       let imgUrl = row.image_url || null;
       if (row.image_storage_key && s3) {
-        imgUrl = await getPresignedDownloadUrl(row.image_storage_key, 604800).catch(() => imgUrl);
+        imgUrl = await getPhotoUrl(row.image_storage_key).catch(() => imgUrl);
       }
       postsArr.push({
         id: row.id,
@@ -1237,8 +1421,6 @@ async function hydrateStateFromNeon(state, postsArr) {
     console.log(
       `[NEON] Hydrated ${state.users.size} users, ${state.profiles.size} profiles, ${photosRes.rows.length} photos, ${postsArr.length} posts`
     );
-  } catch (err) {
-    console.error('[NEON] Hydration error:', err.message);
   }
 }
 
@@ -1292,6 +1474,7 @@ async function checkNeonHealth() {
       status.postgres = false;
     }
   }
+  status.savesWaiting = pendingWrites().length;
   return status;
 }
 
@@ -1314,10 +1497,16 @@ async function getFeedPhoto({ id, key }) {
 
 async function deleteFeedPhotosOf(ownerId) {
   if (!ownerId) return;
-  await query('DELETE FROM feed_photos WHERE owner_id = $1', [ownerId]);
+  await write('DELETE FROM feed_photos WHERE owner_id = $1', [ownerId]);
 }
 
 module.exports = {
+  write,
+  pendingWrites,
+  restorePendingWrites,
+  flushWrites,
+  canSave,
+  setVerificationReview,
   setUserCredits,
   recordWalletTx,
   setGameAnswers,

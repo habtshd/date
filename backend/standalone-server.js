@@ -33,15 +33,42 @@ app.use('/upload', express.raw({ type: '*/*', limit: '10mb' }));
 // Only the bot (which sends notifications) may receive them; every other reply has them removed.
 const TELEGRAM_ID_KEYS = new Set([
   'telegramId', 'telegram_id', 'telegramUserId', 'senderTelegramId', 'receiverTelegramId',
-  'otherTelegramId', 'ownerTelegramId', 'requesterTelegramId',
+  'otherTelegramId', 'ownerTelegramId', 'requesterTelegramId', 'targetTelegramId', 'payerTelegramId',
 ]);
+// Many member ids contain the Telegram ID ("usr-tg-<id>"), so callers other than the bot see a
+// stand-in instead ("mbr_…") and may send it back; it is turned into the real id on arrival.
+const memberIdByPublicId = new Map();
+function standInFor(id) {
+  return `mbr_${require('crypto').createHmac('sha256', AUTH_TOKEN_SECRET).update(`member|${id}`).digest('base64url').slice(0, 22)}`;
+}
+function publicMemberId(id) {
+  const publicId = standInFor(id);
+  memberIdByPublicId.set(publicId, String(id));
+  return publicId;
+}
+function fromPublicIds(text) {
+  return String(text).replace(/mbr_[A-Za-z0-9_-]{22}/g, (publicId) => memberIdByPublicId.get(publicId) || publicId);
+}
+// Only these body fields carry an id. Translating free text would let someone put a stand-in in
+// their bio and read the real id in the bot.
+const BODY_ID_KEYS = ['reportedUserId', 'storageKey'];
+// The caller's own login token and signed upload link must reach them unchanged.
+const OWN_SECRET_KEYS = new Set(['accessToken', 'refreshToken', 'uploadUrl']);
 function withoutTelegramIds(value, depth = 0) {
+  if (typeof value === 'string') {
+    if (/^\+tg-\d+$/.test(value)) return null; // placeholder phone of someone who shared none
+    return value.replace(/usr-tg-\d+/g, publicMemberId);
+  }
   if (depth > 12 || value === null || typeof value !== 'object') return value;
   if (Array.isArray(value)) return value.map((v) => withoutTelegramIds(v, depth + 1));
   if (value instanceof Date || Buffer.isBuffer(value)) return value;
   const out = {};
   for (const [k, v] of Object.entries(value)) {
     if (TELEGRAM_ID_KEYS.has(k)) continue;
+    if (OWN_SECRET_KEYS.has(k)) {
+      out[k] = v;
+      continue;
+    }
     out[k] = withoutTelegramIds(v, depth + 1);
   }
   return out;
@@ -50,6 +77,8 @@ app.use((req, res, next) => {
   if (!isBotRequest(req)) {
     const sendJson = res.json.bind(res);
     res.json = (body) => sendJson(withoutTelegramIds(body));
+    req.url = fromPublicIds(req.url);
+    for (const k of BODY_ID_KEYS) if (typeof req.body?.[k] === 'string') req.body[k] = fromPublicIds(req.body[k]);
   }
   next();
 });
@@ -69,6 +98,18 @@ app.use((req, res, next) => {
   }
   console.log(`[HTTP ${req.method}] ${req.url}`);
   next();
+});
+
+// Nobody is served until the members have been loaded: with an empty memory a returning member
+// would look new, with no coins, and used receipts would look unused.
+app.use((req, res, next) => {
+  if (neonHydrated || !req.url.startsWith('/api/v1')) return next();
+  res.set('Retry-After', '10');
+  return res.status(503).json({
+    success: false,
+    error: 'BACKEND_UNAVAILABLE',
+    message: 'Agar is starting up. Please try again in a minute. / አጋር በመጀመር ላይ ነው፤ እባክዎ ከአንድ ደቂቃ በኋላ ይሞክሩ።',
+  });
 });
 
 // In-memory State Store
@@ -95,6 +136,7 @@ const state = {
   notifications: new Map(),
   walletTx: new Map(), // userId -> [{ id, userId, delta, balance, type, meta, createdAt }]
   gameAnswers: new Map(), // userId -> { questionId: 'a' | 'b' }
+  usedReceipts: new Set(), // receipt references of deleted accounts
   game3d: new Map(), // userId -> { coffee: '32…', house: '…' }: one digit of stars per finished level
 };
 
@@ -159,6 +201,8 @@ function verifyUserToken(token) {
   const a = Buffer.from(raw);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !require('crypto').timingSafeEqual(a, b)) return '';
+  // A deleted account's token stops working; only a new login through the bot makes an account.
+  if (id !== 'admin:standalone' && !state.users.has(id)) return '';
   return id;
 }
 
@@ -189,6 +233,18 @@ function rejectUnlessBot(req, res) {
   return true;
 }
 
+// Money, credits and deletions are refused while the database is down, before anything changes,
+// so a receipt is never used up for something that isn't saved.
+async function refuseIfNotSaving(res) {
+  if (await neonDb.canSave()) return false;
+  res.status(503).json({
+    success: false,
+    error: 'SAVE_UNAVAILABLE',
+    message: 'We can\'t save this right now, so nothing was changed. Please send it again in a few minutes. / አሁን ማስቀመጥ አልተቻለም፤ ምንም አልተቀየረም። እባክዎ ከጥቂት ደቂቃዎች በኋላ እንደገና ይላኩ።',
+  });
+  return true;
+}
+
 // The two people in a conversation (conversations hold both people's phone numbers).
 function conversationMemberIds(conv) {
   const ids = new Set();
@@ -211,6 +267,65 @@ function canSeeConversation(req, conv) {
 
 const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
+
+// Keeps login codes from being guessed or used to spam someone's Telegram.
+const OTP_SEND_RULES = { perPhone: 3, perAddress: 10, windowMs: 15 * 60 * 1000 };
+const OTP_WRONG_RULES = { perPhone: 10, perAddress: 20, windowMs: 60 * 60 * 1000 };
+const otpHits = new Map(); // "send|phone|…" -> timestamps
+function recentOtpHits(key, windowMs) {
+  const hits = (otpHits.get(key) || []).filter((t) => Date.now() - t < windowMs);
+  if (hits.length) otpHits.set(key, hits);
+  else otpHits.delete(key);
+  return hits;
+}
+function otpKeys(kind, req, phoneNumber) {
+  const keys = [[`${kind}|phone|${String(phoneNumber).replace(/\D/g, '')}`, 'perPhone']];
+  // Every request from the bot has the bot's address, so only the phone counts there.
+  if (!isBotRequest(req)) keys.push([`${kind}|address|${clientAddress(req)}`, 'perAddress']);
+  return keys;
+}
+function otpLimitReached(kind, rules, req, phoneNumber) {
+  return otpKeys(kind, req, phoneNumber).some(([key, rule]) => recentOtpHits(key, rules.windowMs).length >= rules[rule]);
+}
+function countOtp(kind, rules, req, phoneNumber) {
+  for (const [key] of otpKeys(kind, req, phoneNumber)) {
+    otpHits.set(key, [...recentOtpHits(key, rules.windowMs), Date.now()]);
+  }
+  if (otpHits.size > 5000) for (const key of [...otpHits.keys()]) recentOtpHits(key, OTP_WRONG_RULES.windowMs);
+}
+const TOO_MANY_CODES = {
+  success: false,
+  error: 'TOO_MANY_CODES',
+  message: 'Too many attempts. Please wait a while and try again, or log in through the bot.',
+};
+
+// One fixed code for everybody is only for testing, never on the live server.
+const IS_LIVE = process.env.NODE_ENV === 'production' || Boolean(process.env.RAILWAY_ENVIRONMENT);
+const OTP_FIXED_CODE = IS_LIVE ? '' : process.env.OTP_DEFAULT_CODE || '';
+if (IS_LIVE && process.env.OTP_DEFAULT_CODE) console.warn('[AUTH] OTP_DEFAULT_CODE is ignored in production.');
+
+async function sendOtp(req, res) {
+  const phoneNumber = String(req.body?.phoneNumber || '').trim();
+  if (!phoneNumber) return res.status(400).json({ success: false, message: 'phoneNumber is required.' });
+  if (
+    otpLimitReached('send', OTP_SEND_RULES, req, phoneNumber) ||
+    otpLimitReached('wrong', OTP_WRONG_RULES, req, phoneNumber)
+  ) {
+    return res.status(429).json(TOO_MANY_CODES);
+  }
+  countOtp('send', OTP_SEND_RULES, req, phoneNumber);
+  const otpCode = OTP_FIXED_CODE || String(require('crypto').randomInt(100000, 1000000));
+  rememberOtp(phoneNumber, otpCode);
+  if (!OTP_FIXED_CODE && !(await deliverOtp(phoneNumber, otpCode))) {
+    forgetOtp(phoneNumber);
+    return res.status(503).json({
+      success: false,
+      message: 'Could not send the code. Please log in with Telegram (share your contact in the bot).',
+    });
+  }
+  return res.json({ success: true, message: 'Verification code sent successfully.' });
+}
+
 function rememberOtp(phoneNumber, code) {
   state.otps.set(phoneNumber, code);
   state.otpMeta.set(phoneNumber, { expiresAt: Date.now() + OTP_TTL_MS, attempts: 0 });
@@ -260,9 +375,10 @@ function addNotification(userId, { type = 'INFO', title = 'Notification', body =
   return notif;
 }
 
-let neonHydrated = false;
+let neonHydrated = !neonDb.pool; // true once the members are loaded (or there is no database)
 const LOCAL_DB_PATH = process.env.LOCAL_DB_PATH || path.resolve(__dirname, 'data', 'db.json');
 let localSaveTimer = null;
+let unsavedFromLastRun = []; // saves that were still waiting for the database when the server stopped
 
 function saveLocalDbNow() {
   try {
@@ -276,7 +392,9 @@ function saveLocalDbNow() {
       photoPermissions: Array.from(state.photoPermissions.entries()),
       conversations: Array.from(state.conversations.entries()),
       messages: Array.from(state.messages.entries()),
-      connectionRequests: Array.from(state.connectionRequests.entries()),
+      connectionRequests: Array.from(state.connectionRequests.entries()).filter(([, r]) => r.status !== 'ACCOUNT_DELETED'),
+      usedReceipts: Array.from(state.usedReceipts),
+      pendingWrites: neonDb.pendingWrites(),
       payments: Array.from(state.payments.entries()),
       notifications: Array.from(state.notifications.entries()),
       blocks: Array.from(state.blocks.entries()).map(([k, s]) => [k, Array.from(s)]),
@@ -330,6 +448,8 @@ function loadLocalDb() {
     loadMap(data.walletTx, state.walletTx);
     loadMap(data.gameAnswers, state.gameAnswers);
     loadMap(data.game3d, state.game3d);
+    for (const key of Array.isArray(data.usedReceipts) ? data.usedReceipts : []) state.usedReceipts.add(key);
+    unsavedFromLastRun = data.pendingWrites || [];
     if (Array.isArray(data.blocks)) {
       for (const [k, list] of data.blocks) {
         if (k !== undefined) state.blocks.set(k, new Set(Array.isArray(list) ? list : []));
@@ -389,7 +509,8 @@ async function ensureUserInMemoryAndNeon(userId, defaults = {}) {
 // Health check
 app.get('/health', async (req, res) => {
   const neon = await neonDb.checkNeonHealth();
-  res.json({ status: 'ok', timestamp: new Date().toISOString(), neon });
+  // "loading" fails the check, so a new version only goes live once it has the members.
+  res.status(neonHydrated ? 200 : 503).json({ status: neonHydrated ? 'ok' : 'loading', timestamp: new Date().toISOString(), neon });
 });
 
 // Telegram Instant View / Mini App HTML5 Game
@@ -453,7 +574,7 @@ app.post('/api/v1/games/score', async (req, res) => {
   if (tgUser) {
     pid = String(tgUser.id);
     tgId = String(tgUser.id);
-    name = String(tgUser.first_name || 'Member').slice(0, 40) + (tgUser.username ? ` (@${String(tgUser.username).slice(0, 32)})` : '');
+    name = String(tgUser.first_name || 'Member').slice(0, 40);
   } else {
     // Guests can't claim a Telegram account's row on the leaderboard.
     const raw = String(playerId || '').replace(/[^a-z0-9-]/gi, '').slice(0, 24);
@@ -473,12 +594,20 @@ app.post('/api/v1/games/score', async (req, res) => {
       points: pts,
     })
     .catch(() => null);
-  res.json({ success: true, score: saved ? { ...saved, telegramId: undefined } : null });
+  res.json({ success: true, score: saved ? { totalScore: Number(saved.total_score || 0) } : null });
 });
 
 app.get('/api/v1/games/leaderboard', async (req, res) => {
   const leaderboard = await neonDb.getGameLeaderboard(10).catch(() => []);
-  res.json({ success: true, leaderboard });
+  // Public page: the row's own id is a Telegram ID, and older names still end in "(@username)".
+  res.json({
+    success: true,
+    leaderboard: leaderboard.map((row) => ({
+      ...row,
+      playerId: standInFor(`score|${row.playerId}`),
+      playerName: String(row.playerName || 'Member').replace(/\s*\(@[^)]*\)\s*$/, ''),
+    })),
+  });
 });
 
 // OTP delivery: there is no SMS provider, so the code goes to the user's Telegram chat
@@ -501,23 +630,7 @@ async function deliverOtp(phoneNumber, otpCode) {
 }
 
 // Auth: Send OTP
-app.post('/api/v1/auth/send-otp', async (req, res) => {
-  const { phoneNumber } = req.body || {};
-  if (!phoneNumber) return res.status(400).json({ success: false, message: 'phoneNumber is required.' });
-  const otpCode = process.env.OTP_DEFAULT_CODE || String(Math.floor(100000 + Math.random() * 900000));
-  rememberOtp(phoneNumber, otpCode);
-  if (!process.env.OTP_DEFAULT_CODE && !(await deliverOtp(phoneNumber, otpCode))) {
-    forgetOtp(phoneNumber);
-    return res.status(503).json({
-      success: false,
-      message: 'Could not send the code. Please log in with Telegram (share your contact in the bot).',
-    });
-  }
-  res.json({
-    success: true,
-    message: 'Verification code sent successfully.',
-  });
-});
+app.post('/api/v1/auth/send-otp', sendOtp);
 
 // Auth: Seamless Telegram User Init (no phone OTP required to start onboarding)
 app.post('/api/v1/auth/telegram-init', async (req, res) => {
@@ -694,21 +807,13 @@ app.post(['/api/v1/auth/telegram-verify', '/api/v1/auth/telegram-contact-verify'
 });
 
 // Auth: Register (alias)
-app.post('/api/v1/auth/register', async (req, res) => {
-  const { phoneNumber } = req.body || {};
-  if (!phoneNumber) return res.status(400).json({ success: false, message: 'phoneNumber is required.' });
-  const otpCode = process.env.OTP_DEFAULT_CODE || String(Math.floor(100000 + Math.random() * 900000));
-  rememberOtp(phoneNumber, otpCode);
-  if (!process.env.OTP_DEFAULT_CODE && !(await deliverOtp(phoneNumber, otpCode))) {
-    forgetOtp(phoneNumber);
-    return res.status(503).json({ success: false, message: 'Could not send the code. Please log in with Telegram.' });
-  }
-  res.json({ success: true, message: 'Verification code sent.' });
-});
+app.post('/api/v1/auth/register', sendOtp);
 
 // Auth: Verify OTP
 app.post('/api/v1/auth/verify-otp', async (req, res) => {
-  const { phoneNumber, code, telegramUserId, telegramId, username, firstName, email } = req.body || {};
+  const { code, telegramUserId, telegramId, username, firstName, email } = req.body || {};
+  const phoneNumber = String(req.body?.phoneNumber || '').trim();
+  if (otpLimitReached('wrong', OTP_WRONG_RULES, req, phoneNumber)) return res.status(429).json(TOO_MANY_CODES);
   // A Telegram ID is only trusted from the bot (Telegram itself vouches for it there).
   // From anyone else it is ignored, so a code for your own phone can't open someone else's account.
   const fromBot = isBotRequest(req);
@@ -717,6 +822,7 @@ app.post('/api/v1/auth/verify-otp', async (req, res) => {
   const meta = state.otpMeta.get(phoneNumber) || { expiresAt: 0, attempts: 0 };
   if (expected && Date.now() > meta.expiresAt) forgetOtp(phoneNumber);
   if (!state.otps.has(phoneNumber) || String(code || '').trim() !== String(expected)) {
+    countOtp('wrong', OTP_WRONG_RULES, req, phoneNumber);
     if (state.otps.has(phoneNumber)) {
       meta.attempts += 1;
       // Too many wrong guesses: cancel the code so it can't be brute-forced.
@@ -1314,7 +1420,7 @@ app.get('/api/v1/feed-photos/:file', async (req, res) => {
 app.get('/api/v1/photos/file/*', async (req, res) => {
   const key = req.params[0];
   if (!key) return res.status(400).json({ error: 'Missing key' });
-  if (!key.startsWith('profiles/') || key.includes('..')) return res.status(404).json({ error: 'Not found' });
+  if (!/^(profiles|posts)\//.test(key) || key.includes('..')) return res.status(404).json({ error: 'Not found' });
   try {
     const url = await neonDb.getPresignedDownloadUrl(key, 3600);
     res.redirect(302, url);
@@ -1338,7 +1444,7 @@ app.delete('/api/v1/profile/photos/:id', async (req, res) => {
 app.patch('/api/v1/profile/photos/:id/primary', async (req, res) => {
   const userId = getAuthUserId(req);
   if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
-  await neonDb.query('UPDATE photo_data SET is_primary = (id = $1) WHERE user_id = $2', [req.params.id, userId]);
+  await neonDb.write('UPDATE photo_data SET is_primary = (id = $1) WHERE user_id = $2', [req.params.id, userId]);
   const prof = state.profiles.get(userId);
   if (prof && Array.isArray(prof.photos)) {
     prof.photos = prof.photos.map((p) => ({ ...p, isPrimary: p.id === req.params.id }));
@@ -1371,50 +1477,26 @@ function realFaydaNumber(fan) {
   return /^(FAYDA|PHOTO)-/i.test(String(fan || '')) || digits.length < 10 ? '' : digits;
 }
 
-app.post('/api/v1/verification/start', async (req, res) => {
-  // Only the bot may verify people: it is the one that reads the card.
-  if (rejectUnlessBot(req, res)) return;
-  const userId = getAuthUserId(req);
-  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
-  const provider = String(req.body?.provider || 'PHOTO').toUpperCase();
-  const submittedFan = req.body?.faydaIdNumber ? String(req.body.faydaIdNumber).trim() : '';
-  const photoFileId = req.body?.photoFileId ? String(req.body.photoFileId).trim() : '';
-  const photoUrl = req.body?.photoUrl ? String(req.body.photoUrl).trim() : '';
+// One Fayda ID can only verify one account.
+const FAYDA_ALREADY_USED = {
+  success: false,
+  error: 'FAYDA_ALREADY_USED',
+  message: 'This Fayda ID is already used by another account. If it is yours, please contact support.',
+};
+function faydaOwner(fan, exceptUserId) {
+  const real = realFaydaNumber(fan);
+  if (!real) return null;
+  return Array.from(state.users.values()).find((x) => x.id !== exceptUserId && realFaydaNumber(x.faydaIdNumber) === real) || null;
+}
 
-  const isPhotoFlow = provider === 'PHOTO' || provider === 'TELEGRAM_PHOTO' || Boolean(photoFileId || photoUrl);
-  if (!isPhotoFlow && !submittedFan) {
-    return res.status(400).json({
-      success: false,
-      error: 'VERIFICATION_REQUIRED',
-      message: 'Please upload a photo to verify your account.',
-    });
-  }
-  // One Fayda ID can only verify one account.
-  const realFan = realFaydaNumber(submittedFan);
-  if (realFan) {
-    const owner = Array.from(state.users.values()).find(
-      (x) => x.id !== userId && realFaydaNumber(x.faydaIdNumber) === realFan
-    );
-    if (owner) {
-      console.warn(`[VERIFY] Fayda ID ending ${realFan.slice(-4)} already used by another account (attempt by ${userId})`);
-      return res.status(409).json({
-        success: false,
-        error: 'FAYDA_ALREADY_USED',
-        message: 'This Fayda ID is already used by another account. If it is yours, please contact support.',
-      });
-    }
-  }
-  const existingUser = state.users.get(userId);
-  const keepRealFan = !realFan && realFaydaNumber(existingUser?.faydaIdNumber) ? existingUser.faydaIdNumber : '';
-  // A re-sync placeholder never replaces a real number already on file.
-  const faydaIdNumber = keepRealFan || submittedFan || (isPhotoFlow ? `PHOTO-${userId}` : '');
-  const extracted = req.body?.extractedData && typeof req.body.extractedData === 'object'
-    ? req.body.extractedData
-    : {};
+const REVIEW_FIELDS = [
+  'fullName', 'firstName', 'middleName', 'lastName', 'dateOfBirth', 'age', 'gender', 'address', 'city', 'nationality',
+  'phoneNumber', 'verificationReference',
+];
 
-  let u = await ensureUserInMemoryAndNeon(userId, {
-    phoneNumber: extracted.phoneNumber || `+251000${userId.slice(-6)}`,
-  });
+// Marks someone verified and copies the card's details into their profile.
+function applyVerification(u, { extracted = {}, faydaIdNumber, isPhotoFlow = false, photoFileId = '', photoUrl = '' }) {
+  const userId = u.id;
   u.verificationStatus = 'VERIFIED';
   u.isVerified = true;
   u.faydaVerified = !isPhotoFlow ? true : u.faydaVerified;
@@ -1502,16 +1584,78 @@ app.post('/api/v1/verification/start', async (req, res) => {
 
   persistAsync('verification upsert', Promise.all([neonDb.upsertUser(u), neonDb.upsertProfile(p)]));
 
-  console.log(`[VERIFICATION] Verified user ${userId} via ${provider}`);
+  return finalGender;
+}
+
+app.post('/api/v1/verification/start', async (req, res) => {
+  // Only the bot may verify people: it is the one that reads the card.
+  if (rejectUnlessBot(req, res)) return;
+  const userId = getAuthUserId(req);
+  if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
+  const provider = String(req.body?.provider || 'PHOTO').toUpperCase();
+  const submittedFan = req.body?.faydaIdNumber ? String(req.body.faydaIdNumber).trim() : '';
+  const photoFileId = req.body?.photoFileId ? String(req.body.photoFileId).trim() : '';
+  const photoUrl = req.body?.photoUrl ? String(req.body.photoUrl).trim() : '';
+
+  const isPhotoFlow = provider === 'PHOTO' || provider === 'TELEGRAM_PHOTO' || Boolean(photoFileId || photoUrl);
+  if (!isPhotoFlow && !submittedFan) {
+    return res.status(400).json({
+      success: false,
+      error: 'VERIFICATION_REQUIRED',
+      message: 'Please upload a photo to verify your account.',
+    });
+  }
+  const extracted = {};
+  if (req.body?.extractedData && typeof req.body.extractedData === 'object') {
+    for (const k of REVIEW_FIELDS) {
+      const value = req.body.extractedData[k];
+      if (value !== undefined && value !== null && value !== '') extracted[k] = String(value).slice(0, 200);
+    }
+  }
+  if (extracted.age !== undefined) extracted.age = Number(extracted.age);
+  const age = extracted.dateOfBirth ? calculateAgeFromDob(extracted.dateOfBirth) : extracted.age;
+  if ((extracted.dateOfBirth && age === null) || (Number.isFinite(age) && age < 18)) {
+    return res.status(403).json({ success: false, error: 'UNDERAGE', message: 'You must be at least 18 years old to use Agar.' });
+  }
+  if (faydaOwner(submittedFan, userId)) {
+    console.warn(`[VERIFY] Fayda ID ending ${realFaydaNumber(submittedFan).slice(-4)} already used by another account`);
+    return res.status(409).json(FAYDA_ALREADY_USED);
+  }
+
+  const u = await ensureUserInMemoryAndNeon(userId);
+  // The bot re-sends verified members after a restart, with a placeholder number: nothing to do.
+  // Someone verified earlier by photo only can still send their card, and stays verified meanwhile.
+  const needsReview = !u.isVerified || (!u.faydaVerified && realFaydaNumber(submittedFan));
+  if (isPhotoFlow) {
+    // A photo alone proves nothing, so it never verifies anyone new.
+    if (u.isVerified && (photoFileId || photoUrl)) {
+      applyVerification(u, { extracted, faydaIdNumber: u.faydaIdNumber || `PHOTO-${userId}`, isPhotoFlow: true, photoFileId, photoUrl });
+    }
+  } else if (needsReview) {
+    // The card's signature can't be checked without the key of the Fayda issuer (NIDP), and anyone
+    // can make a QR code, so a person decides.
+    const alreadyWaiting = u.verificationReview;
+    if (!alreadyWaiting || realFaydaNumber(submittedFan) || !realFaydaNumber(alreadyWaiting.faydaIdNumber)) {
+      u.verificationReview = {
+        faydaIdNumber: submittedFan.slice(0, 80),
+        extracted,
+        cardFileId: String(req.body?.cardFileId || '').slice(0, 200) || null,
+        submittedAt: new Date().toISOString(),
+      };
+    }
+    if (!u.isVerified) u.verificationStatus = 'PENDING_REVIEW';
+    persistAsync('verification review', Promise.all([neonDb.upsertUser(u), neonDb.setVerificationReview(userId, u.verificationReview)]));
+    console.log(`[VERIFICATION] ${userId} is waiting for review`);
+  }
 
   res.json({
     verificationId: `ver-${Date.now()}`,
-    status: 'VERIFIED',
-    isVerified: true,
+    status: u.isVerified ? 'VERIFIED' : u.verificationStatus || 'UNVERIFIED',
+    isVerified: Boolean(u.isVerified),
+    reviewPending: Boolean(u.verificationReview),
     faydaVerified: Boolean(u.faydaVerified),
     provider,
-    faydaIdNumber,
-    faydaGender: finalGender,
+    faydaGender: getLockedFaydaGender(userId),
     extractedData: extracted,
   });
 });
@@ -1529,7 +1673,7 @@ app.get('/api/v1/verification/status', (req, res) => {
   res.json({
     status,
     isVerified: verified,
-    faydaVerified: verified,
+    faydaVerified: Boolean(u?.faydaVerified),
     provider: 'FAYDA',
     faydaIdNumber: u?.faydaIdNumber || null,
     verifiedAt: verified ? new Date().toISOString() : null,
@@ -1846,6 +1990,23 @@ function calculateProfileCompleteness(user, profile) {
 // Discovery feed (18+ only; locks photos when viewer is unverified; strips private sensitive fields)
 // Contact details are only revealed after payment, through the connection itself.
 // Telegram IDs go to the bot (it needs them for notifications), never to other callers.
+// Never shown to other members, before or after payment (contact details come with the connection).
+const PRIVATE_PROFILE_FIELDS = [
+  'phoneNumber', 'phone', 'phone_number', 'email', 'username', 'telegramUsername', 'telegram_username',
+  'faydaIdNumber', 'fayda_id_number', 'fullName', 'full_name', 'middleName', 'middle_name', 'lastName', 'last_name',
+  'dateOfBirth', 'date_of_birth', 'address', 'verificationReference', 'verification_reference',
+];
+
+// Members see each other's first name only; for verified people the stored name is the full legal one.
+function firstNameOf(profile, fallback = 'Member') {
+  return String(profile?.firstName || profile?.name || fallback).trim().split(/\s+/)[0] || fallback;
+}
+
+// "Woreda 3, Bole, Addis Ababa" -> "Addis Ababa": a card's full address is not for other members.
+function cityOnly(place) {
+  return String(place).split(',').map((x) => x.trim()).filter(Boolean).pop() || '';
+}
+
 function feedProfilesFor(req, profiles) {
   const fromBot = isBotRequest(req);
   return profiles.map((p) => {
@@ -1856,7 +2017,11 @@ function feedProfilesFor(req, profiles) {
       copy.isVerified = Boolean(owner.isVerified);
       copy.faydaVerified = Boolean(owner.faydaVerified);
     }
-    for (const k of ['phoneNumber', 'phone', 'telegramUsername', 'telegram_username', 'faydaIdNumber', 'fayda_id_number']) delete copy[k];
+    for (const k of PRIVATE_PROFILE_FIELDS) delete copy[k];
+    copy.firstName = firstNameOf(p);
+    copy.name = copy.firstName;
+    if (copy.city) copy.city = cityOnly(copy.city);
+    if (copy.location) copy.location = cityOnly(copy.location);
     if (!fromBot) {
       for (const k of ['telegramId', 'telegram_id', 'telegramUserId']) delete copy[k];
     }
@@ -1977,7 +2142,7 @@ app.post('/api/v1/likes/:userId', (req, res) => {
   state.passes?.delete(likeKey);
   scheduleLocalDbSave();
   const senderProfile = state.profiles.get(actorId);
-  const senderName = senderProfile?.firstName || 'A verified member';
+  const senderName = firstNameOf(senderProfile, 'Someone');
 
   console.log(`[LIKE] ${actorId} liked target user: ${targetId}`);
 
@@ -2099,6 +2264,7 @@ app.get('/api/v1/wallet', (req, res) => {
 // paid to an official account for exactly one package amount.
 app.post('/api/v1/wallet/topup', async (req, res) => {
   if (rejectUnlessBot(req, res)) return;
+  if (await refuseIfNotSaving(res)) return;
   const userId = getAuthUserId(req);
   if (!userId || !state.users.has(userId)) return res.status(401).json({ success: false, message: 'Unauthorized' });
   const amountEtb = Number(req.body?.amountEtb);
@@ -2226,9 +2392,9 @@ app.post('/api/v1/games/agar/matches', (req, res) => {
     if (common.length < 3) continue;
     const same = common.filter((q) => theirs[q] === mine[q]).length;
     matches.push({
-      name: cand.firstName || 'አባል',
+      name: firstNameOf(cand, 'አባል'),
       age: Number(cand.age) || null,
-      city: cand.city || cand.location || '',
+      city: cityOnly(cand.city || cand.location || ''),
       verified: Boolean(state.users.get(cand.userId)?.isVerified),
       percent: Math.round((100 * same) / common.length),
       common: common.length,
@@ -2384,8 +2550,8 @@ app.post('/api/v1/connections/request/:targetUserId', async (req, res) => {
     receiverId: targetUserId,
     senderTelegramId: resolveUserTelegramId(senderId),
     receiverTelegramId: resolveUserTelegramId(targetUserId),
-    senderName: senderProfile.firstName || 'Verified Member',
-    targetName: targetProfile.firstName || 'Verified Member',
+    senderName: firstNameOf(senderProfile, 'Verified Member'),
+    targetName: firstNameOf(targetProfile, 'Verified Member'),
     status: 'PENDING', // PENDING -> ACCEPTED -> PAID -> DECLINED
     createdAt: new Date().toISOString(),
     respondedAt: null,
@@ -2425,7 +2591,7 @@ app.get('/api/v1/connections/incoming', (req, res) => {
         ...r,
         senderTelegramId: r.senderTelegramId || resolveUserTelegramId(r.senderId),
         receiverTelegramId: r.receiverTelegramId || resolveUserTelegramId(r.receiverId),
-        senderProfile: sanitized,
+        senderProfile: feedProfilesFor(req, [sanitized])[0],
       };
     });
   res.json({ requests: incoming });
@@ -2442,7 +2608,7 @@ app.get('/api/v1/connections/sent', (req, res) => {
       const targetProf = state.profiles.get(r.receiverId) || {};
       return {
         ...r,
-        targetProfile: sanitizeProfilePhotos(targetProf, userId),
+        targetProfile: feedProfilesFor(req, [sanitizeProfilePhotos(targetProf, userId)])[0],
       };
     });
   res.json({ requests: sent });
@@ -2612,6 +2778,7 @@ function processConnectionCredits(now = Date.now()) {
   }
 }
 setInterval(() => {
+  if (!neonHydrated) return;
   try {
     processConnectionCredits();
   } catch (err) {
@@ -2621,6 +2788,7 @@ setInterval(() => {
 
 app.post('/api/v1/connections/:id/pay', async (req, res) => {
   if (rejectUnlessBot(req, res)) return;
+  if (await refuseIfNotSaving(res)) return;
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
   const userId = token ? (verifyUserToken(token) || '') : '';
@@ -2999,8 +3167,28 @@ app.get('/api/v1/photos/permissions/:ownerId/status', (req, res) => {
 // Delete Account (Section 10 & 14)
 app.delete('/api/v1/account', async (req, res) => {
   const userId = getAuthUserId(req);
+  if (!userId || !state.users.has(userId)) return res.status(401).json({ success: false, message: 'Unauthorized' });
+  if (await refuseIfNotSaving(res)) return;
   const affected = [];
-  if (userId) {
+  {
+    const telegramId = resolveUserTelegramId(userId);
+    const phoneNumber = state.users.get(userId).phoneNumber;
+    // Receipts paid by this person, or for a connection with them, stay marked as used.
+    const receiptKeys = new Set();
+    const keepReceipt = (ref) => {
+      const key = normalizeReceiptRef(ref);
+      if (key && !key.startsWith('CREDIT')) receiptKeys.add(key);
+    };
+    for (const cr of state.connectionRequests.values()) {
+      if (cr.senderId === userId || cr.receiverId === userId) keepReceipt(cr.paymentReference);
+    }
+    for (const tx of state.walletTx.get(userId) || []) keepReceipt(tx.meta?.receiptKey);
+    for (const pay of state.payments.values()) {
+      if (pay.userId !== userId) continue;
+      keepReceipt(pay.transactionRef);
+      Object.assign(pay, { userId: null, phoneNumber: null, conversationId: null });
+    }
+    for (const key of receiptKeys) state.usedReceipts.add(key);
     forgetFeedPhotosOf(userId);
     // End every connection and open interest with this person. The receipt reference is
     // kept (so it can't be reused) but their contact details go.
@@ -3017,7 +3205,6 @@ app.delete('/api/v1/account', async (req, res) => {
         : ['targetName', 'receiverTelegramId', 'receiverUsername', 'receiverPhone'];
       for (const k of gone) if (k in cr) cr[k] = null;
       if (cr.unlockedContact) cr.unlockedContact = null;
-      await neonDb.upsertConnectionRequest(cr).catch(() => {});
     }
     // Conversations hold both people's phone numbers: remove the ones with this person.
     for (const [convId, conv] of state.conversations.entries()) {
@@ -3039,19 +3226,27 @@ app.delete('/api/v1/account', async (req, res) => {
         });
       }
     }
-    await neonDb.deleteUserAccount(userId).catch((err) => console.error('[DELETE ACCOUNT] Neon error:', err.message));
+    for (const map of [state.notifications, state.walletTx, state.gameAnswers, state.game3d]) map.delete(userId);
+    for (const key of [...state.likes]) if (key.split('->').includes(userId)) state.likes.delete(key);
+    for (let i = posts.length - 1; i >= 0; i -= 1) if (posts[i].authorId === userId) posts.splice(i, 1);
+    for (const rep of state.reports) if (rep.reporterId === userId) rep.reporterId = null;
+    forgetOtp(phoneNumber);
     state.users.delete(userId);
     state.profiles.delete(userId);
     state.preferences.delete(userId);
     state.photos.delete(userId);
     state.photoPrivacy.delete(userId);
     state.blocks.delete(userId);
+    // Out of memory first, so nothing can save them again while the database is being cleared.
+    await neonDb
+      .deleteUserAccount(userId, { telegramId, receiptKeys: [...receiptKeys] })
+      .catch((err) => console.error('[DELETE ACCOUNT] Neon error:', err.message));
     saveLocalDbNow();
-    console.log(`[ACCOUNT DELETED] User ${userId} removed from memory, local DB, Neon DB, and S3.`);
+    console.log('[ACCOUNT DELETED] One account removed.');
   }
   res.json({
     success: true,
-    message: 'Your account and personal data have been completely deleted.',
+    message: 'Your account and personal data have been deleted. Payment references (without your name) and safety reports about the account are kept.',
     // For the bot: whose Connections list to update.
     affected: isBotRequest(req) ? affected : affected.map(({ requestId, wasConnected }) => ({ requestId, wasConnected })),
   });
@@ -3192,6 +3387,7 @@ function findPaymentByReceiptRef(receiptKey) {
 // Connection unlocks store their receipt on the request itself (paymentReference).
 function findConnectionByReceiptRef(receiptKey) {
   if (!receiptKey) return null;
+  if (state.usedReceipts.has(receiptKey)) return { id: 'deleted-account' };
   for (const cr of state.connectionRequests.values()) {
     // Any paid connection counts, even if it was later disconnected.
     if (cr.paymentReference && normalizeReceiptRef(cr.paymentReference) === receiptKey) return cr;
@@ -3215,6 +3411,7 @@ app.post(
   ],
   async (req, res) => {
     if (rejectUnlessBot(req, res)) return;
+    if (await refuseIfNotSaving(res)) return;
     const userId = getAuthUserId(req) || null;
     const rawConvId = req.params.id || req.body?.conversationId;
     const convId = (rawConvId || 'conv-101').trim();
@@ -3399,6 +3596,8 @@ function postForViewer(post, viewerId) {
   const { likedBy: _omit, ...rest } = post;
   return {
     ...rest,
+    authorName: firstNameOf({ firstName: post.authorName }),
+    authorCity: cityOnly(post.authorCity || ''),
     authorPhotoUrl: canSeePhoto ? (author.primaryPhoto?.url || author.photos?.[0]?.url || '') : '',
     likesCount: Math.max(Number(post.likesCount) || 0, likedBy.length),
     isLiked: likedBy.includes(viewerId),
@@ -3425,14 +3624,15 @@ app.post('/api/v1/posts', async (req, res) => {
   if (imageBase64 && typeof imageBase64 === 'string') {
     const cleaned = imageBase64.replace(/^data:image\/\w+;base64,/, '');
     const buf = Buffer.from(cleaned, 'base64');
-    imageStorageKey = `posts/${userId}/${Date.now()}.jpg`;
-    finalImageUrl = await neonDb.uploadBufferToS3(imageStorageKey, buf, 'image/jpeg').catch(() => finalImageUrl);
+    imageStorageKey = `posts/${require('crypto').randomBytes(16).toString('hex')}.jpg`;
+    const stored = await neonDb.uploadBufferToS3(imageStorageKey, buf, 'image/jpeg').catch(() => null);
+    if (stored) finalImageUrl = await neonDb.getPhotoUrl(imageStorageKey);
   }
 
   const newPost = {
     id: `post-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     authorId: userId,
-    authorName: prof?.firstName || 'Member',
+    authorName: firstNameOf(prof),
     authorAge: prof?.age || 25,
     authorCity: prof?.city || 'Addis Ababa',
     authorPhotoUrl: prof?.primaryPhoto?.url || prof?.photos?.[0]?.url || '',
@@ -3674,7 +3874,7 @@ app.get('/api/v1/admin/metrics', (req, res) => {
     metrics: {
       totalUsers: usersList.length,
       verifiedUsers: usersList.filter((u) => u.isVerified).length,
-      pendingVerification: usersList.filter((u) => !u.isVerified).length,
+      pendingVerification: usersList.filter((u) => u.verificationReview).length,
       discoveryProfiles: state.profiles.size,
       activeConversations: convs.filter((c) => c.isUnlocked).length,
       lockedConversations: convs.filter((c) => !c.isUnlocked).length,
@@ -3691,19 +3891,45 @@ app.get('/api/v1/admin/users', (req, res) => {
 });
 
 app.get('/api/v1/admin/verification', (req, res) => {
-  const queue = Array.from(state.users.values()).filter((u) => !u.isVerified);
+  const queue = Array.from(state.users.values())
+    .filter((u) => u.verificationReview)
+    .sort((a, b) => String(a.verificationReview.submittedAt).localeCompare(String(b.verificationReview.submittedAt)))
+    .map((u) => ({
+      id: u.id,
+      telegramId: resolveUserTelegramId(u.id),
+      phoneNumber: u.phoneNumber,
+      username: u.telegramUsername || u.username || null,
+      review: u.verificationReview,
+    }));
   res.json({ success: true, queue });
 });
 
 app.post('/api/v1/admin/verification/:userId/approve', async (req, res) => {
   const u = state.users.get(req.params.userId);
   if (!u) return res.status(404).json({ success: false, message: 'User not found' });
-  u.verificationStatus = 'VERIFIED';
-  u.isVerified = true;
-  u.faydaVerified = true;
-  u.faydaIdNumber = u.faydaIdNumber || 'FAN-ADMIN-APPROVED';
-  await neonDb.upsertUser(u).catch(() => {});
-  res.json({ success: true, user: u });
+  const review = u.verificationReview;
+  if (!review) {
+    return res.status(409).json({ success: false, error: 'NOT_WAITING', message: 'This member has no ID waiting for review.' });
+  }
+  if (faydaOwner(review.faydaIdNumber, u.id)) return res.status(409).json(FAYDA_ALREADY_USED);
+  u.verificationReview = null;
+  applyVerification(u, { extracted: review.extracted, faydaIdNumber: review.faydaIdNumber });
+  persistAsync('review done', neonDb.setVerificationReview(u.id, null));
+  addNotification(u.id, { type: 'VERIFICATION', title: 'ID approved', body: 'Your Fayda ID was approved. You are now verified.' });
+  res.json({ success: true, user: u, telegramId: resolveUserTelegramId(u.id), extracted: review.extracted });
+});
+
+app.post('/api/v1/admin/verification/:userId/reject', async (req, res) => {
+  const u = state.users.get(req.params.userId);
+  if (!u) return res.status(404).json({ success: false, message: 'User not found' });
+  if (!u.verificationReview) {
+    return res.status(409).json({ success: false, error: 'NOT_WAITING', message: 'This member has no ID waiting for review.' });
+  }
+  u.verificationReview = null;
+  if (!u.isVerified) u.verificationStatus = 'REJECTED';
+  persistAsync('review rejected', Promise.all([neonDb.upsertUser(u), neonDb.setVerificationReview(u.id, null)]));
+  addNotification(u.id, { type: 'VERIFICATION', title: 'ID not approved', body: 'Your Fayda ID could not be confirmed. You can send a clearer photo.' });
+  res.json({ success: true, telegramId: resolveUserTelegramId(u.id) });
 });
 
 app.get('/api/v1/admin/reports', (req, res) => {
@@ -3748,15 +3974,34 @@ app.get('/api/v1/admin/payments', (req, res) => {
 
 // Start Server immediately; load local persistent DB first, then hydrate Neon DB in background
 async function hydrateNeonInBackground() {
-  try {
-    await neonDb.ensureSchema();
-    await neonDb.hydrateStateFromNeon(state, posts);
-    neonHydrated = true;
-    scheduleLocalDbSave();
-  } catch (err) {
-    console.error('[NEON] Startup init warning:', err.message);
+  if (!neonDb.pool) return;
+  for (let attempt = 1; !neonHydrated; attempt += 1) {
+    try {
+      await neonDb.ensureSchema();
+      neonDb.restorePendingWrites(unsavedFromLastRun);
+      unsavedFromLastRun = [];
+      await neonDb.flushWrites(15000);
+      await neonDb.hydrateStateFromNeon(state, posts);
+      for (const id of state.users.keys()) publicMemberId(id);
+      neonHydrated = true;
+      scheduleLocalDbSave();
+    } catch (err) {
+      console.error(`[NEON] Loading failed (try ${attempt}), trying again:`, err.message);
+      await new Promise((resolve) => setTimeout(resolve, Math.min(30, 2 * attempt) * 1000));
+    }
   }
 }
+
+// Railway sends SIGTERM before replacing the server: finish the waiting saves first.
+process.once('SIGTERM', async () => {
+  if (neonHydrated) {
+    saveLocalDbNow();
+    const done = await neonDb.flushWrites(8000);
+    if (!done) console.error(`[NEON] Stopped with ${neonDb.pendingWrites().length} saves still waiting.`);
+    saveLocalDbNow();
+  }
+  process.exit(0);
+});
 
 function startServer() {
   loadLocalDb();
@@ -3765,7 +4010,7 @@ function startServer() {
     console.log(`====================================================`);
     console.log(`🇪🇹 Dating Standalone Server Active (Neon Postgres + S3)!`);
     console.log(`🚀 API Base:    http://localhost:${PORT}/api/v1`);
-    if (process.env.OTP_DEFAULT_CODE) {
+    if (OTP_FIXED_CODE) {
       console.log(`🔑 Test OTP:    fixed code from OTP_DEFAULT_CODE (testing only)`);
     }
     console.log(`🩺 Health:      http://localhost:${PORT}/health`);

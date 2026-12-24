@@ -34,6 +34,7 @@ from ..api_client import ApiError, BackendApiClient
 from ..constants import BOT_COMMANDS, BOT_COMMANDS_AM, CUSTOM_EMOJI_IDS
 from ..formatters import (
     calculate_profile_completeness,
+    fayda_review_text,
     format_profile_incomplete_message,
     pe,
 )
@@ -415,6 +416,14 @@ async def require_fayda_verified(
             pass
     if session.is_authenticated and session.is_verified:
         return session
+
+    if session.is_authenticated and session.verification_status == "PENDING_REVIEW":
+        if isinstance(event, CallbackQuery):
+            await event.answer()
+        target = event.message if isinstance(event, CallbackQuery) else event
+        if target:
+            await rich_answer(target, fayda_review_text(session.language))
+        return None
 
     if not session.is_authenticated:
         text = (

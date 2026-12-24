@@ -948,6 +948,7 @@ async def cmd_unregister(message: Message) -> None:
         "Are you sure you want to unregister and leave Agar?\n\n"
         "• Your matchmaking profile will be permanently removed.\n"
         "• Your uploaded photographs will be erased.\n"
+        "• Payment references (without your name) and safety reports about the account are kept.\n"
         "• All incoming and sent requests will be cancelled.\n"
         "• Your Fayda verification lock on this account will be released.\n\n"
         "<b>This action cannot be undone.</b>",
@@ -969,6 +970,7 @@ async def cb_acc_delete_prompt(callback: CallbackQuery) -> None:
             "Are you sure you want to unregister and leave Agar?\n\n"
             "• Your matchmaking profile will be permanently removed.\n"
             "• Your uploaded photographs will be erased.\n"
+            "• Payment references (without your name) and safety reports about the account are kept.\n"
             "• All incoming and sent requests will be cancelled.\n"
             "• Your Fayda verification lock on this account will be released.\n\n"
             "<b>This action cannot be undone.</b>",
@@ -991,15 +993,17 @@ async def cb_acc_delete_confirm(
     user = callback.from_user
     if user:
         session = await store.get(user.id)
-        from .chat import delete_account_everywhere
+        from .chat import delete_account_everywhere, delete_failed_text
 
-        await delete_account_everywhere(callback.bot, store, api, session)
+        if not await delete_account_everywhere(callback.bot, store, api, session):
+            await callback.answer(delete_failed_text(session.language), show_alert=True)
+            return
 
     if callback.message:
         await rich_answer(
             callback.message,
             "👋 <b>You have successfully unregistered from Agar.</b>\n\n"
-            "All your personal profile data, photographs, and records have been permanently erased from our system.\n\n"
+            "Your profile and photographs have been permanently erased. Payment references (without your name) and safety reports about the account are kept.\n\n"
             "Thank you for being part of Agar. Tap /start anytime if you wish to return.",
             reply_markup=InlineKeyboardMarkup(
                 inline_keyboard=[[ibtn("Start Fresh", "nav:menu", emoji="✨", style="primary")]]

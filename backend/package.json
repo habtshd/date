@@ -14,7 +14,7 @@
     "prisma:seed": "tsx prisma/seed.ts",
     "test": "tsx tests/index.ts",
     "lint": "tsc --noEmit",
-    "test:standalone": "node test-standalone/credits.test.js && node test-standalone/wallet.test.js && node test-standalone/game-levels.test.mjs && node test-standalone/game-assets.test.js"
+    "test:standalone": "node test-standalone/credits.test.js && node test-standalone/wallet.test.js && node test-standalone/game-levels.test.mjs && node test-standalone/game-assets.test.js && node test-standalone/critical-fixes.test.js && node test-standalone/db-outage.test.js"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

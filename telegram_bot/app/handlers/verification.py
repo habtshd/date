@@ -11,7 +11,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..api_client import ApiError, BackendApiClient
 from ..constants import SUPPORT_CONTACTS
-from ..formatters import fayda_already_used_text
+from ..formatters import fayda_already_used_text, fayda_review_text
 from ..constants import EFFECT_CONFETTI
 from ..fayda_qr import (
     FaydaQrData,
@@ -37,7 +37,7 @@ async def prompt_fayda_id_entry(target: Message, state: FSMContext) -> None:
         f"{pe('🪪')} <b>Fayda Identity Check</b>\n\n"
         "Please send a clear photo of the <b>back of your Fayda card</b>.\n\n"
         f"• {pe('📷')} <b>Photo:—</b> Make sure the back of the card is clear and well-lit\n"
-        f"• {pe('🔒')} <b>Privacy:—</b> Checked instantly and never saved\n"
+        f"• {pe('🔒')} <b>Privacy:—</b> Seen only by our review team, never shown on your profile\n"
         f"• {pe('✨')} <b>Profile:—</b> Your profile will be set up automatically from your card",
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[[ibtn("Cancel", "nav:cancel", emoji="❌", style="danger")]]
@@ -52,13 +52,15 @@ async def _complete_fayda_qr_verification(
     api: BackendApiClient,
     session: UserSession,
     qr: FaydaQrData,
+    card_file_id: str | None = None,
 ) -> None:
     try:
-        await api.start_verification(
+        result = await api.start_verification(
             session,
             provider="FAYDA",
             fayda_id_number=qr.fayda_id,
             extracted_data=qr.extracted_fields,
+            card_file_id=card_file_id,
         )
     except ApiError as exc:
         if exc.code == "FAYDA_ALREADY_USED":
@@ -74,6 +76,11 @@ async def _complete_fayda_qr_verification(
             )
             return
         await handle_api_error(target, exc, store, state)
+        return
+
+    if not result.get("isVerified") or result.get("reviewPending"):
+        await state.clear()
+        await rich_answer(target, fayda_review_text(session.language), reply_markup=home_button_keyboard(session.language))
         return
 
     resolved_gender = qr.gender
@@ -219,6 +226,10 @@ async def cmd_verify(
         )
         return
 
+    if session.verification_status == "PENDING_REVIEW":
+        await rich_answer(message, fayda_review_text(session.language), reply_markup=home_button_keyboard(session.language))
+        return
+
     await prompt_fayda_id_entry(message, state)
 
 
@@ -274,7 +285,7 @@ async def handle_fayda_qr_photo(
     finally:
         del image_bytes
 
-    await _complete_fayda_qr_verification(message, state, store, api, session, qr_data)
+    await _complete_fayda_qr_verification(message, state, store, api, session, qr_data, photo.file_id)
 
 
 @router.message(VerificationStates.waiting_for_fayda_qr, F.document)
@@ -322,7 +333,7 @@ async def handle_fayda_qr_document(
     finally:
         del image_bytes
 
-    await _complete_fayda_qr_verification(message, state, store, api, session, qr_data)
+    await _complete_fayda_qr_verification(message, state, store, api, session, qr_data, message.document.file_id)
 
 
 @router.message(VerificationStates.waiting_for_fayda_qr)
@@ -378,6 +389,10 @@ async def cb_check_verification_status(
                 callback.message,
                 text,
                 reply_markup=home_button_keyboard(session.language),
+            )
+        elif status == "PENDING_REVIEW":
+            await rich_answer(
+                callback.message, fayda_review_text(session.language), reply_markup=home_button_keyboard(session.language)
             )
         else:
             await prompt_fayda_id_entry(callback.message, state)

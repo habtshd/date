@@ -34,7 +34,7 @@ async def render_settings(
     badge = (
         f"{pe('✅')} {'በፋይዳ ተረጋግጧል' if is_am else 'Fayda ID Verified'} {pe('🇪🇹')}"
         if session.is_verified
-        else escape(session.verification_status)
+        else escape(session.verification_status.replace("_", " ").title())
     )
     text = (
         f"{pe('✨')} <b>መለያና ደህንነት</b>\n\n"
@@ -130,7 +130,7 @@ async def cb_legal_info(callback: CallbackQuery, store: SessionStore | None = No
         text = (
             f"{pe('💎')} <b>የግላዊነት ፖሊሲና የደህንነት መመሪያ</b>\n\n"
             "<blockquote expandable>"
-            "• <b>ባዮሜትሪክስ አይቀመጥም:</b> የፋይዳ ማረጋገጫ ሁኔታ ብቻ ይቀመጣል።\n"
+            "• <b>ባዮሜትሪክስ አይቀመጥም:</b> ከፋይዳ ካርድዎ ስም፣ የልደት ቀን፣ ጾታ፣ አድራሻና ቁጥር ይቀመጣሉ። የካርዱን ፎቶ የሚያየው የማረጋገጫ ቡድናችን ብቻ ነው።\n"
             "• <b>ግላዊነት:</b> ስልክ ቁጥርና የግል ሪፖርቶች በጭራሽ አይጋሩም።\n"
             "• <b>እገዳ:</b> ማገድ በፍለጋ፣ በተዛማጆችና በውይይት እንዳይታዩ ያደርጋል።\n"
             "• <b>ትክክለኛ ግንኙነት:</b> ለአንድ ግንኙነት አንድ ጊዜ 150 ብር።"
@@ -138,7 +138,7 @@ async def cb_legal_info(callback: CallbackQuery, store: SessionStore | None = No
             if is_am
             else f"{pe('💎')} <b>Privacy Policy &amp; Safety Guidelines</b>\n\n"
             "<blockquote expandable>"
-            "• <b>Zero Biometrics Storage:</b> Only cryptographic Fayda verification status is saved.\n"
+            "• <b>No Biometrics Stored:</b> We keep the name, birth date, gender, address and number from your Fayda card. Only our review team sees the card photo.\n"
             "• <b>Privacy Isolation:</b> Phone numbers and private reports are never shared.\n"
             "• <b>Bidirectional Blocking:</b> Blocking removes visibility across Discovery, Matches, and Chat.\n"
             "• <b>Intentional Conversations:</b> One-time 150 ETB unlock per match."

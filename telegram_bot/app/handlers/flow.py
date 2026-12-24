@@ -31,7 +31,8 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, LinkPreviewOptions, Message, ReplyKeyboardRemove
 
 from ..api_client import ApiError, BackendApiClient
-from ..formatters import fayda_already_used_text
+from ..config import Settings
+from ..formatters import fayda_already_used_text, fayda_review_text
 from ..constants import SUPPORT_CONTACTS
 from ..constants import (
     EFFECT_CONFETTI,
@@ -350,30 +351,6 @@ async def _ensure_synced_to_backend(session: UserSession, api: BackendApiClient)
             return False
     if not session.access_token:
         return False
-
-    if session.is_verified:
-        try:
-            draft = session.profile_draft or {}
-            if draft.get("fayda_locked"):
-                await api.start_verification(
-                    session,
-                    provider="FAYDA",
-                    fayda_id_number=f"FAYDA-{session.telegram_id}",
-                    extracted_data={
-                        "firstName": draft.get("name"),
-                        "age": draft.get("age"),
-                        "gender": str(draft.get("gender") or session.fayda_gender or "").upper() or None,
-                        "city": draft.get("location"),
-                    },
-                )
-            else:
-                await api.verify_with_photo(
-                    session,
-                    photo_file_id=session.photo_file_id or "",
-                    photo_url=session.photo_url or "",
-                )
-        except Exception as exc:
-            logger.debug("verification re-sync warning for %s: %s", session.telegram_id, exc)
 
     try:
         sync_coros: list[Awaitable[Any]] = [
@@ -1765,6 +1742,7 @@ async def handle_verification_photo(
     store: SessionStore,
     api: BackendApiClient,
     bot: Bot,
+    settings: Settings | None = None,
 ) -> None:
     """Verify user via Fayda National ID back-of-card QR scan (not a profile selfie)."""
     session = await _ensure_backend_session(message, store, api)
@@ -1800,12 +1778,12 @@ async def handle_verification_photo(
     resolved_age = qr.age if qr.age is not None else (
         calculate_age(qr.date_of_birth) if qr.date_of_birth else None
     )
+    age_err = (
+        "🔞 <b>18+ ብቻ</b>\n\nአጋርን ለመጠቀም ቢያንስ <b>18 ዓመት</b> መሆን አለብዎት።"
+        if lang == "am"
+        else "🔞 <b>18+ Only</b>\n\nYou must be at least <b>18 years old</b> to use Agar."
+    )
     if resolved_age is not None and resolved_age < MIN_AGE:
-        age_err = (
-            "🔞 <b>18+ ብቻ</b>\n\nአጋርን ለመጠቀም ቢያንስ <b>18 ዓመት</b> መሆን አለብዎት።"
-            if lang == "am"
-            else "🔞 <b>18+ Only</b>\n\nYou must be at least <b>18 years old</b> to use Agar."
-        )
         await rich_answer(
             message,
             age_err,
@@ -1814,11 +1792,12 @@ async def handle_verification_photo(
         return
 
     try:
-        await api.start_verification(
+        result = await api.start_verification(
             session,
             provider="FAYDA",
             fayda_id_number=qr.fayda_id,
             extracted_data=qr.extracted_fields,
+            card_file_id=photo.file_id,
         )
     except ApiError as exc:
         if exc.code == "FAYDA_ALREADY_USED":
@@ -1833,9 +1812,44 @@ async def handle_verification_photo(
                 ),
             )
             return
-        logger.debug("Backend start_verification fallback: %s", exc)
-    except Exception as exc:
-        logger.debug("Backend start_verification fallback: %s", exc)
+        if exc.code == "UNDERAGE":
+            await rich_answer(
+                message,
+                age_err,
+                reply_markup=flow_verify_keyboard(onboarding_mode=onboarding_mode, lang=lang),
+            )
+            return
+        # Nothing was recorded, so don't tell them they are verified. They can send it again.
+        logger.warning("Fayda card could not be submitted: %s", exc)
+        await rich_answer(
+            message,
+            "⚠️ መታወቂያዎን አሁን መላክ አልተቻለም። እባክዎ ከጥቂት ደቂቃዎች በኋላ ፎቶውን እንደገና ይላኩ።"
+            if lang == "am"
+            else "⚠️ We couldn't submit your ID right now. Please send the photo again in a few minutes.",
+            reply_markup=flow_verify_keyboard(onboarding_mode=onboarding_mode, lang=lang),
+        )
+        return
+
+    if not result.get("isVerified") or result.get("reviewPending"):
+        # Suggested answers only: nothing is locked until an admin approves the card.
+        draft = dict(session.profile_draft or {})
+        if qr.first_name and not draft.get("name"):
+            draft["name"] = qr.first_name
+        if resolved_age is not None:
+            draft["age"] = resolved_age
+        if qr.gender in ("MALE", "FEMALE"):
+            draft["gender"] = "Male" if qr.gender == "MALE" else "Female"
+        session.profile_draft = draft
+        await store.save(session)
+        await rich_answer(message, fayda_review_text(lang))
+        from .admin import notify_admins_of_review
+
+        await notify_admins_of_review(bot, settings)
+        if onboarding_mode and not session.is_profile_complete:
+            await _prompt_profile_photo(message, state, session, onboarding_mode=True)
+        else:
+            await _send_main_menu(message, session, state)
+        return
 
     session.verification_status = "VERIFIED"
     if not session.is_profile_complete:
@@ -3673,10 +3687,12 @@ async def cb_flow_delete_prompt(callback: CallbackQuery, store: SessionStore) ->
     text = (
         "🗑 <b>አካውንት ሰርዝ — እርግጠኛ ነዎት?</b>\n\n"
         "• መገለጫዎ፣ ፎቶዎ፣ ምርጫዎችዎ እና የFayda ማረጋገጫዎ በቋሚነት ይሰረዛሉ።\n"
+        "• የክፍያ ማጣቀሻዎች (ያለ ስምዎ) እና ስለ አካውንቱ የቀረቡ የደህንነት ሪፖርቶች ይቀመጣሉ።\n"
         "• ይህ እርምጃ ወደኋላ መመለስ አይቻልም።"
         if lang == "am"
         else "🗑 <b>Delete Account — Are you sure?</b>\n\n"
         "• Your profile, photo, match preferences, and verification data will be permanently deleted.\n"
+        "• Payment references (without your name) and safety reports about the account are kept.\n"
         "• <b>This action cannot be undone.</b>"
     )
     if callback.message:
@@ -3701,17 +3717,19 @@ async def cb_flow_delete_confirm(
         _SYNCED_THIS_RUN.discard(user.id)
         session = await store.get(user.id)
         lang = session.language or "en"
-        from .chat import delete_account_everywhere
+        from .chat import delete_account_everywhere, delete_failed_text
 
-        await delete_account_everywhere(callback.bot, store, api, session)
+        if not await delete_account_everywhere(callback.bot, store, api, session):
+            await callback.answer(delete_failed_text(lang), show_alert=True)
+            return
     await state.clear()
 
     done_text = (
         "👋 <b>አካውንትዎ በቋሚነት ተሰርዟል።</b>\n\n"
-        "ሁሉም የግል መረጃዎ እና ፎቶዎችዎ ተወግደዋል። እንደገና ለመጀመር <b>ከአዲስ ጀምር</b> ወይም /start ይጫኑ።"
+        "መገለጫዎ፣ ፎቶዎችዎ እና ምርጫዎችዎ ተወግደዋል። እንደገና ለመጀመር <b>ከአዲስ ጀምር</b> ወይም /start ይጫኑ።"
         if lang == "am"
         else "👋 <b>Your account has been permanently deleted.</b>\n\n"
-        "All your profile data, photos, and preferences have been removed.\n\n"
+        "Your profile, photos, and preferences have been removed.\n\n"
         "Tap <b>Start Fresh</b> or /start anytime to rejoin."
     )
     if callback.message:

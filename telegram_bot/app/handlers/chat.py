@@ -7,6 +7,7 @@ buttons (chat:list, chat:open:*, chat:exit, nav:chats) all lead here.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 from html import escape
 
@@ -30,6 +31,7 @@ from ..storage import SessionStore, UserSession
 from .helpers import handle_api_error, require_fayda_verified, rich_answer, send_bot_message_safe
 
 router = Router(name="chat")
+logger = logging.getLogger(__name__)
 
 UNDO_WINDOW = timedelta(minutes=10)
 
@@ -493,20 +495,31 @@ async def cb_undo_disconnect(
             await handle_api_error(callback, exc, store, state)
 
 
-async def delete_account_everywhere(bot, store: SessionStore, api: BackendApiClient, session: UserSession) -> None:
+def delete_failed_text(lang: str = "en") -> str:
+    return (
+        "⚠️ አካውንትዎን አሁን መሰረዝ አልተቻለም፤ ምንም አልተሰረዘም። እባክዎ ከጥቂት ደቂቃዎች በኋላ ይሞክሩ።"
+        if lang == "am"
+        else "⚠️ We couldn't delete your account right now, so nothing was deleted. Please try again in a few minutes."
+    )
+
+
+async def delete_account_everywhere(bot, store: SessionStore, api: BackendApiClient, session: UserSession) -> bool:
     """Delete the account and take this person out of everyone's Connections list.
 
     The backend ends their connections; the bot's own saved copies (which hold the
     phone and username) are removed here, and each connected person gets a short note.
+    Returns False, with nothing deleted, when the backend couldn't do it.
     """
     affected: list[dict] = []
     if session.is_authenticated:
         try:
             res = await api.delete_account(session)
             affected = list(res.get("affected") or [])
-        except Exception:
-            affected = []
-    # The bot's own copy also knows who they were connected to (even if the backend was down).
+        except Exception as exc:
+            if not (isinstance(exc, ApiError) and exc.is_unauthorized):  # 401: already gone there
+                logger.warning("account deletion failed for %s: %s", session.telegram_id, exc)
+                return False
+    # The bot's own copy also knows who they were connected to.
     for conn in session.connections or []:
         affected.append(
             {"requestId": conn.get("request_id"), "otherTelegramId": conn.get("telegram_id"), "wasConnected": True}
@@ -531,3 +544,4 @@ async def delete_account_everywhere(bot, store: SessionStore, api: BackendApiCli
             except Exception:
                 pass
     await store.delete(session.telegram_id)
+    return True

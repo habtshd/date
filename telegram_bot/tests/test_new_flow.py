@@ -1180,7 +1180,8 @@ async def test_sync_all_sessions_to_backend_restores_multiple_accounts() -> None
 
     count = await sync_all_sessions_to_backend(store, api)
     assert count == 2
-    assert any(p.endswith("/verification/start") for p in recorded_paths)
+    # A restart never re-submits verification: the bot has no card, only a placeholder number.
+    assert not any(p.endswith("/verification/start") for p in recorded_paths)
     assert sum(1 for p in recorded_paths if p.endswith("/profile")) == 2
     assert sum(1 for p in recorded_paths if p.endswith("/profile/preferences")) == 2
     assert sum(1 for p in recorded_paths if p.endswith("/photos/privacy")) == 2

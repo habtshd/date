@@ -569,8 +569,12 @@ class BackendApiClient:
         provider: str = "FAYDA",
         fayda_id_number: Optional[str] = None,
         extracted_data: Optional[dict[str, Any]] = None,
+        card_file_id: Optional[str] = None,
     ) -> dict[str, Any]:
+        """Send card details to the backend. New ones wait for an admin (``reviewPending``)."""
         body: dict[str, Any] = {"provider": provider}
+        if card_file_id:
+            body["cardFileId"] = card_file_id
         if fayda_id_number:
             body["faydaIdNumber"] = fayda_id_number
         if extracted_data:
@@ -583,7 +587,7 @@ class BackendApiClient:
         )
         status = str(data.get("status") or ("VERIFIED" if data.get("isVerified") else "PENDING"))
         session.verification_status = status
-        fayda_gender = str(
+        fayda_gender = "" if data.get("reviewPending") else str(
             data.get("faydaGender")
             or (extracted_data or {}).get("gender")
             or (data.get("extractedData") or {}).get("gender")
@@ -614,8 +618,9 @@ class BackendApiClient:
             session=session,
             json_body=body,
         )
-        session.verification_status = "VERIFIED"
-        if session.user_state == "new":
+        # The backend decides: a photo alone doesn't verify anyone new.
+        session.verification_status = str(data.get("status") or "UNVERIFIED")
+        if session.is_verified and session.user_state == "new":
             session.user_state = "verified"
         if photo_file_id:
             session.photo_file_id = photo_file_id
@@ -849,6 +854,9 @@ class BackendApiClient:
 
     async def admin_approve_verification(self, session: UserSession, user_id: str) -> dict[str, Any]:
         return await self._admin_request("POST", f"/admin/verification/{user_id}/approve", session)
+
+    async def admin_reject_verification(self, session: UserSession, user_id: str) -> dict[str, Any]:
+        return await self._admin_request("POST", f"/admin/verification/{user_id}/reject", session)
 
     async def admin_get_reports(self, session: UserSession) -> list[dict[str, Any]]:
         data = await self._admin_request("GET", "/admin/reports", session)

@@ -768,6 +768,7 @@ def format_flow_verify_prompt(lang: str = "en", onboarding_mode: bool = True) ->
         return (
             f"{pe('🪪')} <b>በFayda መታወቂያ ያረጋግጡ (Verify)</b>\n\n"
             "እባክዎ የ<b>Fayda መታወቂያዎን ጀርባ (QR ኮድ ያለበትን)</b> ግልጽ ፎቶ ይላኩ።\n"
+            f"• {pe('🔒')} <b>ግላዊነት:—</b> የሚያየው የማረጋገጫ ቡድናችን ብቻ ነው፤ በመገለጫዎ ላይ አይታይም\n"
             f"• {pe('✅')} <b>Verified:—</b> የማረጋገጫ ባጅ እና ፎቶዎች ይከፈታሉ"
             f"{next_note}{skip_note}"
         )
@@ -776,7 +777,7 @@ def format_flow_verify_prompt(lang: str = "en", onboarding_mode: bool = True) ->
     return (
         f"{pe('🪪')} <b>Verify with Fayda National ID</b>\n\n"
         "Send a clear photo of the <b>back of your Fayda card (QR code)</b> to become <b>Verified</b>.\n\n"
-        f"• {pe('🔒')} <b>Privacy:—</b> Checked instantly and never shown on your profile\n"
+        f"• {pe('🔒')} <b>Privacy:—</b> Seen only by our review team, never shown on your profile\n"
         f"• {pe('✅')} <b>Verified:—</b> Unlocks badge &amp; clear photos across Explore &amp; Matches"
         f"{next_note}{skip_note}"
     )
@@ -1064,6 +1065,21 @@ def format_flow_prefs_preview(prefs: dict[str, Any], lang: str = "en") -> str:
         label = am_label if am else en_label
         lines.append(f"• <b>{label}:</b> {_preview_value(prefs.get(key), lang)}")
     return "\n".join(lines)
+
+
+def fayda_review_text(lang: str = "en") -> str:
+    """Shown while a Fayda card waits for an admin's decision."""
+    if lang == "am":
+        return (
+            f"{pe('🪪')} <b>መታወቂያዎ ደርሶናል — በማጣራት ላይ ነው</b>\n\n"
+            "<blockquote>ቡድናችን የፋይዳ ካርድዎን አይቶ ውጤቱን እዚሁ ያሳውቅዎታል። "
+            "እስከዚያ ድረስ መገለጫዎን መሙላት ይችላሉ።</blockquote>"
+        )
+    return (
+        f"{pe('🪪')} <b>We Got Your ID — It's Being Reviewed</b>\n\n"
+        "<blockquote>Our team will check your Fayda card and tell you the result here. "
+        "You can keep filling in your profile meanwhile.</blockquote>"
+    )
 
 
 def fayda_already_used_text(lang: str = "en") -> str:

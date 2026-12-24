@@ -592,7 +592,7 @@ async def _unlock_connection(
                 if lang != "am" else "🎟 ነፃ ክሬዲት የለዎትም። እባክዎ በደረሰኝ ይክፈሉ።"
             )
             return
-        if exc.code in ("RECEIPT_ALREADY_USED", "RECEIPT_REQUIRED"):
+        if exc.code in ("RECEIPT_ALREADY_USED", "RECEIPT_REQUIRED", "SAVE_UNAVAILABLE", "BACKEND_UNAVAILABLE"):
             # Stay on the receipt step so the user can send the right receipt.
             await rich_answer(
                 message,

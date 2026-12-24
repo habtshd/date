@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import logging
 from html import escape
 
 from aiogram import F, Router
@@ -11,7 +12,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..api_client import ApiError, BackendApiClient
 from ..config import Settings
-from ..constants import EFFECT_CONFETTI
+from ..constants import EFFECT_CONFETTI, STATE_VERIFIED
 from ..formatters import format_admin_metrics, format_portal_selector, pe
 from ..keyboards import admin_dashboard_keyboard, ibtn, portal_selector_keyboard
 from ..states import AdminStates
@@ -19,6 +20,7 @@ from ..storage import SessionStore, UserSession
 from .helpers import rich_answer
 
 router = Router(name="admin")
+logger = logging.getLogger(__name__)
 
 
 async def open_admin_portal_prompt(
@@ -175,19 +177,26 @@ async def cb_admin_verifications(
     if not queue:
         await rich_answer(
             callback.message,
-            f"{pe('🪪')} <b>Verification Queue</b>\n\n<blockquote>All registered users are verified!</blockquote>",
+            f"{pe('🪪')} <b>Verification Queue</b>\n\n<blockquote>No IDs are waiting for review.</blockquote>",
             reply_markup=admin_dashboard_keyboard(),
         )
         await callback.answer()
         return
 
-    lines = [f"{pe('🪪')} <b>Pending Fayda Verifications ({len(queue)})</b>\n"]
+    lines = [
+        f"{pe('🪪')} <b>IDs Waiting for Review ({len(queue)})</b>\n",
+        "<i>The bot read these details from the QR code but can't prove the card is real. "
+        "Open the card photo and compare before approving.</i>\n",
+    ]
     rows = []
-    for u in queue[:10]:
+    for number, u in enumerate(queue[:REVIEWS_PER_PAGE], start=1):
         uid = str(u.get("id") or "")
-        phone = escape(str(u.get("phoneNumber") or uid))
-        lines.append(f"• <code>{phone}</code> (ID: <code>{escape(uid)}</code>)")
-        rows.append([ibtn(f"Approve {phone}", f"admin:approve:{uid}", emoji="✅", style="success")])
+        lines.append(f"<b>{number}.</b> {_review_details(u)}")
+        row = [ibtn(f"{number} Approve", f"admin:approve:{uid}", emoji="✅", style="success")]
+        row.append(ibtn(f"{number} Reject", f"admin:reject:{uid}", emoji="❌", style="danger"))
+        if (u.get("review") or {}).get("cardFileId"):
+            row.insert(0, ibtn(f"{number} Card", f"admin:card:{uid}", emoji="📷"))
+        rows.append(row)
     rows.append([ibtn("Back to Admin Desk", "admin:metrics", emoji="🛡", style="primary")])
     await rich_answer(
         callback.message,
@@ -197,8 +206,69 @@ async def cb_admin_verifications(
     await callback.answer()
 
 
-@router.callback_query(F.data.startswith("admin:approve:"))
-async def cb_admin_approve_user(
+REVIEWS_PER_PAGE = 5
+
+
+def _review_details(user: dict) -> str:
+    review = user.get("review") or {}
+    data = review.get("extracted") or {}
+
+    def field(key: str) -> str:
+        return escape(str(data.get(key) or "—"))
+
+    name = escape(str(data.get("fullName") or data.get("firstName") or "—"))
+    contact = escape(f"@{user['username']}" if user.get("username") else str(user.get("phoneNumber") or "—"))
+    return (
+        f"<b>{name}</b>\n"
+        f"   Born {field('dateOfBirth')} · Age {field('age')} · {field('gender')}\n"
+        f"   {field('address')}\n"
+        f"   Fayda number <code>{escape(str(review.get('faydaIdNumber') or '—'))}</code> · {contact}\n"
+    )
+
+
+async def notify_admins_of_review(bot, settings: Settings | None) -> None:
+    """Tell the admins (by Telegram ID) that an ID is waiting. No personal details in the message."""
+    for admin_id in settings.admin_id_set if settings else ():
+        try:
+            await bot.send_message(
+                admin_id,
+                "🪪 A Fayda ID is waiting for review. Open the Admin Portal → Verification Queue.",
+            )
+        except Exception as exc:
+            logger.warning("could not notify admin about a review: %s", exc)
+
+
+@router.callback_query(F.data.startswith("admin:card:"))
+async def cb_admin_view_card(callback: CallbackQuery, store: SessionStore, api: BackendApiClient) -> None:
+    if callback.from_user is None or callback.message is None:
+        return
+    session = await store.get(callback.from_user.id)
+    if not session.is_admin:
+        await callback.answer("Admin login required", show_alert=True)
+        return
+    uid = callback.data.split(":", 2)[2]
+    try:
+        queue = await api.admin_get_verification_queue(session)
+    except ApiError as exc:
+        await callback.answer(exc.message[:190], show_alert=True)
+        return
+    user = next((u for u in queue if str(u.get("id")) == uid), None)
+    if user is None:
+        await callback.answer("This ID was already decided.", show_alert=True)
+        return
+    try:
+        await callback.message.answer_photo(
+            user["review"]["cardFileId"], caption=_review_details(user), parse_mode="HTML", protect_content=True
+        )
+    except Exception as exc:
+        logger.warning("could not show card photo: %s", exc)
+        await callback.answer("The card photo can't be opened. Reject it to ask for a new one.", show_alert=True)
+        return
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("admin:approve:") | F.data.startswith("admin:reject:"))
+async def cb_admin_decide_verification(
     callback: CallbackQuery,
     store: SessionStore,
     api: BackendApiClient,
@@ -209,19 +279,72 @@ async def cb_admin_approve_user(
     if not session.is_admin:
         await callback.answer("Admin login required", show_alert=True)
         return
-    uid = callback.data.split(":", 2)[2]
+    _, action, uid = callback.data.split(":", 2)
+    approved = action == "approve"
     try:
-        await api.admin_approve_verification(session, uid)
+        if approved:
+            result = await api.admin_approve_verification(session, uid)
+        else:
+            result = await api.admin_reject_verification(session, uid)
     except ApiError as exc:
         await callback.message.answer(f"⚠️ {exc.message}")
         await callback.answer()
         return
+    await _tell_member_the_decision(callback.bot, store, result, approved)
     await rich_answer(
         callback.message,
-        f"{pe('✅')} Approved Fayda verification for <code>{escape(uid)}</code>.",
+        f"{pe('✅')} Approved the ID of <code>{escape(uid)}</code>."
+        if approved
+        else f"{pe('❌')} Rejected the ID of <code>{escape(uid)}</code>. They can send a new photo.",
         reply_markup=admin_dashboard_keyboard(),
     )
-    await callback.answer("Approved!")
+    await callback.answer("Approved" if approved else "Rejected")
+
+
+async def _tell_member_the_decision(bot, store: SessionStore, result: dict, approved: bool) -> None:
+    tg_id = str(result.get("telegramId") or "")
+    if not tg_id.isdigit():
+        return
+    member = await store.get(int(tg_id))
+    is_am = member.language == "am"
+    if approved:
+        data = result.get("extracted") or {}
+        member.verification_status = "VERIFIED"
+        if member.user_state == "new":
+            member.user_state = STATE_VERIFIED
+        draft = dict(member.profile_draft or {})
+        if data.get("fullName") or data.get("firstName"):
+            draft["name"] = str(data.get("fullName") or data.get("firstName"))
+        if data.get("age"):
+            draft["age"] = data["age"]
+        if data.get("city") or data.get("address"):
+            draft["location"] = str(data.get("city") or data.get("address"))
+        gender = str(data.get("gender") or "").upper()
+        if gender in ("MALE", "FEMALE"):
+            draft["gender"] = "Male" if gender == "MALE" else "Female"
+            member.fayda_gender = gender
+            if member.portal != "ADMIN":
+                member.portal = "MEN" if gender == "MALE" else "WOMEN"
+        draft["fayda_locked"] = True
+        member.profile_draft = draft
+        text = (
+            "✅ <b>የፋይዳ መታወቂያዎ ተቀባይነት አግኝቷል!</b> ባጅዎ እና ፎቶዎች ተከፍተዋል።"
+            if is_am
+            else "✅ <b>Your Fayda ID was approved!</b> Your badge and clear photos are now unlocked."
+        )
+    else:
+        if not member.is_verified:
+            member.verification_status = "REJECTED"
+        text = (
+            "❌ <b>የፋይዳ መታወቂያዎን ማረጋገጥ አልተቻለም።</b> የካርዱን ጀርባ ግልጽ ፎቶ በ /verify እንደገና ይላኩ።"
+            if is_am
+            else "❌ <b>We couldn't confirm your Fayda ID.</b> Send a clearer photo of the back of your card with /verify."
+        )
+    await store.save(member)
+    try:
+        await bot.send_message(int(tg_id), text, parse_mode="HTML")
+    except Exception as exc:
+        logger.warning("could not tell a member about their ID review: %s", exc)
 
 
 @router.callback_query(F.data == "admin:reports")
